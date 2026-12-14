@@ -1,0 +1,1795 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Strata Desktop Lite</title>
+<link rel="stylesheet" href="style.css">
+<script>
+  try {
+    const raw = localStorage.getItem("strata.lite.theme") || "light";
+    const resolved = raw === "system"
+      ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
+      : raw;
+    document.documentElement.dataset.theme = resolved;
+  } catch (e) {}
+</script>
+</head>
+<body>
+<div class="app-shell" id="app-shell">
+  <!-- Left Sidebar -->
+  <aside class="st-sidebar" id="st-sidebar">
+    <div class="sb-top">
+      <div class="st-brand">
+        <span class="st-brand__logo" aria-hidden="true"><span></span><span></span></span>
+        <span class="st-brand__name">strata</span>
+        <span class="st-brand__tag">Lite</span>
+      </div>
+      <div class="row-gap-xs">
+        <button class="icon-btn" id="theme-btn" type="button" title="切换浅色 / 深色">◐</button>
+        <button class="icon-btn" id="sidebar-collapse-btn" type="button" title="收起侧边栏">
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6">
+            <rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="M7.5 3.5v13"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="sb-actions">
+      <button class="new-chat-pill" id="new-chat-btn" type="button">
+        <span class="new-chat-pill__plus">+</span>
+        <span>新聊天</span>
+      </button>
+    </div>
+
+    <div class="sb-workspace">
+      <div class="sb-section-head">
+        <span class="sb-section-title">工作区</span>
+        <div class="row-gap-xs">
+          <button class="icon-btn icon-btn--xs" id="workdir-pick-btn" type="button" title="切换工作区文件夹">
+            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6">
+              <path d="M2.5 5.5a1.5 1.5 0 0 1 1.5-1.5h4l1.6 1.8H16a1.5 1.5 0 0 1 1.5 1.5v7.2a1.5 1.5 0 0 1-1.5 1.5H4a1.5 1.5 0 0 1-1.5-1.5V5.5z"/>
+            </svg>
+          </button>
+          <button class="icon-btn icon-btn--xs" id="ws-open-btn" type="button" title="查看工作区文件">
+            <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6">
+              <path d="M5 6h10M5 10h10M5 14h6"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div class="workdir-chip" id="workdir-chip" title="-">
+        <div class="workdir-chip__name" id="workdir-name">-</div>
+        <div class="workdir-chip__path" id="workdir-path-short">-</div>
+      </div>
+    </div>
+
+    <div class="sb-conv-head">
+      <span class="sb-section-title">对话</span>
+      <div class="row-gap-xs">
+        <button class="icon-btn icon-btn--xs" id="conv-search-toggle" type="button" title="搜索对话">
+          <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7">
+            <circle cx="8.8" cy="8.8" r="5.3"/><path d="M13 13l4 4"/>
+          </svg>
+        </button>
+        <button class="icon-btn icon-btn--xs" id="conv-new-mini" type="button" title="新对话">
+          <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7">
+            <rect x="3" y="3" width="14" height="14" rx="2.5"/><path d="M10 6.5v7M6.5 10h7"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+    <div class="sb-search-wrap" id="conv-search-wrap" hidden>
+      <input class="st-input st-input--sm" id="conv-search-input" type="search" placeholder="筛选历史对话…">
+    </div>
+
+    <div class="sb-conv-list" id="conv-list"></div>
+
+    <div class="sb-bottom">
+      <div class="sb-model-card" id="sb-model-card">
+        <div class="sb-model-card__info" id="sb-model-open" title="查看本地模型与只读配置">
+          <span class="sb-model-card__dot" id="sb-engine-dot" data-state="offline"></span>
+          <div class="sb-model-card__text">
+            <div class="sb-model-card__title" id="sb-model-title">未加载模型</div>
+            <div class="sb-model-card__sub" id="sb-model-sub">点击管理本地配置 · 绝不改写 JSON</div>
+          </div>
+        </div>
+        <button class="st-btn st-btn--xs st-btn--primary" id="engine-toggle-btn" type="button">启动</button>
+      </div>
+
+      <nav class="sb-nav" role="tablist" aria-label="功能导航">
+        <button class="sb-nav-item is-active" data-tab="chat" type="button">
+          <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6">
+            <path d="M3.5 5.5A2.5 2.5 0 0 1 6 3h8a2.5 2.5 0 0 1 2.5 2.5v6A2.5 2.5 0 0 1 14 14H8l-4 3v-3.2A2.5 2.5 0 0 1 3.5 11.5v-6z"/>
+          </svg>
+          <span>对话 &amp; Agent</span>
+        </button>
+        <button class="sb-nav-item" data-tab="models" type="button">
+          <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6">
+            <circle cx="10" cy="4.5" r="2"/><circle cx="4.5" cy="14.5" r="2"/><circle cx="15.5" cy="14.5" r="2"/>
+            <path d="M9 6.3 5.5 12.7M11 6.3l3.5 6.4M6.5 14.5h7"/>
+          </svg>
+          <span>本地模型与配置</span>
+        </button>
+        <button class="sb-nav-item" data-tab="plugins" type="button">
+          <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6">
+            <path d="M7.5 3.5h5v3a1.5 1.5 0 1 0 3 0V9h1a1.5 1.5 0 0 1 0 3h-1v4.5h-11V12a1.5 1.5 0 0 1 0-3v-2.5h3v-3z"/>
+          </svg>
+          <span>插件与工具集</span>
+          <span class="sb-badge" id="plugin-count-badge">0</span>
+        </button>
+        <button class="sb-nav-item" data-tab="workspace" type="button">
+          <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6">
+            <path d="M3 5.5A1.5 1.5 0 0 1 4.5 4h3.8l1.4 1.6h5.8A1.5 1.5 0 0 1 17 7.1v7.4a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 14.5v-9z"/>
+          </svg>
+          <span>工作区文件</span>
+        </button>
+        <button class="sb-nav-item" data-tab="monitor" type="button">
+          <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6">
+            <path d="M2.5 10.5h3l2-5 3.2 9 2.3-4.5h4.5"/>
+          </svg>
+          <span>监控与日志</span>
+        </button>
+        <button class="sb-nav-item eng-only" data-tab="serving" type="button">
+          <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6">
+            <path d="M8.5 11.5a3.5 3.5 0 0 0 5 0l2.3-2.3a3.5 3.5 0 0 0-5-5L9.5 5.5"/>
+            <path d="M11.5 8.5a3.5 3.5 0 0 0-5 0l-2.3 2.3a3.5 3.5 0 0 0 5 5l1.3-1.3"/>
+          </svg>
+          <span>API 服务</span>
+        </button>
+        <button class="sb-nav-item" id="open-settings-btn" type="button" title="设置 (Ctrl+,)">
+          <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6">
+            <circle cx="10" cy="10" r="2.7"/>
+            <path d="M10 2.5v2M10 15.5v2M3.6 6.2l1.7 1M14.7 12.8l1.7 1M3.6 13.8l1.7-1M14.7 7.2l1.7-1"/>
+          </svg>
+          <span>设置</span>
+        </button>
+      </nav>
+    </div>
+  </aside>
+  <div class="resizer-v" id="sidebar-resizer" title="拖动调整侧边栏宽度"></div>
+
+  <!-- Right Main Content Area -->
+  <div class="st-main-col">
+    <header class="st-topbar">
+      <div class="st-topbar__left">
+        <button class="icon-btn" id="sidebar-expand-btn" type="button" title="展开侧边栏" hidden>
+          <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6">
+            <rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="M7.5 3.5v13"/>
+          </svg>
+        </button>
+        <span class="topbar-title" id="topbar-conv-title">新对话</span>
+        <button class="topbar-model-chip" id="topbar-model-chip" type="button" title="点击配置本地模型">
+          <span class="st-pill__dot" id="topbar-status-dot" data-state="offline"></span>
+          <span id="topbar-model-name">未加载模型</span>
+        </button>
+      </div>
+
+      <div class="st-topbar__right">
+        <button class="layout-pill-btn" id="layout-mode-btn" type="button" title="切换工作模式：软件工程 / 知识工作">🛠 软件工程</button>
+        <div class="topbar-perf" id="topbar-perf" title="生成速度 · Prefill 速度 | 上下文占用 / 总上限">
+          <span id="top-perf-speed">0.0 tok/s · 0 ppts</span>
+          <span class="topbar-perf__sep">|</span>
+          <span id="top-perf-ctx">0 / 262.1K</span>
+          <span class="topbar-ctx-bar">
+            <span class="topbar-ctx-bar__fill" id="top-ctx-fill" style="width:0%"></span>
+          </span>
+        </div>
+        <div class="dock-toolbar" id="right-dock-tabs" aria-label="右侧工具栏">
+          <button class="dock-icon-btn" data-dock="context" type="button" title="环境与上下文占用">
+            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7">
+              <path d="M7 5.5h9M7 10h9M7 14.5h9M3.5 5.5h.01M3.5 10h.01M3.5 14.5h.01"/>
+            </svg>
+          </button>
+          <button class="dock-icon-btn eng-only" data-dock="terminal" type="button" title="内置 PowerShell 终端">
+            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7">
+              <path d="m4.5 6.5 4 3.5-4 3.5M10 14h5.5"/>
+            </svg>
+          </button>
+          <button class="dock-icon-btn eng-only" data-dock="changes" type="button" title="工作区更改与差异">
+            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7">
+              <rect x="3.5" y="3.5" width="13" height="13" rx="2.5"/><path d="M10 6.5v4M8 8.5h4M8 13.2h4"/>
+            </svg>
+          </button>
+          <button class="dock-icon-btn" data-dock="preview" type="button" title="浏览器与产物预览 (Ctrl+Shift+P)">
+            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7">
+              <circle cx="10" cy="10" r="6.8"/><path d="M3.2 10h13.6M10 3.2a10 10 0 0 1 0 13.6M10 3.2a10 10 0 0 0 0 13.6"/>
+            </svg>
+          </button>
+          <button class="dock-icon-btn" data-dock="files" type="button" title="快速浏览工作区文件">
+            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7">
+              <path d="M2.5 5.5A1.5 1.5 0 0 1 4 4h4l1.5 1.6H16A1.5 1.5 0 0 1 17.5 7v7.5A1.5 1.5 0 0 1 16 16H4a1.5 1.5 0 0 1-1.5-1.5V5.5z"/>
+            </svg>
+          </button>
+          <button class="dock-icon-btn" data-dock="sidechat" type="button" title="侧聊快速提问 (Ctrl+;)">
+            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7">
+              <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h7A2.5 2.5 0 0 1 16 5.5v4.5a2.5 2.5 0 0 1-2.5 2.5H9L5.5 15v-2.6A2.5 2.5 0 0 1 4 10V5.5z"/>
+              <path d="M8.5 16h5a2 2 0 0 0 2-2v-1"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="st-main">
+      <!-- 1. Chat & Agent -->
+      <section class="view is-active" id="view-chat">
+        <div class="chat-split">
+          <div class="chat-panel">
+            <div class="snippet-bar" id="snippet-bar" hidden></div>
+
+            <div class="chat-scroll" id="chat-scroll">
+              <div class="chat-thread" id="chat-thread">
+                <div class="empty-state" id="empty-state">
+                  <div class="welcome-mark">
+                    <span></span><span></span>
+                  </div>
+                  <h2>你好，今天想推进什么？</h2>
+                  <p class="welcome-sub">在本地工作区安心编写代码、审阅文件或自动测试网页，所有对话与运行数据保留在你的电脑上。</p>
+                  <div class="welcome-cards">
+                    <button class="welcome-card" type="button" data-starter="请浏览当前工作区目录与主要文件，简要总结项目结构和核心模块。">
+                      <strong>探索工作区项目</strong>
+                      <span>快速梳理目录架构与核心代码</span>
+                    </button>
+                    <button class="welcome-card" type="button" data-starter="/plan ">
+                      <strong>先规划实现方案 (/plan)</strong>
+                      <span>只读分析需求，确认步骤后再修改</span>
+                    </button>
+                    <button class="welcome-card" type="button" data-starter="帮我制作一个简洁美观的交互网页，并在完成后使用可视化浏览器检查排版与控制台报错。">
+                      <strong>制作并自检网页</strong>
+                      <span>写完自动打开检查布局与报错</span>
+                    </button>
+                    <button class="welcome-card" type="button" data-starter="/research ">
+                      <strong>联网资料调研 (/research)</strong>
+                      <span>检索多个网页并附带来源链接总结</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="composer-wrap">
+              <div class="composer-shell">
+                <div class="popover-menu plus-menu" id="plus-menu" hidden>
+                  <button class="popover-item" id="menu-add-file" type="button">
+                    <span class="popover-item__icon">
+                      <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6">
+                        <path d="M13.5 6.5 7.7 12.3a2.2 2.2 0 1 0 3.1 3.1l6.1-6.1a3.7 3.7 0 0 0-5.2-5.2L5.3 10.5a5.2 5.2 0 0 0 7.4 7.4l4.8-4.8"/>
+                      </svg>
+                    </span>
+                    <span class="popover-item__label">添加文件或照片</span>
+                    <span class="popover-item__kbd">Ctrl+Shift+A</span>
+                  </button>
+                  <button class="popover-item" id="menu-add-folder" type="button">
+                    <span class="popover-item__icon">
+                      <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6">
+                        <path d="M2.5 5.5A1.5 1.5 0 0 1 4 4h4l1.5 1.6H16a1.5 1.5 0 0 1 1.5 1.5v7.4A1.5 1.5 0 0 1 16 16H4a1.5 1.5 0 0 1-1.5-1.5v-9z"/>
+                        <path d="M10 8.5v4M8 10.5h4"/>
+                      </svg>
+                    </span>
+                    <span class="popover-item__label">添加文件夹</span>
+                  </button>
+                  <button class="popover-item" id="menu-slash-cmd" type="button">
+                    <span class="popover-item__icon popover-item__slash">/</span>
+                    <span class="popover-item__label">斜杠命令</span>
+                  </button>
+                </div>
+
+                <div class="popover-menu slash-menu" id="slash-menu" hidden></div>
+
+                <div class="popover-menu effort-menu" id="effort-menu" hidden>
+                  <div class="popover-head">思考强度</div>
+                  <button class="popover-option" data-effort="xhigh" type="button">
+                    <span class="popover-option__main">深度 (xhigh)</span>
+                    <span class="popover-option__sub">适合复杂推理与架构重构</span>
+                    <span class="popover-option__check">✓</span>
+                  </button>
+                  <button class="popover-option" data-effort="high" type="button">
+                    <span class="popover-option__main">高 (high)</span>
+                    <span class="popover-option__sub">标准编码与工具调用推荐</span>
+                    <span class="popover-option__check">✓</span>
+                  </button>
+                  <button class="popover-option" data-effort="medium" type="button">
+                    <span class="popover-option__main">中 (medium)</span>
+                    <span class="popover-option__sub">平衡响应速度与思考长度</span>
+                    <span class="popover-option__check">✓</span>
+                  </button>
+                  <button class="popover-option" data-effort="low" type="button">
+                    <span class="popover-option__main">低 (low)</span>
+                    <span class="popover-option__sub">简短思考，加快首字输出</span>
+                    <span class="popover-option__check">✓</span>
+                  </button>
+                  <button class="popover-option" data-effort="off" type="button">
+                    <span class="popover-option__main">关闭 (off)</span>
+                    <span class="popover-option__sub">直接回答，跳过思考过程</span>
+                    <span class="popover-option__check">✓</span>
+                  </button>
+                </div>
+
+                <div class="popover-menu perm-menu" id="perm-menu" hidden>
+                  <div class="popover-head">本地权限</div>
+                  <button class="popover-perm-item" data-perm="ask_all" type="button">
+                    <span class="popover-perm-item__icon">
+                      <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6">
+                        <path d="M2 10s3-5 8-5 8 5 8 5-3 5-8 5-8-5-8-5z"/><circle cx="10" cy="10" r="2.2"/>
+                      </svg>
+                    </span>
+                    <span class="popover-perm-item__body">
+                      <span class="popover-perm-item__title">请求审查</span>
+                      <span class="popover-perm-item__desc">每条命令与读取操作均需审批。</span>
+                    </span>
+                    <span class="popover-option__check">✓</span>
+                  </button>
+                  <button class="popover-perm-item" data-perm="default" type="button">
+                    <span class="popover-perm-item__icon">
+                      <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6">
+                        <rect x="4.5" y="9" width="11" height="8" rx="2"/><path d="M7 9V6.5a3 3 0 0 1 6 0V9"/>
+                      </svg>
+                    </span>
+                    <span class="popover-perm-item__body">
+                      <span class="popover-perm-item__title">默认</span>
+                      <span class="popover-perm-item__desc">在执行写入或命令等敏感操作前询问。</span>
+                    </span>
+                    <span class="popover-option__check">✓</span>
+                  </button>
+                  <button class="popover-perm-item" data-perm="auto" type="button">
+                    <span class="popover-perm-item__icon">
+                      <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6">
+                        <path d="M10 2.5 16 5v4.8c0 3.7-2.6 6.8-6 7.7-3.4-.9-6-4-6-7.7V5l6-2.5z"/>
+                      </svg>
+                    </span>
+                    <span class="popover-perm-item__body">
+                      <span class="popover-perm-item__title">自动（智能审批）</span>
+                      <span class="popover-perm-item__desc">自动放行常规操作，高危命令与跨工作区修改弹窗确认。</span>
+                    </span>
+                    <span class="popover-option__check">✓</span>
+                  </button>
+                  <button class="popover-perm-item" data-perm="full" type="button">
+                    <span class="popover-perm-item__icon">
+                      <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6">
+                        <path d="M11 2.5 4.5 11h5l-1 6.5L15.5 9h-5l.5-6.5z"/>
+                      </svg>
+                    </span>
+                    <span class="popover-perm-item__body">
+                      <span class="popover-perm-item__title">完整权限（极速）</span>
+                      <span class="popover-perm-item__desc">无限制自动运行所有命令（含跨工作区）。</span>
+                    </span>
+                    <span class="popover-option__check">✓</span>
+                  </button>
+                </div>
+
+                <div class="loop-banner" id="loop-banner" hidden>
+                  <span class="loop-banner__text" id="loop-banner-text">定时循环运行中</span>
+                  <button class="st-btn st-btn--xs st-btn--danger" id="loop-stop-btn" type="button">停止循环</button>
+                </div>
+                <div class="quote-banner" id="quote-banner" hidden>
+                  <div class="quote-banner__body">
+                    <span class="quote-banner__tag">引用回复</span>
+                    <span class="quote-banner__text" id="quote-banner-text"></span>
+                  </div>
+                  <button class="icon-btn icon-btn--xs" id="quote-clear-btn" type="button" title="取消引用">×</button>
+                </div>
+                <div class="approval-dock" id="approval-dock" hidden></div>
+                <form class="composer" id="composer">
+                  <div class="attachments-row" id="attachments-row" hidden></div>
+                  <textarea id="prompt-input" rows="1" placeholder="输入指令或问题（/ 呼出命令，Ctrl+Shift+A 添加文件，Enter 发送）…"></textarea>
+                  <div class="composer-bar">
+                    <button class="composer-plus-btn" id="plus-btn" type="button" title="添加文件、文件夹或命令">+</button>
+                    <div class="composer-select-wrap" title="选择本地模型配置">
+                      <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6">
+                        <rect x="3" y="4" width="14" height="12" rx="3"/><path d="M7 9.5h.01M13 9.5h.01M7.5 13h5"/>
+                      </svg>
+                      <select class="composer-model-select" id="composer-model-select"></select>
+                    </div>
+                    <button class="composer-chip-btn" id="effort-btn" type="button" title="调整模型思考强度">
+                      <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6">
+                        <path d="M10 3a4.5 4.5 0 0 0-2.8 8c.5.5.8 1.1.8 1.8V14h4v-1.2c0-.7.3-1.3.8-1.8A4.5 4.5 0 0 0 10 3z"/><path d="M8.5 16.5h3"/>
+                      </svg>
+                      <span id="effort-label">高</span>
+                      <span class="chev">⌄</span>
+                    </button>
+                    <button class="composer-chip-btn" id="perm-btn" type="button" title="切换工作权限级别">
+                      <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6">
+                        <path d="M11 2.5 4.5 11h5l-1 6.5L15.5 9h-5l.5-6.5z"/>
+                      </svg>
+                      <span id="perm-label">默认</span>
+                      <span class="chev">⌄</span>
+                    </button>
+                    <span class="st-spacer"></span>
+                    <button class="composer-send-btn" id="send-btn" type="submit" title="发送 (Enter)">
+                      <svg class="send-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M10 15.5V4.5M5 9.5l5-5 5 5"/>
+                      </svg>
+                      <svg class="stop-icon" viewBox="0 0 20 20" width="14" height="14" hidden>
+                        <rect x="5.5" y="5.5" width="9" height="9" rx="1.5" fill="currentColor" stroke="none"/>
+                      </svg>
+                    </button>
+                  </div>
+                </form>
+              </div>
+
+              <div class="composer-status" id="composer-status">
+                <button class="cs-item cs-status-btn" id="cs-ready-btn" type="button" title="模型引擎状态">
+                  <span class="st-pill__dot cs-dot-lg" id="cs-dot" data-state="offline"></span>
+                  <span id="cs-ready-text">引擎未启动</span>
+                </button>
+                <span class="cs-sep">·</span>
+                <span class="cs-item" id="cs-turns-steps">
+                  <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8">
+                    <circle cx="10" cy="10.5" r="6.5"/><path d="M10 7v3.8l2.5 1.5M8 2.5h4"/>
+                  </svg>
+                  <span id="cs-turns-text">0 轮 0 步 · 0.0 tok/s</span>
+                </span>
+                <span class="cs-sep">·</span>
+                <span class="cs-item" id="cs-ctx-cache">
+                  <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8">
+                    <ellipse cx="10" cy="5.5" rx="6" ry="2.5"/>
+                    <path d="M4 5.5v9c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5v-9M4 10c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5"/>
+                  </svg>
+                  <span id="cs-cache-text">0 · 缓存 0%</span>
+                </span>
+                <span class="cs-sep">·</span>
+                <span class="cs-item" id="cs-ctx-ring">
+                  <svg class="ring-svg" viewBox="0 0 16 16" width="14" height="14">
+                    <circle class="ring-bg" cx="8" cy="8" r="5" fill="none" stroke-width="2.2"/>
+                    <circle class="ring-fg" id="cs-ring-fg" cx="8" cy="8" r="5" fill="none" stroke-width="2.2" stroke-dasharray="31.42" stroke-dashoffset="31.42"/>
+                  </svg>
+                  <span id="cs-pct-text">0.0%</span>
+                </span>
+                <span class="cs-sep">·</span>
+                <span class="cs-item" id="cs-usage-daily">
+                  <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8">
+                    <rect x="3" y="4.5" width="14" height="12" rx="2"/><path d="M3 8.5h14M7 2.5v3M13 2.5v3"/>
+                  </svg>
+                  <span id="cs-daily-text">今日 0 · 会话 0</span>
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div class="resizer-v" id="preview-resizer" hidden title="拖动调整右侧面板宽度"></div>
+          <!-- Unified Right Utility Dock (Fig 6-9: Context / Terminal / Changes / Browser / Files / Side Chat) -->
+          <aside class="preview-drawer" id="preview-drawer" hidden>
+            <div class="preview-drawer__head">
+              <div class="preview-drawer__title" id="preview-drawer-title">环境与上下文</div>
+              <div class="row-gap-xs">
+                <button class="st-btn st-btn--xs" id="dock-refresh-btn" type="button" title="刷新当前面板">刷新</button>
+                <button class="st-btn st-btn--xs" id="preview-mode-btn" type="button" hidden>源码</button>
+                <button class="st-btn st-btn--xs" id="preview-ext-btn" type="button" hidden>打开</button>
+                <button class="st-btn st-btn--xs" id="preview-reveal-btn" type="button" hidden>定位</button>
+                <button class="icon-btn icon-btn--xs" id="preview-drawer-close" type="button" title="关闭右侧面板">×</button>
+              </div>
+            </div>
+
+            <!-- Fig 6: Context & Environment -->
+            <div class="dock-pane" id="dock-pane-context" hidden>
+              <div class="ctx-sec">
+                <div class="ctx-sec__label">环境</div>
+                <div class="ctx-env-row"><span>💻 这台电脑</span><span class="muted">Windows · PowerShell</span></div>
+                <div class="ctx-env-row"><span>📁 当前工作区</span><span class="ctx-path" id="dock-env-workdir">-</span></div>
+              </div>
+              <div class="ctx-sec">
+                <div class="ctx-sec__head">
+                  <span class="ctx-sec__label">上下文</span>
+                  <span class="ctx-usage-nums" id="dock-ctx-nums">已使用 0% · 0 / 262.1K</span>
+                </div>
+                <div class="ctx-stacked-bar" id="dock-ctx-bar"></div>
+                <div class="ctx-legend-list" id="dock-ctx-legend"></div>
+              </div>
+              <div class="ctx-sec">
+                <div class="ctx-env-row"><span>已启用工具</span><strong id="dock-ctx-tools-cnt">0</strong></div>
+                <div class="ctx-env-row"><span>工作区可用技能</span><strong id="dock-ctx-skills-cnt">0</strong></div>
+              </div>
+              <div class="ctx-sec">
+                <button class="st-btn st-btn--sm" id="dock-compact-btn" type="button" style="width:100%;">🗜 立即压缩较早上下文 (/compact)</button>
+              </div>
+            </div>
+
+            <!-- Fig 7: Built-in PowerShell Terminal -->
+            <div class="dock-pane dock-pane--term" id="dock-pane-terminal" hidden>
+              <div class="term-toolbar">
+                <span class="term-cwd" id="dock-term-cwd">PS -</span>
+                <button class="st-btn st-btn--xs" id="dock-term-clear" type="button">清空</button>
+              </div>
+              <div class="term-output" id="dock-term-output"></div>
+              <form class="term-input-row" id="dock-term-form">
+                <span class="term-prompt">&gt;</span>
+                <input id="dock-term-input" type="text" placeholder="输入 PowerShell 命令并回车执行…" autocomplete="off">
+                <button class="st-btn st-btn--xs st-btn--primary" type="submit">运行</button>
+              </form>
+            </div>
+
+            <!-- Fig 8: Workspace Changes -->
+            <div class="dock-pane" id="dock-pane-changes" hidden>
+              <div class="muted" id="dock-changes-summary" style="margin-bottom:8px;">正在检测工作区更改…</div>
+              <div class="dock-changes-list" id="dock-changes-list"></div>
+            </div>
+
+            <!-- Fig 8: Browser / Live Preview -->
+            <div class="dock-pane dock-pane--preview" id="dock-pane-preview" hidden>
+              <div class="preview-drawer__url" id="preview-drawer-url">-</div>
+              <div class="preview-drawer__body" id="preview-drawer-body"></div>
+            </div>
+
+            <!-- Quick Workspace Files in Right Dock -->
+            <div class="dock-pane" id="dock-pane-files" hidden>
+              <div class="row-gap" style="margin-bottom:8px;">
+                <span class="muted" id="dock-files-path" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">.</span>
+                <button class="st-btn st-btn--xs" id="dock-files-up" type="button" hidden>上级</button>
+                <button class="st-btn st-btn--xs" id="dock-files-newfolder" type="button">+ 目录</button>
+              </div>
+              <div class="dock-files-list" id="dock-files-list"></div>
+            </div>
+
+            <!-- Fig 9: Independent Side Chat (Ctrl+;) -->
+            <div class="dock-pane dock-pane--sidechat" id="dock-pane-sidechat" hidden>
+              <div class="row-gap" style="justify-content:space-between;margin-bottom:6px;">
+                <span class="muted">独立侧聊（不占用主对话上下文）</span>
+                <button class="st-btn st-btn--xs" id="dock-sidechat-clear" type="button">清空</button>
+              </div>
+              <div class="sidechat-thread" id="dock-sidechat-thread">
+                <div class="muted" style="text-align:center;padding:24px 8px;">在这里快速向本地模型提问、翻译或解释代码，主对话记录保持干净。</div>
+              </div>
+              <form class="sidechat-form" id="dock-sidechat-form">
+                <textarea id="dock-sidechat-input" rows="2" placeholder="输入临时提问 (Enter 发送)…"></textarea>
+                <button class="st-btn st-btn--sm st-btn--primary" id="dock-sidechat-send" type="submit">发送</button>
+              </form>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- 2. Local Models & Config (Full Strata Parameters + Fig 2 Settings File) -->
+      <section class="view" id="view-models">
+        <div class="stack-container">
+          <div class="panel-card">
+            <div class="panel-head">
+              <div>
+                <h3>本地模型配置</h3>
+                <p class="muted" id="cfg-path-note">仅在点击“保存配置”或编辑 JSON 保存时写入（自动生成 .bak 备份），启动与切换均保持只读。</p>
+              </div>
+              <button class="icon-btn" data-close-view="chat" type="button" title="返回对话">✕</button>
+            </div>
+
+            <div class="row-gap" style="margin-bottom:10px;flex-wrap:wrap;">
+              <select class="st-input st-input--inline" id="profile-select" style="flex:1;min-width:240px;"></select>
+              <button class="st-btn st-btn--sm" id="cfg-refresh-btn" type="button">重新扫描</button>
+              <button class="st-btn st-btn--sm" id="cfg-open-file-top-btn" type="button">打开设置文件</button>
+              <button class="st-btn st-btn--sm" id="cfg-toggle-json-btn" type="button">编辑 JSON</button>
+              <button class="st-btn st-btn--sm st-btn--primary" id="cfg-save-btn" type="button">保存配置</button>
+            </div>
+
+            <div class="cfg-search-bar" style="margin-bottom:14px;">
+              <input class="st-input" id="cfg-param-search" type="search" placeholder="筛选参数名称、命令行标志或说明（如 kv、显存、采样、MTP、STRATA_、超时）…">
+            </div>
+
+            <!-- In-App Raw JSON Editor Drawer -->
+            <div class="cfg-json-box" id="cfg-json-box" hidden>
+              <div class="cfg-json-box__head">
+                <div>
+                  <strong>配置文件原文（可直接在此修改或用外部编辑器打开）</strong>
+                  <span class="muted" id="cfg-json-status" style="margin-left:8px;"></span>
+                </div>
+                <div class="row-gap">
+                  <button class="st-btn st-btn--xs" id="cfg-json-reload-btn" type="button">从磁盘重载</button>
+                  <button class="st-btn st-btn--xs" id="cfg-json-format-btn" type="button">格式化</button>
+                  <button class="st-btn st-btn--xs st-btn--primary" id="cfg-json-save-btn" type="button">保存 JSON</button>
+                  <button class="st-btn st-btn--xs" id="cfg-json-close-btn" type="button">收起</button>
+                </div>
+              </div>
+              <textarea class="cfg-json-textarea" id="cfg-json-textarea" spellcheck="false"></textarea>
+            </div>
+
+            <div id="cfg-form" class="cfg-groups">
+              <!-- Group 1: Context, VRAM & Expert Cache -->
+              <details class="cfg-group" open>
+                <summary class="cfg-group__summary">
+                  <span>一、上下文、显存与专家缓存</span>
+                  <span class="muted">控制 KV 精度、最大上下文窗口、GPU 专家槽位及显存留白</span>
+                </summary>
+                <div class="form-grid cfg-group__body">
+                  <label class="form-field" data-psearch="kv 缓存量化 q4_0 k8v4 int8 显存">
+                    <span>KV 缓存量化 <code>--kv</code></span>
+                    <select class="st-input" id="k-kv">
+                      <option value="q4_0">q4_0（最省显存，256K 长上下文更稳定）</option>
+                      <option value="k8v4">k8v4（K 8位 / V 4位均衡精度）</option>
+                      <option value="int8">int8（高精度，显存占用约翻倍）</option>
+                      <option value="fp16">fp16（无损精度，显存占用最大）</option>
+                    </select>
+                    <small class="field-hint">控制上下文 Key/Value 缓存的数据精度；显存 ≤12GB 跑长对话推荐 q4_0。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="max-context 最大上下文 长度 262144">
+                    <span>最大上下文长度 <code>--max-context</code></span>
+                    <input class="st-input" id="k-max-context" type="text" placeholder="262144">
+                    <small class="field-hint">模型单会话最大可容纳的总词元数（如 131072 或 262144）；调低可省显存。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="expert-cache gpu 专家缓存槽位 moe vram">
+                    <span>GPU 专家缓存槽位 <code>--expert-cache</code></span>
+                    <input class="st-input" id="k-expert-cache" type="text" placeholder="960">
+                    <small class="field-hint">常驻显存中的 MoE 专家槽位数；越大命中率越高但越占显存。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="vram-reserve-mib 显存保留 其他程序 溢出口">
+                    <span>为其他程序预留显存 MiB <code>--vram-reserve-mib</code></span>
+                    <input class="st-input" id="k-vram-reserve-mib" type="text" placeholder="引擎默认 700，如 128 / 960">
+                    <small class="field-hint">强制给系统桌面/浏览器留出的显存余量；若显存爆满掉速可调高到 700~1024。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="conversation-cache-mib 多轮对话缓存 复用 检查点">
+                    <span>多轮对话缓存 MiB <code>--conversation-cache-mib</code></span>
+                    <input class="st-input" id="k-conv-cache" type="text" placeholder="4096">
+                    <small class="field-hint">保留多轮历史对话检查点的内存/磁盘额度，避免回溯时重复预填充。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="conversation-cache-min-tokens 最小保存长度 1024">
+                    <span>对话缓存最小起始词元 <code>--conversation-cache-min-tokens</code></span>
+                    <input class="st-input" id="k-conv-min-tokens" type="text" placeholder="默认 1024，0 为全部保留">
+                    <small class="field-hint">达到多少 token 以上才存入对话缓存槽位（默认 1024），减少极短问答占槽。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="kv-resident 常驻 kv 长度 弹性">
+                    <span>常驻 KV 长度 <code>--kv-resident</code></span>
+                    <input class="st-input" id="k-kv-resident" type="text" placeholder="留空表示由弹性 KV 自动分配">
+                    <small class="field-hint">长期锁定在显存里的 KV 长度（如 16384）；留空则完全交由弹性策略调配。</small>
+                  </label>
+
+                  <div class="form-field form-field--toggles" data-psearch="kv-grow expert-cache-per-layer prompt-cache-spread vram_elastic 弹性">
+                    <span>内存与缓存行为开关</span>
+                    <label class="toggle-row">
+                      <input type="checkbox" id="k-kv-grow">
+                      <span>启用弹性 KV 借槽 <code>--kv-grow</code>（短对话把闲置 KV 显存借给专家缓存）</span>
+                    </label>
+                    <label class="toggle-row">
+                      <input type="checkbox" id="k-expert-per-layer">
+                      <span>按层均分专家缓存 <code>--expert-cache-per-layer</code>（各层固定槽位，防止热门层挤占）</span>
+                    </label>
+                    <label class="toggle-row">
+                      <input type="checkbox" id="k-prompt-spread">
+                      <span>散布保存缓存检查点 <code>--prompt-cache-spread</code>（大幅加快长对话 /compact 后命中）</span>
+                    </label>
+                    <label class="toggle-row">
+                      <input type="checkbox" id="k-vram-elastic">
+                      <span>允许弹性调配 GPU 专家缓存 <code>vram_elastic</code></span>
+                    </label>
+                  </div>
+                </div>
+              </details>
+
+              <!-- Group 2: Performance, Drafting & CPU -->
+              <details class="cfg-group" open>
+                <summary class="cfg-group__summary">
+                  <span>二、性能加速、草稿投机与 CPU 线程</span>
+                  <span class="muted">管理 MTP/DFlash2 投机解码、预填充批大小与核心绑定</span>
+                </summary>
+                <div class="form-grid cfg-group__body">
+                  <label class="form-field" data-psearch="drafting mtp dflash2 草稿 投机加速">
+                    <span>草稿投机模式 <code>drafting / mtp</code></span>
+                    <select class="st-input" id="k-drafting">
+                      <option value="mtp">mtp（启用 MTP 草稿层加速，约占 0.4~1GB 显存）</option>
+                      <option value="auto">auto（自动选择适合本机的草稿器）</option>
+                      <option value="dflash2">dflash2（DFlash2 草稿模型，适用支持的系列）</option>
+                      <option value="off">off（关闭草稿加速，节省显存给专家缓存）</option>
+                    </select>
+                    <small class="field-hint">提前并行猜测后续词元以提升 tok/s；显存严重不足时可改为 off。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="prefill 批处理分块 2048 1024">
+                    <span>Prefill 批处理分块 <code>--prefill</code></span>
+                    <input class="st-input" id="k-prefill" type="text" placeholder="2048">
+                    <small class="field-hint">单步读入提示词的分块大小（如 1024/2048）；较大值吞吐高但借用槽位更多。</small>
+                  </label>
+
+                  <div class="draft-mode-banner" id="draft-mode-banner"></div>
+
+                  <label class="form-field" data-draft-group="mtp" data-psearch="qwen4_mtp_spec spec mtp 草稿步数 预测">
+                    <span>MTP 预测步数 <em class="mode-tag mode-tag--mtp">MTP 专属</em> <code>--spec / qwen4_mtp_spec</code></span>
+                    <input class="st-input" id="k-mtp-spec" type="text" placeholder="默认 3（常用 2~4）">
+                    <small class="field-hint">仅在 MTP 模式下生效；每次草稿前瞻生成的候选长度，步数越高理论提速越大但校验开销增加。</small>
+                  </label>
+
+                  <label class="form-field" data-draft-group="mtp" data-psearch="spec-min-p mtp 置信度 阈值 0.5">
+                    <span>MTP 置信度阈值 <em class="mode-tag mode-tag--mtp">MTP 专属</em> <code>--spec-min-p</code></span>
+                    <input class="st-input" id="k-spec-min-p" type="text" placeholder="默认 0.50">
+                    <small class="field-hint">仅对 MTP 生效；仅当分支概率高于此阈值时继续延伸（0~1），减少低命中率浪费。</small>
+                  </label>
+
+                  <label class="form-field form-field--wide" data-draft-group="mtp" data-psearch="qwen4_mtp mtp 路径 目录">
+                    <span>MTP 草稿层路径 <em class="mode-tag mode-tag--mtp">MTP 专属</em> <code>qwen4_mtp</code></span>
+                    <input class="st-input" id="k-qwen4-mtp" type="text" placeholder="例如 E:\Strata\Models\qwen4-35b-a3b\mtp-rt">
+                    <small class="field-hint">指向准备好的 MTP 运行时目录；切换为 DFlash2 时会自动忽略该目录但保留此配置。</small>
+                  </label>
+
+                  <label class="form-field" data-draft-group="dflash2" data-psearch="dflash2 spec 预测步数 窗口 6">
+                    <span>DFlash2 预测窗口步数 <em class="mode-tag mode-tag--df2">DFlash2 专属</em> <code>--spec</code></span>
+                    <input class="st-input" id="k-df2-spec" type="text" placeholder="留空默认 6（Qwen4 GGUF 推荐 6；.strata 为 5）">
+                    <small class="field-hint">DFlash2 每次块级并行草稿的候选长度；不填由引擎按架构自动选最优值（Qwen4 GGUF 默认 6）。</small>
+                  </label>
+
+                  <label class="form-field" data-draft-group="dflash2" data-psearch="dflash2 draft-conf 置信度 阈值 0.35">
+                    <span>DFlash2 置信度阈值 <em class="mode-tag mode-tag--df2">DFlash2 专属</em> <code>--draft-conf</code></span>
+                    <input class="st-input" id="k-df2-conf" type="text" placeholder="留空默认 0.35（0~1，越高越保守）">
+                    <small class="field-hint">低于该阈值即截断后续草稿 token；8GB 显卡若因猜错导致读取过多专家，可适当调高到 0.5~0.7。</small>
+                  </label>
+
+                  <label class="form-field" data-draft-group="dflash2" data-psearch="dflash2 draft-tap block-input output 采样点">
+                    <span>DFlash2 特征采样位置 <em class="mode-tag mode-tag--df2">DFlash2 专属</em> <code>--draft-tap</code></span>
+                    <select class="st-input" id="k-df2-tap">
+                      <option value="">自动（Qwen4 默认 block-input，无需手动指定）</option>
+                      <option value="block-input">block-input（Qwen4 系列专用输入层特征）</option>
+                      <option value="output">output（Qwen3.8-Flash-Next 等旧系列输出层特征）</option>
+                    </select>
+                    <small class="field-hint">决定草稿模型从主干网络哪一层读取隐状态；Qwen4 系列默认自动使用 block-input。</small>
+                  </label>
+
+                  <label class="form-field" data-draft-group="dflash2" data-psearch="dflash2 draft-model 草稿模型 路径 pack">
+                    <span>DFlash2 草稿包路径（可选） <em class="mode-tag mode-tag--df2">DFlash2 专属</em> <code>--draft-model</code></span>
+                    <input class="st-input" id="k-df2-model" type="text" placeholder="留空自动加载 E:\Strata\dflash2\...">
+                    <small class="field-hint">一般留空即可，Strata 会自动匹配数据目录下的 qwen4-35b-a3b-dflash2.q4_0-selq4.pack。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="pool-affinity cpu 核心亲和 p-cores">
+                    <span>CPU 核心亲和 <code>--pool-affinity</code></span>
+                    <input class="st-input" id="k-affinity" type="text" placeholder="p-cores">
+                    <small class="field-hint">CPU 专家计算线程池绑定策略（推荐 p-cores 仅用性能核，或填 all / e-cores）。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="host-core 主机控制线程 绑核 last">
+                    <span>主机控制线程位置 <code>--host-core</code></span>
+                    <select class="st-input" id="k-host-core">
+                      <option value="last">last（放在末尾逻辑核，减少与工人线程抢占）</option>
+                      <option value="first">first（放在首个逻辑核）</option>
+                      <option value="auto">auto（由系统自动调度）</option>
+                    </select>
+                    <small class="field-hint">控制请求调度/显卡提交主线程的核心分配位置。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="q4_loop 循环双步推理">
+                    <span>Qwen4 循环双步推理 <code>q4_loop</code></span>
+                    <select class="st-input" id="k-q4-loop">
+                      <option value="off">off（标准单遍前向，速度更快）</option>
+                      <option value="on">on（循环计算两遍，大幅增强质量与逻辑且降低思考长度）</option>
+                    </select>
+                    <small class="field-hint">仅部分支持 Loop 的 Qwen4 权重生效；开启会降速并自动停用 MTP/DFlash2。</small>
+                  </label>
+
+                  <div class="form-field form-field--toggles" data-draft-group="mtp" data-psearch="batchMtp 并发 mtp">
+                    <span>高并发草稿选项 <em class="mode-tag mode-tag--mtp">MTP 专属</em></span>
+                    <label class="toggle-row">
+                      <input type="checkbox" id="k-batch-mtp">
+                      <span>并发每请求独立开启 MTP <code>batchMtp</code>（适合 ≥24GB 显存或多并发时）</span>
+                    </label>
+                  </div>
+                </div>
+              </details>
+
+              <!-- Group 3: Responses, Thinking & Sampling Defaults -->
+              <details class="cfg-group">
+                <summary class="cfg-group__summary">
+                  <span>三、思考推理、工具策略与默认采样参数（Sampling）</span>
+                  <span class="muted">配置默认思维预算、未声明工具调用、温度与核采样</span>
+                </summary>
+                <div class="form-grid cfg-group__body">
+                  <label class="form-field" data-psearch="thinking 默认思考 on off">
+                    <span>默认启用思考 <code>thinking</code></span>
+                    <select class="st-input" id="k-thinking">
+                      <option value="on">on（默认开启先思考再作答）</option>
+                      <option value="off">off（仅当请求显式开启时思考）</option>
+                    </select>
+                    <small class="field-hint">控制请求未指定思考标志时的默认行为。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="effort 思考强度 off low high xhigh">
+                    <span>默认思考强度 <code>effort</code></span>
+                    <select class="st-input" id="k-effort">
+                      <option value="off">off（关闭推理链，直出答案）</option>
+                      <option value="low">low（轻度思考，兼顾速度）</option>
+                      <option value="high">high（深度思考，适合复杂代码/推理）</option>
+                      <option value="xhigh">xhigh（极限思考深度，耗时最长）</option>
+                    </select>
+                    <small class="field-hint">当请求未自带 reasoning_effort 时的全局默认强度。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="reasoning_budget_tokens 思考上限 预算 32768">
+                    <span>思考词元预算上限 <code>reasoning_budget_tokens</code></span>
+                    <input class="st-input" id="k-reasoning-budget" type="number" min="0" max="1048576" placeholder="如 32768，留空或 0 不限制">
+                    <small class="field-hint">限制单步思考链最多消耗多少 token，防止难题思考过长。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="effort_position 提示位置 start end 缓存">
+                    <span>推理强度提示位置 <code>effort_position</code></span>
+                    <select class="st-input" id="k-effort-pos">
+                      <option value="">默认（start，置入系统前缀）</option>
+                      <option value="start">start（置首）</option>
+                      <option value="end">end（置尾，切换强度时不破坏前方 KV 前缀缓存）</option>
+                    </select>
+                    <small class="field-hint">选择 end 可在会话中途改变思考强度时保留历史前缀命中。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="undeclared_tool_calls 未声明工具调用 call text">
+                    <span>未声明工具调用处理 <code>undeclared_tool_calls</code></span>
+                    <select class="st-input" id="k-undeclared">
+                      <option value="call">call（交由客户端解析并触发修正提醒）</option>
+                      <option value="text">text（直接当作普通文本返回）</option>
+                    </select>
+                    <small class="field-hint">当模型输出未在请求中声明的 &lt;tool_call&gt; 时的服务端处理策略。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="anthropic_thinking model on_request">
+                    <span>Anthropic 接口思考策略 <code>anthropic_thinking</code></span>
+                    <select class="st-input" id="k-anthropic-thinking">
+                      <option value="">默认（跟随模型设置）</option>
+                      <option value="model">model（跟随模型默认思考）</option>
+                      <option value="on_request">on_request（仅请求要求时思考）</option>
+                    </select>
+                    <small class="field-hint">用于兼容 Claude Code 等 Anthropic 协议客户端的默认思考行为。</small>
+                  </label>
+
+                  <div class="form-field form-field--wide form-field--toggles" data-psearch="fit_max_tokens 截断 输出上限">
+                    <label class="toggle-row">
+                      <input type="checkbox" id="k-fit-max-tokens">
+                      <span>自动缩放 max_tokens 适应剩余上下文 <code>fit_max_tokens</code>（若关闭，超长将按 llama.cpp 规范直接报 400）</span>
+                    </label>
+                  </div>
+
+                  <label class="form-field" data-psearch="sampling temperature 温度 随机性">
+                    <span>默认温度 <code>sampling.temperature</code></span>
+                    <input class="st-input" id="k-s-temp" type="number" step="0.05" min="0" max="10" placeholder="留空使用请求/模型卡片默认 (0.6~1.0)">
+                    <small class="field-hint">控制回答发散度；0 为完全贪心确定性，留空则沿用对话客户端参数。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="sampling top_p 核采样">
+                    <span>默认 Top-P <code>sampling.top_p</code></span>
+                    <input class="st-input" id="k-s-top-p" type="number" step="0.01" min="0.01" max="1" placeholder="留空默认 0.95">
+                    <small class="field-hint">核采样累计概率截断阈值（0~1，常用 0.90~0.95）。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="sampling top_k 候选池">
+                    <span>默认 Top-K <code>sampling.top_k</code></span>
+                    <input class="st-input" id="k-s-top-k" type="number" step="1" min="1" max="64" placeholder="留空默认 20~40">
+                    <small class="field-hint">每步采样只从概率最高的 K 个词中抽取（1~64）。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="sampling min_p 最小概率">
+                    <span>默认 Min-P <code>sampling.min_p</code></span>
+                    <input class="st-input" id="k-s-min-p" type="number" step="0.01" min="0" max="1" placeholder="留空默认 0">
+                    <small class="field-hint">过滤低于最高概率一定比例的噪声尾部候选词（0~1）。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="sampling repetition_penalty 重复惩罚">
+                    <span>重复惩罚 <code>sampling.repetition_penalty</code></span>
+                    <input class="st-input" id="k-s-rep" type="number" step="0.05" min="0.1" max="10" placeholder="留空默认 1.0~1.05">
+                    <small class="field-hint">抑制已生成词连续重复，大于 1.0 表示惩罚重复词。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="sampling presence_penalty 存在惩罚">
+                    <span>存在惩罚 <code>sampling.presence_penalty</code></span>
+                    <input class="st-input" id="k-s-pres" type="number" step="0.1" min="0" max="10" placeholder="留空默认 0（非思考常用 1.5）">
+                    <small class="field-hint">对已经出现过的词施加固定惩罚，减少长输出车轱辘话。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="sampling frequency_penalty 频率惩罚">
+                    <span>频率惩罚 <code>sampling.frequency_penalty</code></span>
+                    <input class="st-input" id="k-s-freq" type="number" step="0.1" min="0" max="10" placeholder="留空默认 0">
+                    <small class="field-hint">按出现次数累计惩罚，词出现越多被选概率越低。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="sampling seed 随机种子 复现">
+                    <span>固定随机种子 <code>sampling.seed</code></span>
+                    <input class="st-input" id="k-s-seed" type="number" step="1" placeholder="留空每次随机；填正整数可复现">
+                    <small class="field-hint">固定后相同输入与状态会趋向给出可重复的采样轨迹。</small>
+                  </label>
+                </div>
+              </details>
+
+              <!-- Group 4: Serving, Stability & Tool Limits -->
+              <details class="cfg-group">
+                <summary class="cfg-group__summary">
+                  <span>四、服务端口、稳定性与工具调用限制</span>
+                  <span class="muted">管理端口、对外别名、并发槽数、空闲卸载及停滞超时</span>
+                </summary>
+                <div class="form-grid cfg-group__body">
+                  <label class="form-field" data-psearch="port 监听端口 8080">
+                    <span>引擎服务端口 <code>port</code></span>
+                    <input class="st-input" id="k-port" type="number" min="1024" max="65535" placeholder="8080">
+                    <small class="field-hint">本地模型 HTTP 接口监听端口（默认 8080）。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="aliases 模型别名 api">
+                    <span>API 模型别名 <code>aliases</code></span>
+                    <input class="st-input" id="k-aliases" type="text" placeholder="多个别名用英文逗号分隔，如 qwen4,local-coder">
+                    <small class="field-hint">允许外部客户端用这些名称通过 API 请求当前模型。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="parallel 并发槽位 1 8">
+                    <span>并发请求槽位 <code>parallel</code></span>
+                    <input class="st-input" id="k-parallel" type="number" min="1" max="8" placeholder="默认 1">
+                    <small class="field-hint">允许同时并行的请求数（1~8）；增大需成倍分配更多 KV 显存。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="idle_unload_s 空闲卸载 自动释放">
+                    <span>空闲自动卸载秒数 <code>idle_unload_s</code></span>
+                    <input class="st-input" id="k-idle-unload" type="number" min="0" max="86400" placeholder="0 或留空表示永不卸载">
+                    <small class="field-hint">无请求达到指定秒数后自动释放显存与内存，节省电脑资源。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="engine_silence_s 停滞超时 300">
+                    <span>引擎停滞超时秒数 <code>engine_silence_s</code></span>
+                    <input class="st-input" id="k-silence-s" type="number" min="0" max="3600" placeholder="默认 300 秒（0 为无限等待）">
+                    <small class="field-hint">引擎无输出超过该时长后自动中止当前卡死请求。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="mcp_timeout_s 工具超时">
+                    <span>服务端工具超时秒数 <code>mcp_timeout_s</code></span>
+                    <input class="st-input" id="k-mcp-timeout" type="number" min="1" max="3600" placeholder="留空用默认">
+                    <small class="field-hint">MCP/服务端工具单次执行的最大等待秒数。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="mcp_max_rounds 工具最大轮数">
+                    <span>服务端最大工具轮数 <code>mcp_max_rounds</code></span>
+                    <input class="st-input" id="k-mcp-rounds" type="number" min="1" max="100" placeholder="留空用默认">
+                    <small class="field-hint">单次请求内允许自动循环调用 MCP 工具的最大轮次。</small>
+                  </label>
+
+                  <label class="form-field" data-psearch="mcp_max_result_chars 工具返回截断字符">
+                    <span>工具结果截断字符数 <code>mcp_max_result_chars</code></span>
+                    <input class="st-input" id="k-mcp-chars" type="number" min="100" max="1000000" placeholder="留空用默认">
+                    <small class="field-hint">单个工具输出塞入上下文前的最大保留字符长度。</small>
+                  </label>
+
+                  <div class="form-field form-field--wide form-field--toggles" data-psearch="lazy_load api_monitor 延迟加载">
+                    <label class="toggle-row">
+                      <input type="checkbox" id="k-lazy-load">
+                      <span>按需首请求再加载模型权重 <code>lazy_load</code>（启动后不占显存，纯文本适用）</span>
+                    </label>
+                    <label class="toggle-row">
+                      <input type="checkbox" id="k-api-monitor">
+                      <span>保留最近 100 条 API 请求元数据用于监控调试 <code>api_monitor</code></span>
+                    </label>
+                  </div>
+                </div>
+              </details>
+
+              <!-- Group 5: Environment Speed Switches & STRATA_* Env -->
+              <details class="cfg-group">
+                <summary class="cfg-group__summary">
+                  <span>五、高级环境变量与底层加速开关（<code>env · STRATA_*</code>）</span>
+                  <span class="muted">管理锁页内存、系统余量保护、计算图优先级与自定义变量</span>
+                </summary>
+                <div class="cfg-group__body">
+                  <p class="muted" style="margin-bottom:10px;line-height:1.55;">
+                    常见变量说明：<code>STRATA_ARENA_PIN_GIB</code> 锁页专家池上限 (GiB)；<code>STRATA_RESIDENT_HEADROOM_GIB</code> 为系统留出的空闲内存安全边界；<code>STRATA_KV_GROW_FLOOR</code> 弹性 KV 最低保留；<code>STRATA_GRAPH_PRIO</code> GPU 流优先级 (1/0)；<code>STRATA_EXPDEC</code> 快速解压内核 (1/0)；<code>STRATA_PREFILL_WARM</code> 预填充预热 (1/0)；<code>STRATA_ROUTE_TAIL_SKIP</code> 尾部路由跳过阈值；<code>STRATA_KVA</code> 长提示词加速 (1/0)。
+                  </p>
+                  <div class="cfg-env-list" id="k-env-list"></div>
+                  <div class="row-gap" style="margin-top:8px;">
+                    <button class="st-btn st-btn--xs" id="k-env-add-btn" type="button">+ 添加环境变量</button>
+                  </div>
+                </div>
+              </details>
+            </div>
+          </div>
+
+          <!-- Fig 2 Style Settings File Card -->
+          <div class="panel-card cfg-file-card">
+            <div class="setting-row" style="padding:0;border:none;">
+              <div class="setting-row__info">
+                <div class="setting-row__title">设置文件</div>
+                <div class="setting-row__hint">你在文件中所做的更改将在下次启动模型时生效（支持用系统编辑器或上方“编辑 JSON”直接修改）。</div>
+              </div>
+              <div class="setting-row__ctrl row-gap">
+                <button class="st-btn st-btn--sm" id="cfg-reveal-file-btn" type="button">所在目录</button>
+                <button class="st-btn st-btn--sm" id="cfg-inline-json-btn" type="button">软件内修改</button>
+                <button class="st-btn st-btn--sm cfg-pill-open-btn" id="cfg-open-file-btn" type="button">打开设置文件</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-head">
+              <div>
+                <h3>系统提示词与自定义规则</h3>
+                <p class="muted">内置 Strata 工作流指令；可在下方补充个人规则，立即生效。</p>
+              </div>
+              <button class="st-btn st-btn--sm st-btn--primary" id="prompt-save-btn" type="button">保存规则</button>
+            </div>
+            <details class="prompt-builtin-box" open>
+              <summary>查看 / 编辑内置系统提示词</summary>
+              <textarea class="st-input prompt-builtin-edit" id="builtin-prompt-input" rows="14" spellcheck="false" placeholder="内置系统提示词…"></textarea>
+              <div class="prompt-builtin-actions">
+                <button class="st-btn st-btn--sm" id="builtin-prompt-reset-btn" type="button">恢复默认</button>
+                <span class="muted">修改后点右上角“保存规则”生效；保存内容与默认一致时自动恢复默认。</span>
+              </div>
+            </details>
+            <label class="form-field" style="margin-top:10px;">
+              <span>自定义附加规则（可选）</span>
+              <textarea class="st-input" id="custom-prompt-input" rows="4" placeholder="例如：始终使用简体中文回答、代码优先清晰模块化、修改网页后自动检查布局与报错…"></textarea>
+            </label>
+          </div>
+
+          <div class="panel-card">
+            <h3>模型后端连接信息</h3>
+            <dl class="kv-list" id="api-info-list"></dl>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. Plugin & Tool Center (Fig 1 Collapsible Builtin Badge + Clear Descriptions) -->
+      <section class="view" id="view-plugins">
+        <div class="stack-container">
+          <div class="panel-card">
+            <div class="panel-head">
+              <div>
+                <h3>扩展插件与工具能力</h3>
+                <p class="muted" id="plugins-dir-note">-</p>
+              </div>
+              <div class="row-gap">
+                <button class="st-btn st-btn--sm" id="plugin-import-btn" type="button">导入 .zip 插件</button>
+                <button class="st-btn st-btn--sm" id="plugin-refresh-btn" type="button">刷新</button>
+                <button class="icon-btn" data-close-view="chat" type="button" title="返回对话">✕</button>
+              </div>
+            </div>
+            <div class="builtin-collapse-bar">
+              <button class="builtin-badge-btn" id="builtin-tools-toggle" type="button" aria-expanded="false">
+                <span>🧩 内置工具能力</span>
+                <span class="sb-badge" id="builtin-tools-badge">0 / 0</span>
+                <span class="builtin-badge-btn__chev" id="builtin-tools-chev">▸ 点击展开</span>
+              </button>
+            </div>
+            <div class="plugin-list" id="builtin-plugin-list" hidden style="margin-top:10px;"></div>
+            <div class="plugin-list" id="custom-plugin-list" style="margin-top:12px;"></div>
+          </div>
+
+          <div class="panel-card">
+            <h3>新建本地工具插件</h3>
+            <div class="form-grid">
+              <label class="form-field"><span>插件标识 (ID)</span>
+                <input class="st-input" id="new-plugin-id" type="text" placeholder="例如 my-helper">
+              </label>
+              <label class="form-field"><span>显示名称</span>
+                <input class="st-input" id="new-plugin-name" type="text" placeholder="例如 我的工具插件">
+              </label>
+              <label class="form-field form-field--wide"><span>功能说明</span>
+                <input class="st-input" id="new-plugin-desc" type="text" placeholder="简述该插件能帮助助手完成什么工作">
+              </label>
+            </div>
+            <div style="margin-top:12px;">
+              <button class="st-btn st-btn--sm st-btn--primary" id="plugin-create-btn" type="button">生成插件目录</button>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-head">
+              <div>
+                <h3>MCP 服务器（Claude Code 工具扩展）</h3>
+                <p class="muted">连接 Model Context Protocol 服务器，其工具将以 mcp__&lt;服务器&gt;__&lt;工具&gt; 形式提供给助手；服务器的 instructions 会自动注入系统上下文。</p>
+              </div>
+              <div class="row-gap">
+                <span class="sb-badge" id="mcp-count-badge">0</span>
+                <button class="st-btn st-btn--sm" id="mcp-refresh-all-btn" type="button">全部重连</button>
+              </div>
+            </div>
+            <div class="plugin-list" id="mcp-server-list" style="margin-top:8px;"></div>
+            <div class="form-grid" style="margin-top:14px;">
+              <label class="form-field"><span>服务器标识 (ID)</span>
+                <input class="st-input" id="mcp-new-id" type="text" placeholder="例如 filesystem">
+              </label>
+              <label class="form-field"><span>显示名称</span>
+                <input class="st-input" id="mcp-new-name" type="text" placeholder="例如 文件系统 MCP">
+              </label>
+              <label class="form-field"><span>类型</span>
+                <select class="st-input" id="mcp-new-kind">
+                  <option value="stdio">stdio（本地命令）</option>
+                  <option value="http">http（Streamable HTTP URL）</option>
+                </select>
+              </label>
+              <label class="form-field" id="mcp-field-command"><span>启动命令</span>
+                <input class="st-input" id="mcp-new-command" type="text" placeholder="例如 npx / python / node">
+              </label>
+              <label class="form-field" id="mcp-field-url" hidden><span>URL</span>
+                <input class="st-input" id="mcp-new-url" type="text" placeholder="例如 http://127.0.0.1:8787/mcp">
+              </label>
+              <label class="form-field form-field--wide"><span>命令参数（空格分隔）</span>
+                <input class="st-input" id="mcp-new-args" type="text" placeholder="例如 -y @modelcontextprotocol/server-filesystem E:\AI-work">
+              </label>
+              <label class="form-field form-field--wide"><span>环境变量（可选，每行一条 KEY=VALUE）</span>
+                <textarea class="st-input" id="mcp-new-env" rows="2" placeholder="例如 MEMORY_FILE_PATH=C:\Users\you\.strata\memory\memory.jsonl"></textarea>
+              </label>
+            </div>
+            <div style="margin-top:12px;">
+              <button class="st-btn st-btn--sm st-btn--primary" id="mcp-add-btn" type="button">添加并连接</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. Workspace Explorer (Fig 3 Real Folder Explorer with Create/Rename/Move/Delete & Drag-Drop) -->
+      <section class="view" id="view-workspace">
+        <div class="stack-container">
+          <div class="panel-card">
+            <div class="panel-head">
+              <div style="flex:1; min-width:260px;">
+                <div class="row-gap">
+                  <h3 style="margin:0;">工作区文件夹</h3>
+                  <div class="ws-breadcrumbs" id="ws-breadcrumbs"></div>
+                </div>
+                <div class="workdir-inline">
+                  <input class="st-input" id="workdir-input" type="text" placeholder="输入工作区目录路径…">
+                  <button class="st-btn st-btn--sm" id="workdir-apply-btn" type="button">切换</button>
+                  <button class="st-btn st-btn--sm" id="ws-pick-btn2" type="button">浏览…</button>
+                </div>
+              </div>
+              <div class="row-gap" style="flex-wrap:wrap;">
+                <button class="st-btn st-btn--sm" id="ws-up-btn" type="button" hidden>↑ 上级</button>
+                <button class="st-btn st-btn--sm" id="ws-new-folder-btn" type="button">+ 新建文件夹</button>
+                <button class="st-btn st-btn--sm" id="ws-new-file-btn" type="button">+ 新建文件</button>
+                <button class="st-btn st-btn--sm" id="ws-open-explorer-btn" type="button" title="在 Windows 资源管理器中打开当前工作区">在资源管理器中打开</button>
+                <button class="st-btn st-btn--sm" id="ws-refresh-btn" type="button">刷新</button>
+                <button class="st-btn st-btn--sm" id="ws-close-btn" type="button" title="关闭工作区文件视图">✕ 关闭</button>
+              </div>
+            </div>
+            <div class="ws-drop-hint muted" style="margin-bottom:8px;">点击文件夹进入，拖拽文件/文件夹到目标文件夹可移动，右侧按钮支持重命名、移动或删除。</div>
+            <div class="ws-explorer-list" id="ws-file-list"></div>
+          </div>
+
+          <div class="panel-card" id="ws-file-preview" hidden>
+            <div class="panel-head">
+              <div>
+                <h3 id="ws-preview-title" style="margin:0;">文件预览</h3>
+                <p class="muted" id="ws-preview-path">-</p>
+              </div>
+              <button class="icon-btn" id="ws-preview-close" type="button" title="关闭文件预览">✕</button>
+            </div>
+            <div id="ws-preview-body"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. Monitor & Logs (Fig 2 Strata Monitor Dashboard) -->
+      <section class="view" id="view-monitor">
+        <div class="mon-shell">
+          <div class="mon-header">
+            <div>
+              <div class="mon-header__title" id="mon-model-heading">Strata Desktop Lite · 实时硬件与推理监控</div>
+              <div class="mon-header__sub" id="mon-model-sub">-</div>
+            </div>
+            <div class="row-gap">
+              <button class="st-btn st-btn--sm" id="mon-toggle-logs-btn" type="button">查看引擎日志</button>
+              <button class="st-btn st-btn--sm" id="mon-refresh-btn" type="button">刷新</button>
+              <button class="icon-btn" data-close-view="chat" type="button" title="返回对话">✕</button>
+            </div>
+          </div>
+
+          <div class="mon-cards-grid" id="mon-cards-grid"></div>
+
+          <div class="mon-strip" id="mon-strip">
+            <div class="mon-strip__item"><span>启动以来的能耗</span><strong id="ms-energy">0.0 Wh</strong></div>
+            <div class="mon-strip__item"><span>启动以来的费用</span><strong id="ms-cost">¥0.00</strong></div>
+            <div class="mon-strip__item"><span>GPU 风扇</span><strong id="ms-fan">-</strong></div>
+            <div class="mon-strip__item"><span>GPU 频率</span><strong id="ms-clock">-</strong></div>
+            <div class="mon-strip__item"><span>引擎实时状态</span><strong id="ms-state">未连接</strong></div>
+          </div>
+
+          <div class="mon-bottom-grid">
+            <div class="panel-card mon-ctx-card">
+              <h3>上下文占用</h3>
+              <div class="mon-gauge-wrap">
+                <svg class="mon-gauge" viewBox="0 0 120 120" width="128" height="128">
+                  <circle class="mon-gauge__bg" cx="60" cy="60" r="46" fill="none" stroke-width="10"/>
+                  <circle class="mon-gauge__fg" id="mon-ctx-arc" cx="60" cy="60" r="46" fill="none" stroke-width="10" stroke-dasharray="289.03" stroke-dashoffset="289.03"/>
+                </svg>
+                <div class="mon-gauge__center">
+                  <div class="mon-gauge__pct" id="mon-ctx-pct">0%</div>
+                  <div class="mon-gauge__sub" id="mon-ctx-frac">0 / 256K</div>
+                </div>
+              </div>
+              <div class="mon-bar-item">
+                <div class="mon-bar-label"><span>显存中的专家</span><span id="mon-experts-val">-</span></div>
+                <div class="mon-bar-track"><div class="mon-bar-fill" id="mon-experts-bar" style="width:0%"></div></div>
+              </div>
+              <div class="mon-bar-item">
+                <div class="mon-bar-label"><span>系统内存</span><span id="mon-ram-val">-</span></div>
+                <div class="mon-bar-track"><div class="mon-bar-fill" id="mon-ram-bar" style="width:0%"></div></div>
+              </div>
+            </div>
+
+            <div class="panel-card mon-req-card">
+              <div class="panel-head" style="margin-bottom:8px;">
+                <h3 style="margin:0;">最近请求</h3>
+                <button class="st-btn st-btn--xs" id="mon-all-req-btn" type="button">显示全部 (0)</button>
+              </div>
+              <div class="mon-table-wrap">
+                <table class="mon-table">
+                  <thead>
+                    <tr>
+                      <th>时间</th>
+                      <th>状态</th>
+                      <th>提示词</th>
+                      <th>已复用</th>
+                      <th>输出</th>
+                      <th>词元/秒</th>
+                      <th>显存命中率</th>
+                      <th>时长</th>
+                    </tr>
+                  </thead>
+                  <tbody id="mon-req-tbody">
+                    <tr><td colspan="8" class="muted" style="text-align:center;padding:18px;">等待引擎请求记录…</td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="mon-req-foot" id="mon-req-foot">尚无已完成请求</div>
+            </div>
+          </div>
+
+          <div class="panel-card mon-log-card" id="mon-log-drawer" hidden>
+            <div class="panel-head">
+              <h3>引擎日志尾部</h3>
+              <button class="st-btn st-btn--sm" id="log-refresh-btn" type="button">刷新日志</button>
+            </div>
+            <pre class="log-box" id="log-tail-box">暂无日志</pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. Serving API Service (Fig 11) -->
+      <section class="view" id="view-serving">
+        <div class="mon-shell">
+          <div class="mon-header">
+            <div>
+              <div class="mon-header__title">API 服务</div>
+              <div class="mon-header__sub">为本机与局域网应用提供 OpenAI 兼容本地网关（默认端口 47831）</div>
+            </div>
+            <div class="row-gap">
+              <button class="st-btn st-btn--sm" id="srv-pause-btn" type="button">暂停服务</button>
+              <button class="st-btn st-btn--sm st-btn--primary" id="srv-connect-btn" type="button">连接应用</button>
+              <button class="icon-btn" data-close-view="chat" type="button" title="返回对话">✕</button>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <dl class="srv-kv-table">
+              <div class="srv-kv-row">
+                <dt>API 基础 URL</dt>
+                <dd class="row-gap">
+                  <code class="srv-code" id="srv-base-url">http://127.0.0.1:47831/v1</code>
+                  <button class="st-btn st-btn--xs" id="srv-copy-url" type="button">复制</button>
+                </dd>
+              </div>
+              <div class="srv-kv-row" id="srv-lan-row" hidden>
+                <dt>局域网其他设备地址</dt>
+                <dd class="row-gap">
+                  <code class="srv-code" id="srv-lan-url">-</code>
+                  <button class="st-btn st-btn--xs" id="srv-copy-lan" type="button">复制</button>
+                </dd>
+              </div>
+              <div class="srv-kv-row">
+                <dt>模型 ID</dt>
+                <dd class="row-gap">
+                  <code class="srv-code" id="srv-model-id">-</code>
+                  <button class="st-btn st-btn--xs" id="srv-copy-model" type="button">复制</button>
+                </dd>
+              </div>
+              <div class="srv-kv-row">
+                <dt>状态</dt>
+                <dd class="row-gap">
+                  <span class="st-pill__dot" id="srv-status-dot" data-state="offline"></span>
+                  <span id="srv-status-text">API 未启动</span>
+                </dd>
+              </div>
+              <div class="srv-kv-row">
+                <dt>局域网</dt>
+                <dd class="row-gap">
+                  <button class="st-btn st-btn--sm" id="srv-lan-toggle" type="button">在局域网共享</button>
+                  <span class="muted" id="srv-lan-hint">仅限本机访问 (127.0.0.1)</span>
+                </dd>
+              </div>
+              <div class="srv-kv-row">
+                <dt>API 密钥</dt>
+                <dd class="row-gap">
+                  <span class="muted" id="srv-key-hint">未设置（本机免密钥直连）</span>
+                  <button class="st-btn st-btn--sm" id="srv-key-set-btn" type="button">设置密钥</button>
+                  <button class="st-btn st-btn--sm st-btn--danger" id="srv-key-clear-btn" type="button" hidden>清除</button>
+                </dd>
+              </div>
+            </dl>
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-head" style="margin-bottom:8px;">
+              <div>
+                <h3 style="margin:0;">请求</h3>
+                <p class="muted" id="srv-req-summary">0 进行中 · 0 排队中 · 0 已完成</p>
+              </div>
+              <button class="st-btn st-btn--xs" id="srv-refresh-btn" type="button">刷新</button>
+            </div>
+            <div class="row-gap" style="justify-content:space-between;flex-wrap:wrap;margin-bottom:12px;">
+              <div class="srv-filter-pills" id="srv-filter-pills">
+                <button class="st-btn st-btn--xs is-active" data-sfilter="all" type="button">全部</button>
+                <button class="st-btn st-btn--xs" data-sfilter="active" type="button">活跃</button>
+                <button class="st-btn st-btn--xs" data-sfilter="done" type="button">完成</button>
+                <button class="st-btn st-btn--xs" data-sfilter="error" type="button">错误</button>
+              </div>
+              <input class="st-input st-input--inline" id="srv-req-search" type="search" placeholder="客户端、模型或请求 ID…">
+            </div>
+            <div id="srv-req-list-wrap"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- Connect App Modal for Serving (Fig 11) -->
+<div class="modal-backdrop" id="connect-app-modal" hidden>
+  <div class="panel-card" style="width:min(680px,92vw);max-height:85vh;overflow-y:auto;">
+    <div class="panel-head">
+      <h3 style="margin:0;">将 Strata 连接到其他应用</h3>
+      <button class="icon-btn" id="connect-app-close" type="button">✕</button>
+    </div>
+    <ol style="font-size:13px;line-height:1.8;padding-left:20px;margin:0 0 12px;">
+      <li>在外部客户端（如 Claude Code、Cursor、Continue、cc-switch 或自写脚本）中选择 OpenAI 兼容接口。</li>
+      <li>将接口地址 (Base URL) 设为 <code id="ca-url">http://127.0.0.1:47831/v1</code>。</li>
+      <li>模型名称填写 <code id="ca-model">-</code>。</li>
+    </ol>
+    <pre class="log-box" id="ca-snippet" style="max-height:240px;"></pre>
+    <div class="row-gap" style="margin-top:12px;justify-content:flex-end;">
+      <button class="st-btn st-btn--sm st-btn--primary" id="ca-copy-btn" type="button">复制配置命令</button>
+    </div>
+  </div>
+</div>
+
+<!-- Strata-Style Settings Modal (Fig 1) -->
+<div class="modal-backdrop" id="settings-modal" hidden>
+  <div class="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+    <div class="settings-modal__head">
+      <h2 id="settings-modal-title">设置</h2>
+      <button class="icon-btn" id="settings-close-btn" type="button" title="关闭设置 (Esc)">✕</button>
+    </div>
+    <div class="settings-layout">
+      <nav class="settings-nav" role="tablist" aria-label="设置分类">
+        <button class="settings-nav__item is-active" data-stab="appearance" type="button">
+          <span class="settings-nav__icon">☼</span><span>外观</span>
+        </button>
+        <button class="settings-nav__item" data-stab="models" type="button">
+          <span class="settings-nav__icon">◈</span><span>模型</span>
+        </button>
+        <button class="settings-nav__item" data-stab="context" type="button">
+          <span class="settings-nav__icon">▤</span><span>上下文与内存</span>
+        </button>
+        <button class="settings-nav__item" data-stab="tools" type="button">
+          <span class="settings-nav__icon">🛠</span><span>工具</span>
+        </button>
+        <button class="settings-nav__item" data-stab="storage" type="button">
+          <span class="settings-nav__icon">▭</span><span>存储</span>
+        </button>
+        <button class="settings-nav__item" data-stab="about" type="button">
+          <span class="settings-nav__icon">ⓘ</span><span>关于</span>
+        </button>
+      </nav>
+
+      <div class="settings-pane">
+        <div class="settings-search-wrap">
+          <div class="settings-search">
+            <span class="settings-search__icon">⌕</span>
+            <input id="settings-search-input" type="search" placeholder="搜索设置...">
+            <button class="st-btn st-btn--xs" id="settings-search-clear" type="button" hidden>清除</button>
+          </div>
+        </div>
+
+        <div class="settings-scroll" id="settings-scroll">
+          <!-- Search Results Panel -->
+          <div id="settings-search-results" hidden></div>
+
+          <!-- Tab 1: 外观 -->
+          <div class="settings-tabpanel is-active" data-spanel="appearance">
+            <h3 class="settings-sec-title">常规</h3>
+            <div class="settings-card">
+              <div class="setting-row" data-skeywords="语言 简体中文 language">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">语言</div>
+                  <div class="setting-row__hint">选择 Strata Desktop Lite 使用的界面语言（仅保留简体中文）。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <select class="st-input st-input--ctrl" id="set-language">
+                    <option value="zh-CN">中文 (简体)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="setting-row" data-skeywords="回答生成期间 发送 排队 等待 实时 enter">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">回答生成期间</div>
+                  <div class="setting-row__hint">助手仍在回答时，你发送消息后按回车会发生什么。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <select class="st-input st-input--ctrl" id="set-while-busy">
+                    <option value="wait">等回答完成</option>
+                    <option value="queue">回答完成后再发送</option>
+                    <option value="interject">发送实时消息</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="setting-row" data-skeywords="提示音 完成 声音 音频 sound">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">工作完成时的提示音</div>
+                  <div class="setting-row__hint">回答或耗时较长的任务完成时，播放一段简短的提示音。</div>
+                </div>
+                <div class="setting-row__ctrl row-gap">
+                  <button class="st-btn st-btn--sm" id="set-play-sound-btn" type="button">播放提示音</button>
+                  <label class="st-switch"><input type="checkbox" id="set-done-sound"><span></span></label>
+                </div>
+              </div>
+
+              <div class="setting-row" data-skeywords="通知 答复 审批 授权 alert notification">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">Strata 需要您答复时通知我</div>
+                  <div class="setting-row__hint">在请求或默认模式下，当助手等待您批准而窗口在后台时，显示桌面通知。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <label class="st-switch"><input type="checkbox" id="set-approval-notify"><span></span></label>
+                </div>
+              </div>
+
+              <div class="setting-row" data-skeywords="托盘 后台 关闭 窗口 tray">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">最小化到托盘</div>
+                  <div class="setting-row__hint">关闭窗口后，程序会继续在托盘（时钟旁边）运行。要停止它，请在托盘菜单中选择“退出”。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <label class="st-switch"><input type="checkbox" id="set-minimize-tray"><span></span></label>
+                </div>
+              </div>
+
+              <div class="setting-row" data-skeywords="开机 自启动 自动运行 autostart startup">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">开机时自动运行 Strata</div>
+                  <div class="setting-row__hint">登录 Windows 计算机时自动启动 Strata Desktop Lite。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <label class="st-switch"><input type="checkbox" id="set-autostart"><span></span></label>
+                </div>
+              </div>
+
+              <div class="setting-row" data-skeywords="自动加载 模型 上次 model">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">自动加载上次使用的模型</div>
+                  <div class="setting-row__hint">启动软件时，如果本机引擎未在运行，自动按上次使用的只读配置拉起模型。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <label class="st-switch"><input type="checkbox" id="set-autoload-model"><span></span></label>
+                </div>
+              </div>
+
+              <div class="setting-row" data-skeywords="标题 自动生成 对话 名称 title">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">自动生成简短对话标题</div>
+                  <div class="setting-row__hint">首轮发送后自动提取简短标题作为侧边栏会话名称。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <label class="st-switch"><input type="checkbox" id="set-auto-title"><span></span></label>
+                </div>
+              </div>
+
+              <div class="setting-row" data-skeywords="新对话 默认 权限 思考强度 permission reasoning">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">新对话默认模式与思考强度</div>
+                  <div class="setting-row__hint">每次软件启动或开启全新会话时的初始权限等级与推理深度。</div>
+                </div>
+                <div class="setting-row__ctrl row-gap">
+                  <select class="st-input st-input--ctrl" id="set-default-perm" style="min-width:118px;">
+                    <option value="ask_all">请求审查</option>
+                    <option value="default">默认询问</option>
+                    <option value="auto">自动·智能</option>
+                    <option value="full">完整·极速</option>
+                  </select>
+                  <select class="st-input st-input--ctrl" id="set-default-effort" style="min-width:96px;">
+                    <option value="xhigh">深度</option>
+                    <option value="high">高</option>
+                    <option value="medium">中</option>
+                    <option value="low">低</option>
+                    <option value="off">关闭</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="setting-row" data-skeywords="规则 系统提示词 prompt rules custom">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">你的规则（自定义系统指令）</div>
+                  <div class="setting-row__hint">助手在每次对话中都会遵循的全局规则，修改后立即生效且不改动模型 JSON。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <button class="st-btn st-btn--sm" id="set-edit-rules-btn" type="button">编辑规则</button>
+                </div>
+              </div>
+            </div>
+
+            <details class="settings-advanced">
+              <summary>高级设置</summary>
+              <div class="settings-card" style="margin-top:8px;">
+                <div class="setting-row" data-skeywords="隐藏失败步骤 噪音 工具错误 hide failed">
+                  <div class="setting-row__info">
+                    <div class="setting-row__title">隐藏失败步骤</div>
+                    <div class="setting-row__hint">在过程记录中折叠隐去非关键的工具失败步骤（需要您确认的操作仍会展示）。</div>
+                  </div>
+                  <div class="setting-row__ctrl">
+                    <label class="st-switch"><input type="checkbox" id="set-hide-failed"><span></span></label>
+                  </div>
+                </div>
+                <div class="setting-row" data-skeywords="电价 费用 功耗 monitor kwh">
+                  <div class="setting-row__info">
+                    <div class="setting-row__title">电价（¥ / kWh）</div>
+                    <div class="setting-row__hint">用于监控看板计算显卡启动以来的预估电费（例如 0.55）。</div>
+                  </div>
+                  <div class="setting-row__ctrl row-gap">
+                    <input class="st-input" id="set-elec-price" type="number" step="0.01" min="0" max="20" style="width:92px;">
+                    <span class="muted">元/度</span>
+                  </div>
+                </div>
+              </div>
+            </details>
+
+            <h3 class="settings-sec-title" style="margin-top:20px;">阅读与专注</h3>
+            <div class="settings-card">
+              <div class="setting-row" data-skeywords="外观 主题 浅色 深色 跟随系统 theme dark light">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">外观主题</div>
+                  <div class="setting-row__hint">切换浅色、深色或跟随系统主题，顶部原生标题栏同步切换。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <select class="st-input st-input--ctrl" id="set-theme">
+                    <option value="light">浅色</option>
+                    <option value="dark">深色</option>
+                    <option value="system">跟随系统</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="setting-row" data-skeywords="字体 侧栏 font">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">界面与数字字体</div>
+                  <div class="setting-row__hint">全软件统一使用微软雅黑 / Segoe UI 等系统字体，代码区域使用 Cascadia Code / Consolas。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <span class="badge-ro">系统默认字体</span>
+                </div>
+              </div>
+
+              <div class="setting-row" data-skeywords="阅读字号 字体大小 size">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">阅读字号</div>
+                  <div class="setting-row__hint">调整对话正文文字大小。</div>
+                </div>
+                <div class="setting-row__ctrl row-gap">
+                  <input id="set-reading-size" type="range" min="12" max="20" step="1" style="width:120px;">
+                  <span id="set-reading-size-val" class="muted" style="min-width:42px;">14 px</span>
+                </div>
+              </div>
+
+              <div class="setting-row" data-skeywords="界面缩放 scale zoom">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">界面缩放</div>
+                  <div class="setting-row__hint">整体放大或缩小界面控件和文字。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <select class="st-input st-input--ctrl" id="set-ui-scale">
+                    <option value="90">90%</option>
+                    <option value="100">100%</option>
+                    <option value="110">110%</option>
+                    <option value="125">125%</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="setting-row" data-skeywords="回复宽度 排版 width">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">回复宽度</div>
+                  <div class="setting-row__hint">控制对话气泡和回答流的最大排版宽度。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <select class="st-input st-input--ctrl" id="set-reply-width">
+                    <option value="comfortable">适中</option>
+                    <option value="wide">宽敞</option>
+                    <option value="full">全宽</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="setting-row" data-skeywords="间距 紧凑 舒适 density">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">界面间距</div>
+                  <div class="setting-row__hint">选择舒适或紧凑的消息与列表排布。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <select class="st-input st-input--ctrl" id="set-density">
+                    <option value="comfortable">舒适</option>
+                    <option value="compact">紧凑</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="setting-row" data-skeywords="专注阅读 隐藏侧栏 focus">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">专注阅读</div>
+                  <div class="setting-row__hint">在对话时隐藏左侧边栏，保留纯净阅读视野。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <label class="st-switch"><input type="checkbox" id="set-focus-mode"><span></span></label>
+                </div>
+              </div>
+
+              <div class="setting-row" data-skeywords="界面布局 知识工作 软件工程 layout knowledge engineering">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">界面布局</div>
+                  <div class="setting-row__hint">“软件工程”提供终端、更改对比、浏览器调试与 API 网关；“知识工作”精简技术面板，聚焦阅读、调研与写作。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <select class="st-input st-input--ctrl" id="set-workspace-layout">
+                    <option value="engineering">软件工程</option>
+                    <option value="knowledge">知识工作</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="setting-row" data-skeywords="布局 联动 工具包 自动匹配 sync tools">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">切换布局时自动匹配工具包</div>
+                  <div class="setting-row__hint">切换为“知识工作”时自动精简终端与页面检查等开发工具以节省 Prompt 开销；切回“软件工程”恢复全套开发工具。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <label class="st-switch"><input type="checkbox" id="set-layout-sync-tools"><span></span></label>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 2: 模型 -->
+          <div class="settings-tabpanel" data-spanel="models">
+            <h3 class="settings-sec-title">本地模型与只读配置</h3>
+            <div class="settings-card">
+              <div class="setting-row" data-skeywords="当前模型 配置 JSON profile">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">当前选定配置文件</div>
+                  <div class="setting-row__hint" id="set-model-summary">-</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <button class="st-btn st-btn--sm st-btn--primary" id="set-goto-models-btn" type="button">打开模型配置页</button>
+                </div>
+              </div>
+              <div class="setting-row" data-skeywords="只读保护 采样参数">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">防自动覆写策略</div>
+                  <div class="setting-row__hint">启动和对话全程对本地 JSON 只读，绝不改动 sampling 等原有运行参数；仅当您显式点击保存时写入。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <span class="badge-ro">已开启保护</span>
+                </div>
+              </div>
+              <div class="setting-row" data-skeywords="设置文件 json 打开 修改 重启">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">设置文件</div>
+                  <div class="setting-row__hint">你在文件中所做的更改将在下次启动模型时生效。</div>
+                </div>
+                <div class="setting-row__ctrl row-gap">
+                  <button class="st-btn st-btn--sm" id="set-open-cfg-file-btn" type="button">打开设置文件</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 3: 上下文与内存 -->
+          <div class="settings-tabpanel" data-spanel="context">
+            <h3 class="settings-sec-title">对话上下文与压缩</h3>
+            <div class="settings-card">
+              <div class="setting-row" data-skeywords="压缩 上下文 阈值 记忆 compact context">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">旧消息上下文提醒 / 压缩阈值</div>
+                  <div class="setting-row__hint" id="set-compact-hint">按当前上下文上限比例计算提醒与自动收敛时机。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <select class="st-input st-input--ctrl" id="set-compact-threshold">
+                    <option value="80">自动 (80%)</option>
+                    <option value="60">60%</option>
+                    <option value="70">70%</option>
+                    <option value="75">75%</option>
+                    <option value="85">85%</option>
+                    <option value="90">90%</option>
+                    <option value="95">95%</option>
+                  </select>
+                </div>
+              </div>
+              <div class="setting-row" data-skeywords="KV 弹性 显存 模型内存">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">KV 缓存与显存参数</div>
+                  <div class="setting-row__hint">当前配置文件的 --kv、--kv-grow 与 --expert-cache 可在“本地模型与配置”页显式查看与保存。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <button class="st-btn st-btn--sm" id="set-ctx-goto-models-btn" type="button">查看 KV 与内存</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 4: 工具 -->
+          <div class="settings-tabpanel" data-spanel="tools">
+            <h3 class="settings-sec-title">基础工具与联网扩展</h3>
+            <div class="settings-card" id="settings-tools-base-card"></div>
+
+            <h3 class="settings-sec-title" style="margin-top:20px;">处理较大的任务</h3>
+            <div class="settings-card" id="settings-tools-large-card"></div>
+
+            <h3 class="settings-sec-title" style="margin-top:20px;">外部 Harness 兼容层</h3>
+            <div class="settings-card" id="settings-harness-card"></div>
+
+            <div class="row-gap" style="margin-top:14px;">
+              <button class="st-btn st-btn--sm" id="set-goto-plugins-btn" type="button">前往插件与自定义工具中心</button>
+            </div>
+          </div>
+
+          <!-- Tab 5: 存储 -->
+          <div class="settings-tabpanel" data-spanel="storage">
+            <h3 class="settings-sec-title">本地目录与缓存管理</h3>
+            <div class="settings-card" id="settings-storage-card"></div>
+          </div>
+
+          <!-- Tab 6: 关于 -->
+          <div class="settings-tabpanel" data-spanel="about">
+            <h3 class="settings-sec-title">关于 Strata Desktop Lite</h3>
+            <div class="settings-card">
+              <div class="setting-row">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">Strata Desktop Lite v0.1.0</div>
+                  <div class="setting-row__hint">轻量独立桌面端 · 只读加载本地 Strata 引擎配置、零遥测上报、全本地持久化对话与插件扩展。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <button class="st-btn st-btn--sm" id="set-goto-monitor-btn" type="button">打开监控与日志</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">隐私与数据说明</div>
+                  <div class="setting-row__hint">对话记录保存在本地应用存储，工具操作严格受所选权限模式（请求 / 默认 / 自动 / 极速）约束。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <span class="badge-ro">纯本地运行</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- In-App Safe Confirm / Prompt Dialog (replaces window.confirm/prompt) -->
+<div class="modal-backdrop" id="app-dialog-modal" hidden style="z-index:110;">
+  <div class="panel-card app-dialog-card" role="dialog" aria-modal="true" style="width:min(440px,92vw);padding:20px 22px;">
+    <div class="panel-head" style="margin-bottom:10px;">
+      <h3 id="app-dialog-title" style="margin:0;">确认操作</h3>
+      <button class="icon-btn icon-btn--xs" id="app-dialog-close" type="button" title="取消 (Esc)">✕</button>
+    </div>
+    <p id="app-dialog-msg" style="margin:0 0 14px;font-size:13.5px;line-height:1.6;color:var(--st-ink-soft);"></p>
+    <input class="st-input" id="app-dialog-input" type="text" hidden style="margin-bottom:14px;">
+    <div class="row-gap" style="justify-content:flex-end;">
+      <button class="st-btn st-btn--sm" id="app-dialog-cancel" type="button">取消</button>
+      <button class="st-btn st-btn--sm st-btn--primary" id="app-dialog-ok" type="button">确定</button>
+    </div>
+  </div>
+</div>
+
+<script src="js/00-core.js"></script>
+<script src="js/10-highlight.js"></script>
+<script src="js/20-preview-dock.js"></script>
+<script src="js/30-conversations.js"></script>
+<script src="js/40-nav-composer.js"></script>
+<script src="js/50-configs-prompt.js"></script>
+<script src="js/60-plugins-mcp.js"></script>
+<script src="js/70-workspace.js"></script>
+<script src="js/80-monitor.js"></script>
+<script src="js/85-model-config.js"></script>
+<script src="js/90-chat-serving.js"></script>
+<script src="js/100-settings.js"></script>
+<script src="js/110-init.js"></script>
+</body>
+</html>

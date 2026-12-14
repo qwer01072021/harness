@@ -1,0 +1,915 @@
+use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+/// Prefer PowerShell 7 (pwsh) when installed; fall back to Windows PowerShell 5.1.
+#[cfg(windows)]
+fn preferred_shell() -> String {
+    let mut candidates: Vec<String> = Vec::new();
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        candidates.push(format!("{local}\\Microsoft\\WindowsApps\\pwsh.exe"));
+    }
+    candidates.push(r"C:\Program Files\PowerShell\7\pwsh.exe".into());
+    if let Ok(pf) = std::env::var("ProgramFiles") {
+        candidates.push(format!("{pf}\\PowerShell\\7\\pwsh.exe"));
+    }
+    for p in candidates {
+        if std::path::Path::new(&p).exists() {
+            return p;
+        }
+    }
+    "powershell.exe".into()
+}
+
+/// Kill a process and all its Windows descendants so CWD/file locks on the workspace are released immediately.
+pub fn kill_pid_tree(pid: u32) {
+    if pid == 0 {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        let _ = Command::new("taskkill.exe")
+            .args(["/F", "/T", "/PID", &pid.to_string()])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+    }
+}
+
+const MAX_OUTPUT_CHARS: usize = 12_000;
+const SKIP_DIRS: &[&str] = &[".git", "node_modules", "__pycache__", ".venv", "target", "dist"];
+
+pub struct TrackedJob {
+    pub pid: u32,
+    pub command: String,
+    pub child: Child,
+}
+
+pub fn fs_tool_schemas() -> Vec<Value> {
+    vec![
+        json!({
+            "type": "function",
+            "function": {
+                "name": "list_dir",
+                "description": "List files and subdirectories inside the active workspace.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string", "description": "Relative path (defaults to '.')." },
+                        "max_entries": { "type": "integer", "description": "Maximum entries (default 200)." }
+                    }
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "glob_files",
+                "description": "Find files by wildcard pattern (e.g. '*.html', 'src/*.rs') inside the workspace.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "pattern": { "type": "string", "description": "Wildcard filename or path pattern." },
+                        "path": { "type": "string", "description": "Base relative directory (default '.')." },
+                        "max_results": { "type": "integer", "description": "Maximum matching paths (default 100)." }
+                    },
+                    "required": ["pattern"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "read_file",
+                "description": "Read a UTF-8 file with 1-based line numbers.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string", "description": "File path to read." },
+                        "start_line": { "type": "integer", "description": "1-based start line (default 1)." },
+                        "end_line": { "type": "integer", "description": "1-based end line (default 200)." }
+                    },
+                    "required": ["path"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "write_file",
+                "description": "Create or overwrite a text file inside the workspace.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string", "description": "Target file path." },
+                        "content": { "type": "string", "description": "Full text content." }
+                    },
+                    "required": ["path", "content"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "edit_file",
+                "description": "Replace a unique exact substring inside an existing file.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string", "description": "File path to edit." },
+                        "old_text": { "type": "string", "description": "Exact existing text (must match once)." },
+                        "new_text": { "type": "string", "description": "Replacement text." }
+                    },
+                    "required": ["path", "old_text", "new_text"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "search_text",
+                "description": "Search for a text substring across workspace files.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "pattern": { "type": "string", "description": "Text pattern to match." },
+                        "path": { "type": "string", "description": "Relative directory or file (default '.')." },
+                        "max_results": { "type": "integer", "description": "Max matches (default 50)." }
+                    },
+                    "required": ["pattern"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "reveal_in_explorer",
+                "description": "Open Windows Explorer with a file or folder selected inside it. Use when the user asks to show, locate or select a file in Explorer.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string", "description": "Workspace-relative or absolute path to reveal." }
+                    },
+                    "required": ["path"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "open_path",
+                "description": "Open a file with its default Windows application, or open a folder in Explorer.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string", "description": "Workspace-relative or absolute path to open." }
+                    },
+                    "required": ["path"]
+                }
+            }
+        }),
+    ]
+}
+
+pub fn shell_tool_schemas() -> Vec<Value> {
+    vec![
+        json!({
+            "type": "function",
+            "function": {
+                "name": "run_command",
+                "description": "Run a PowerShell command in the workspace. Pass background=true for local servers or long jobs.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "command": { "type": "string", "description": "PowerShell command to execute." },
+                        "timeout_sec": { "type": "integer", "description": "Timeout seconds (default 60)." },
+                        "background": { "type": "boolean", "description": "Start as tracked background job." }
+                    },
+                    "required": ["command"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "job_status",
+                "description": "Check running status of tracked background jobs started via run_command(background=true).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "pid": { "type": "integer", "description": "Optional PID to check; omit to list all jobs." }
+                    }
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "stop_job",
+                "description": "Terminate a background job started with run_command(background=true).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "pid": { "type": "integer", "description": "PID of background job to stop." }
+                    },
+                    "required": ["pid"]
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "fetch_url",
+                "description": "Probe a local or remote HTTP URL and return status + body snippet.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "url": { "type": "string", "description": "HTTP URL to fetch." },
+                        "timeout_sec": { "type": "integer", "description": "Request timeout seconds (default 10)." }
+                    },
+                    "required": ["url"]
+                }
+            }
+        }),
+    ]
+}
+
+pub fn todo_tool_schema() -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": "todo_write",
+            "description": "Maintain a 3-5 stage checklist while working on multi-step tasks.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "stages": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "title": { "type": "string" },
+                                "status": { "type": "string", "enum": ["pending", "in_progress", "done"] }
+                            },
+                            "required": ["title", "status"]
+                        }
+                    }
+                },
+                "required": ["stages"]
+            }
+        }
+    })
+}
+
+pub fn present_tool_schema() -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": "present_preview",
+            "description": "Show a generated HTML, SVG, code, text, image, or PDF file from the workspace in the built-in preview card.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Workspace relative file path." },
+                    "title": { "type": "string", "description": "Short display title." }
+                },
+                "required": ["path"]
+            }
+        }
+    })
+}
+
+pub fn ask_user_tool_schema() -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": "ask_user",
+            "description": "Pause and present a multiple-choice question card when a user decision is required.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "question": { "type": "string" },
+                    "options": { "type": "array", "items": { "type": "string" } }
+                },
+                "required": ["question", "options"]
+            }
+        }
+    })
+}
+
+pub fn skills_tool_schema() -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": "use_skill",
+            "description": "List saved SKILL.md skills or read instructions from a specific skill by name.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["list", "read"] },
+                    "name": { "type": "string", "description": "Skill folder name when action is 'read'." }
+                }
+            }
+        }
+    })
+}
+
+pub fn workflow_tool_schemas() -> Vec<Value> {
+    vec![todo_tool_schema(), present_tool_schema(), ask_user_tool_schema()]
+}
+
+pub fn subagent_tool_schema() -> Value {
+    json!({
+        "type": "function",
+        "function": {
+            "name": "subagent",
+            "description": "Delegate a self-contained read/search/research subtask to a helper assistant and get its concise report. Optionally pick a named agent discovered from OpenCode/Claude/Strata agent folders.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "task": { "type": "string", "description": "Clear assignment and expected deliverable." },
+                    "agent": { "type": "string", "description": "Optional named agent, e.g. 'reviewer'. Omit for the default read-only helper." }
+                },
+                "required": ["task"]
+            }
+        }
+    })
+}
+
+pub fn built_in_tool_schemas() -> Vec<Value> {
+    let mut all = fs_tool_schemas();
+    all.extend(shell_tool_schemas());
+    all
+}
+
+fn truncate(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_string();
+    }
+    let half = limit / 2;
+    let head: String = text.chars().take(half).collect();
+    let tail: String = text.chars().rev().take(half).collect::<Vec<_>>().into_iter().rev().collect();
+    format!("{head}\n... [truncated] ...\n{tail}")
+}
+
+/// Strip Windows verbatim prefix (`\\?\` or `\\?\UNC\`) for clean UI and tool display.
+pub fn normalize_display_path(p: &Path) -> PathBuf {
+    let s = p.to_string_lossy();
+    if let Some(stripped) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{stripped}"))
+    } else if let Some(stripped) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(stripped)
+    } else {
+        p.to_path_buf()
+    }
+}
+
+pub fn resolve_safe_path(workdir: &Path, raw: &str, allow_outside: bool) -> Result<PathBuf, String> {
+    let base = normalize_display_path(&fs::canonicalize(workdir).map_err(|e| format!("Invalid workspace: {e}"))?);
+    let input = Path::new(raw);
+    let joined = if input.is_absolute() {
+        input.to_path_buf()
+    } else {
+        base.join(input)
+    };
+    let normalized_raw = if joined.exists() {
+        fs::canonicalize(&joined).map_err(|e| format!("Path resolve failed: {e}"))?
+    } else {
+        let parent = joined.parent().ok_or("Invalid target path")?;
+        let file = joined.file_name().ok_or("Missing file name")?;
+        if parent.exists() {
+            fs::canonicalize(parent)
+                .map_err(|e| format!("Parent resolve failed: {e}"))?
+                .join(file)
+        } else {
+            // Walk up to existing ancestor to verify containment before creating subdirs
+            let mut cur = parent.to_path_buf();
+            let mut tail_parts = vec![file.to_os_string()];
+            while !cur.exists() {
+                if let Some(name) = cur.file_name() {
+                    tail_parts.push(name.to_os_string());
+                }
+                cur = match cur.parent() {
+                    Some(p) => p.to_path_buf(),
+                    None => break,
+                };
+            }
+            let mut acc = fs::canonicalize(&cur).map_err(|e| format!("Ancestor resolve failed: {e}"))?;
+            for part in tail_parts.into_iter().rev() {
+                acc.push(part);
+            }
+            acc
+        }
+    };
+    let normalized = normalize_display_path(&normalized_raw);
+
+    if !allow_outside && !normalized.starts_with(&base) {
+        return Err(format!(
+            "Path '{}' is outside workspace '{}'.",
+            normalized.display(),
+            base.display()
+        ));
+    }
+    Ok(normalized)
+}
+
+pub async fn execute_builtin_tool(
+    name: &str,
+    args: &Value,
+    workdir: &Path,
+    allow_outside: bool,
+    bg_jobs: &mut Vec<TrackedJob>,
+) -> Value {
+    match name {
+        "list_dir" => {
+            let rel = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
+            let max_entries = args.get("max_entries").and_then(|v| v.as_u64()).unwrap_or(200).clamp(1, 1000) as usize;
+            let target = match resolve_safe_path(workdir, rel, allow_outside) {
+                Ok(p) => p,
+                Err(e) => return json!({ "ok": false, "error": e }),
+            };
+            let Ok(rd) = fs::read_dir(&target) else {
+                return json!({ "ok": false, "error": format!("Cannot list directory: {}", target.display()) });
+            };
+            let mut items: Vec<(bool, String)> = rd
+                .flatten()
+                .map(|ent| {
+                    let is_dir = ent.path().is_dir();
+                    let label = if is_dir {
+                        format!("{}/", ent.file_name().to_string_lossy())
+                    } else {
+                        let size = ent.metadata().map(|m| m.len()).unwrap_or(0);
+                        format!("{} ({} B)", ent.file_name().to_string_lossy(), size)
+                    };
+                    (!is_dir, label)
+                })
+                .collect();
+            items.sort();
+            let entries: Vec<String> = items.into_iter().take(max_entries).map(|(_, s)| s).collect();
+            json!({ "ok": true, "path": target.to_string_lossy(), "entries": entries })
+        }
+        "glob_files" => {
+            let Some(pattern) = args.get("pattern").and_then(|v| v.as_str()) else {
+                return json!({ "ok": false, "error": "Missing required parameter 'pattern'." });
+            };
+            let rel = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
+            let max_results = args.get("max_results").and_then(|v| v.as_u64()).unwrap_or(100).clamp(1, 500) as usize;
+            let root = match resolve_safe_path(workdir, rel, allow_outside) {
+                Ok(p) => p,
+                Err(e) => return json!({ "ok": false, "error": e }),
+            };
+            let mut matched = Vec::new();
+            collect_glob(&root, &root, &pattern.replace('\\', "/"), max_results, &mut matched);
+            json!({ "ok": true, "count": matched.len(), "files": matched })
+        }
+        "job_status" => {
+            let filter_pid = args.get("pid").and_then(|v| v.as_u64()).map(|n| n as u32);
+            let list: Vec<Value> = bg_jobs
+                .iter_mut()
+                .filter(|j| filter_pid.map(|p| p == j.pid).unwrap_or(true))
+                .map(|j| {
+                    let alive = matches!(j.child.try_wait(), Ok(None));
+                    json!({ "pid": j.pid, "command": j.command, "running": alive })
+                })
+                .collect();
+            json!({ "ok": true, "jobs": list })
+        }
+        "stop_job" => {
+            let Some(pid) = args.get("pid").and_then(|v| v.as_u64()).map(|n| n as u32) else {
+                return json!({ "ok": false, "error": "Missing required parameter 'pid'." });
+            };
+            if let Some(pos) = bg_jobs.iter().position(|j| j.pid == pid) {
+                let mut j = bg_jobs.remove(pos);
+                kill_pid_tree(pid);
+                let _ = j.child.kill();
+                let _ = j.child.wait();
+                json!({ "ok": true, "stopped_pid": pid })
+            } else {
+                json!({ "ok": false, "error": format!("No tracked background job with pid {pid}.") })
+            }
+        }
+        "read_file" => {
+            let Some(rel) = args.get("path").and_then(|v| v.as_str()) else {
+                return json!({ "ok": false, "error": "Missing required parameter 'path'." });
+            };
+            let target = match resolve_safe_path(workdir, rel, allow_outside) {
+                Ok(p) => p,
+                Err(e) => return json!({ "ok": false, "error": e }),
+            };
+            let Ok(raw) = fs::read_to_string(&target) else {
+                return json!({ "ok": false, "error": format!("Cannot read file: {}", target.display()) });
+            };
+            let start = args.get("start_line").and_then(|v| v.as_u64()).unwrap_or(1).max(1) as usize;
+            let mut end = args.get("end_line").and_then(|v| v.as_u64()).unwrap_or((start + 199) as u64) as usize;
+            if end < start {
+                end = start;
+            }
+            if end - start > 500 {
+                end = start + 500;
+            }
+            let lines: Vec<&str> = raw.lines().collect();
+            let actual_end = end.min(lines.len());
+            let slice = &lines[(start - 1).min(lines.len())..actual_end];
+            let numbered: Vec<String> = slice
+                .iter()
+                .enumerate()
+                .map(|(i, l)| format!("{}: {l}", start + i))
+                .collect();
+            let has_more = actual_end < lines.len();
+            let mut body = truncate(&numbered.join("\n"), MAX_OUTPUT_CHARS);
+            if has_more {
+                body.push_str(&format!(
+                    "\n\n[Showing lines {}-{} of {}. Call read_file with start_line={} to read further.]",
+                    start,
+                    actual_end,
+                    lines.len(),
+                    actual_end + 1
+                ));
+            }
+            json!({
+                "ok": true,
+                "path": target.to_string_lossy(),
+                "total_lines": lines.len(),
+                "has_more": has_more,
+                "content": body,
+            })
+        }
+        "write_file" => {
+            let Some(rel) = args.get("path").and_then(|v| v.as_str()) else {
+                return json!({ "ok": false, "error": "Missing required parameter 'path'." });
+            };
+            let Some(content) = args.get("content").and_then(|v| v.as_str()) else {
+                return json!({ "ok": false, "error": "Missing required parameter 'content'." });
+            };
+            let target = match resolve_safe_path(workdir, rel, allow_outside) {
+                Ok(p) => p,
+                Err(e) => return json!({ "ok": false, "error": e }),
+            };
+            if let Some(parent) = target.parent() {
+                if let Err(e) = fs::create_dir_all(parent) {
+                    return json!({ "ok": false, "error": format!("mkdir failed: {e}") });
+                }
+            }
+            let prev_lines = fs::read_to_string(&target).map(|s| s.lines().count()).unwrap_or(0);
+            let new_lines = content.lines().count();
+            let (added_lines, removed_lines) = if prev_lines == 0 {
+                (new_lines, 0)
+            } else if new_lines >= prev_lines {
+                (new_lines - prev_lines + 1, 1)
+            } else {
+                (1, prev_lines - new_lines + 1)
+            };
+            match fs::write(&target, content) {
+                Ok(()) => json!({
+                    "ok": true,
+                    "path": target.to_string_lossy(),
+                    "rel_path": rel,
+                    "bytes": content.len(),
+                    "lines": new_lines,
+                    "added_lines": added_lines,
+                    "removed_lines": removed_lines,
+                }),
+                Err(e) => json!({ "ok": false, "error": format!("Write failed: {e}") }),
+            }
+        }
+        "edit_file" => {
+            let Some(rel) = args.get("path").and_then(|v| v.as_str()) else {
+                return json!({ "ok": false, "error": "Missing required parameter 'path'." });
+            };
+            let Some(old_text) = args.get("old_text").and_then(|v| v.as_str()) else {
+                return json!({ "ok": false, "error": "Missing required parameter 'old_text'." });
+            };
+            let Some(new_text) = args.get("new_text").and_then(|v| v.as_str()) else {
+                return json!({ "ok": false, "error": "Missing required parameter 'new_text'." });
+            };
+            let target = match resolve_safe_path(workdir, rel, allow_outside) {
+                Ok(p) => p,
+                Err(e) => return json!({ "ok": false, "error": e }),
+            };
+            let Ok(current) = fs::read_to_string(&target) else {
+                return json!({ "ok": false, "error": format!("Cannot read file: {}", target.display()) });
+            };
+            let count = current.matches(old_text).count();
+            let (updated, match_err): (Option<String>, Option<String>) = if count == 1 {
+                (Some(current.replacen(old_text, new_text, 1)), None)
+            } else if count > 1 {
+                (None, Some(format!("old_text matched {count} times; provide more surrounding context so it matches once.")))
+            } else if current.contains("\r\n") && !old_text.contains("\r\n") {
+                let norm_cur = current.replace("\r\n", "\n");
+                let norm_old = old_text.replace("\r\n", "\n");
+                let ncnt = norm_cur.matches(&norm_old).count();
+                if ncnt == 1 {
+                    let norm_new = new_text.replace("\r\n", "\n");
+                    let replaced_lf = norm_cur.replacen(&norm_old, &norm_new, 1);
+                    (Some(replaced_lf.replace('\n', "\r\n")), None)
+                } else if ncnt > 1 {
+                    (None, Some(format!("old_text matched {ncnt} times; provide more surrounding context so it matches once.")))
+                } else {
+                    (None, Some("old_text not found in file. Use read_file on this path to inspect exact current lines before retrying edit_file.".into()))
+                }
+            } else {
+                (None, Some("old_text not found in file. Use read_file on this path to inspect exact current lines before retrying edit_file.".into()))
+            };
+            let Some(updated) = updated else {
+                return json!({ "ok": false, "error": match_err.unwrap_or_else(|| "Edit failed".into()) });
+            };
+            let added_lines = new_text.lines().count();
+            let removed_lines = old_text.lines().count();
+            let total_bytes = updated.len();
+            match fs::write(&target, updated) {
+                Ok(()) => json!({
+                    "ok": true,
+                    "path": target.to_string_lossy(),
+                    "rel_path": rel,
+                    "bytes": total_bytes,
+                    "replaced": 1,
+                    "added_lines": added_lines,
+                    "removed_lines": removed_lines,
+                }),
+                Err(e) => json!({ "ok": false, "error": format!("Write failed: {e}") }),
+            }
+        }
+        "search_text" => {
+            let Some(pattern) = args.get("pattern").and_then(|v| v.as_str()) else {
+                return json!({ "ok": false, "error": "Missing required parameter 'pattern'." });
+            };
+            let rel = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
+            let max_results = args.get("max_results").and_then(|v| v.as_u64()).unwrap_or(50).clamp(1, 200) as usize;
+            let root = match resolve_safe_path(workdir, rel, allow_outside) {
+                Ok(p) => p,
+                Err(e) => return json!({ "ok": false, "error": e }),
+            };
+            let mut matches = Vec::new();
+            collect_matches(&root, &root, pattern, max_results, &mut matches);
+            json!({ "ok": true, "count": matches.len(), "matches": matches })
+        }
+        "reveal_in_explorer" => {
+            let rel = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
+            let target = match resolve_safe_path(workdir, rel, allow_outside) {
+                Ok(p) => p,
+                Err(e) => return json!({ "ok": false, "error": e }),
+            };
+            if !target.exists() {
+                return json!({ "ok": false, "error": format!("Path does not exist: {}", target.display()) });
+            }
+            #[cfg(windows)]
+            {
+                match Command::new("explorer.exe")
+                    .arg(format!("/select,{}", normalize_display_path(&target).display()))
+                    .spawn()
+                {
+                    Ok(_) => json!({ "ok": true, "path": target.to_string_lossy(), "revealed": true }),
+                    Err(e) => json!({ "ok": false, "error": format!("Failed to reveal in Explorer: {e}") }),
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                json!({ "ok": false, "error": "reveal_in_explorer is only supported on Windows." })
+            }
+        }
+        "open_path" => {
+            let rel = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
+            let target = match resolve_safe_path(workdir, rel, allow_outside) {
+                Ok(p) => p,
+                Err(e) => return json!({ "ok": false, "error": e }),
+            };
+            if !target.exists() {
+                return json!({ "ok": false, "error": format!("Path does not exist: {}", target.display()) });
+            }
+            #[cfg(windows)]
+            {
+                match Command::new("cmd.exe")
+                    .args(["/c", "start", "", &normalize_display_path(&target).to_string_lossy()])
+                    .current_dir(std::env::temp_dir())
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn()
+                {
+                    Ok(_) => json!({ "ok": true, "path": target.to_string_lossy(), "opened": true }),
+                    Err(e) => json!({ "ok": false, "error": format!("Failed to open path: {e}") }),
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                json!({ "ok": false, "error": "open_path is only supported on Windows." })
+            }
+        }
+        "run_command" => {
+            let Some(command) = args.get("command").and_then(|v| v.as_str()) else {
+                return json!({ "ok": false, "error": "Missing required parameter 'command'." });
+            };
+            let bg = args.get("background").and_then(|v| v.as_bool()).unwrap_or(false);
+            let timeout_sec = args.get("timeout_sec").and_then(|v| v.as_u64()).unwrap_or(60).clamp(1, 300);
+
+            let mut cmd = if cfg!(windows) {
+                let mut c = Command::new(preferred_shell());
+                c.args(["-NoProfile", "-Command", command]);
+                #[cfg(windows)]
+                c.creation_flags(CREATE_NO_WINDOW);
+                c
+            } else {
+                let mut c = Command::new("sh");
+                c.args(["-c", command]);
+                c
+            };
+            cmd.current_dir(workdir);
+
+            if bg {
+                cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+                return match cmd.spawn() {
+                    Ok(mut child) => {
+                        tokio::time::sleep(Duration::from_millis(700)).await;
+                        let alive = matches!(child.try_wait(), Ok(None));
+                        let pid = child.id();
+                        bg_jobs.push(TrackedJob {
+                            pid,
+                            command: command.to_string(),
+                            child,
+                        });
+                        json!({ "ok": alive, "background": true, "pid": pid, "running": alive })
+                    }
+                    Err(e) => json!({ "ok": false, "error": format!("Spawn failed: {e}") }),
+                };
+            }
+
+            cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+            let Ok(mut child) = cmd.spawn() else {
+                return json!({ "ok": false, "error": "Failed to spawn shell process." });
+            };
+            let deadline = Instant::now() + Duration::from_secs(timeout_sec);
+            loop {
+                match child.try_wait() {
+                    Ok(Some(_)) => {
+                        let out = child.wait_with_output().ok();
+                        let (code, stdout, stderr) = if let Some(o) = out {
+                            (
+                                o.status.code().unwrap_or(-1),
+                                String::from_utf8_lossy(&o.stdout).into_owned(),
+                                String::from_utf8_lossy(&o.stderr).into_owned(),
+                            )
+                        } else {
+                            (-1, String::new(), String::new())
+                        };
+                        return json!({
+                            "ok": code == 0,
+                            "exit_code": code,
+                            "stdout": truncate(&stdout, MAX_OUTPUT_CHARS),
+                            "stderr": truncate(&stderr, MAX_OUTPUT_CHARS),
+                        });
+                    }
+                    Ok(None) => {
+                        if Instant::now() >= deadline {
+                            kill_pid_tree(child.id());
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            return json!({
+                                "ok": false,
+                                "error": format!("Command timed out after {timeout_sec}s. Use background=true for servers."),
+                            });
+                        }
+                        tokio::time::sleep(Duration::from_millis(80)).await;
+                    }
+                    Err(e) => return json!({ "ok": false, "error": format!("Wait failed: {e}") }),
+                }
+            }
+        }
+        "fetch_url" => {
+            let Some(url) = args.get("url").and_then(|v| v.as_str()) else {
+                return json!({ "ok": false, "error": "Missing required parameter 'url'." });
+            };
+            let timeout_sec = args.get("timeout_sec").and_then(|v| v.as_u64()).unwrap_or(10).clamp(1, 60);
+            let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(timeout_sec)).build() else {
+                return json!({ "ok": false, "error": "Failed to build HTTP client." });
+            };
+            match client.get(url).send().await {
+                Ok(resp) => {
+                    let status = resp.status().as_u16();
+                    let body = resp.text().await.unwrap_or_default();
+                    json!({
+                        "ok": (200..400).contains(&status),
+                        "status": status,
+                        "body": truncate(&body, 4000),
+                    })
+                }
+                Err(e) => json!({ "ok": false, "error": format!("Fetch failed: {e}") }),
+            }
+        }
+        _ => json!({ "ok": false, "error": format!("Unknown built-in tool '{name}'.") }),
+    }
+}
+
+fn wildcard_match(pat: &str, text: &str) -> bool {
+    let p: Vec<char> = pat.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let (mut star, mut match_ti) = (None, 0usize);
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi].eq_ignore_ascii_case(&t[ti])) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            match_ti = ti;
+            pi += 1;
+        } else if let Some(s) = star {
+            pi = s + 1;
+            match_ti += 1;
+            ti = match_ti;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+fn collect_glob(base: &Path, dir: &Path, pattern: &str, max_results: usize, out: &mut Vec<String>) {
+    if out.len() >= max_results {
+        return;
+    }
+    let Ok(rd) = fs::read_dir(dir) else {
+        return;
+    };
+    let clean_pat = pattern.trim_start_matches("**/");
+    for entry in rd.flatten() {
+        if out.len() >= max_results {
+            break;
+        }
+        let path = entry.path();
+        if path.is_dir() {
+            let name = entry.file_name();
+            if SKIP_DIRS.iter().any(|s| name.to_string_lossy().as_ref() == *s) {
+                continue;
+            }
+            collect_glob(base, &path, pattern, max_results, out);
+        } else {
+            let rel = path.strip_prefix(base).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+            let fname = entry.file_name().to_string_lossy().to_string();
+            if wildcard_match(clean_pat, &rel) || (!pattern.contains('/') && wildcard_match(clean_pat, &fname)) {
+                out.push(rel);
+            }
+        }
+    }
+}
+
+fn collect_matches(base: &Path, dir: &Path, pattern: &str, max_results: usize, out: &mut Vec<String>) {
+    if out.len() >= max_results {
+        return;
+    }
+    if dir.is_file() {
+        search_one_file(base, dir, pattern, max_results, out);
+        return;
+    }
+    let Ok(rd) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in rd.flatten() {
+        if out.len() >= max_results {
+            break;
+        }
+        let path = entry.path();
+        if path.is_dir() {
+            let name = entry.file_name();
+            if SKIP_DIRS.iter().any(|s| name.to_string_lossy().as_ref() == *s) {
+                continue;
+            }
+            collect_matches(base, &path, pattern, max_results, out);
+        } else {
+            search_one_file(base, &path, pattern, max_results, out);
+        }
+    }
+}
+
+fn search_one_file(base: &Path, file: &Path, pattern: &str, max_results: usize, out: &mut Vec<String>) {
+    let Ok(meta) = fs::metadata(file) else {
+        return;
+    };
+    if meta.len() > 2_000_000 {
+        return;
+    }
+    let Ok(bytes) = fs::read(file) else {
+        return;
+    };
+    if bytes.iter().take(4096).any(|b| *b == 0) {
+        return;
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let rel = file.strip_prefix(base).unwrap_or(file).to_string_lossy();
+    for (idx, line) in text.lines().enumerate() {
+        if line.contains(pattern) {
+            let preview: String = line.chars().take(240).collect();
+            out.push(format!("{rel}:{}: {preview}", idx + 1));
+            if out.len() >= max_results {
+                break;
+            }
+        }
+    }
+}
