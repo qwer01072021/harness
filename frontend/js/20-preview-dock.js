@@ -1,5 +1,5 @@
 // Strata Desktop Lite — preview drawer, right utility dock, side chat
-import { appPrompt, appState, esc, fmtTokens, invoke, runRefresh, stripWinPrefix, toast } from "./00-core.js";
+import { $, appPrompt, appState, esc, fmtTokens, invoke, runRefresh, stripWinPrefix, toast } from "./00-core.js";
 import { buildCodePreviewEl } from "./10-highlight.js";
 import { clampPaneWidths } from "./110-init.js";
 import { fmtBytes } from "./30-conversations.js";

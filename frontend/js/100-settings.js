@@ -1,5 +1,5 @@
 // Strata Desktop Lite — settings modal
-import { STORAGE_CONVS, appConfirm, appState, applyThemeChoice, esc, fmtTokens, invoke, playDoneChime, toast } from "./00-core.js";
+import { $, STORAGE_CONVS, appConfirm, appState, applyThemeChoice, esc, fmtTokens, invoke, playDoneChime, toast } from "./00-core.js";
 import { applyWorkspaceLayout, createNewConversation } from "./90-chat-serving.js";
 import { closeAllPopovers, renderSlashHighlight, slashCursor, switchTab } from "./40-nav-composer.js";
 import { fillPromptPanel, loadHarness, revealPath } from "./50-configs-prompt.js";

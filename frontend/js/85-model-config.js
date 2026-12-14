@@ -1,5 +1,5 @@
 // Strata Desktop Lite — model config editor: env rows, raw JSON editor
-import { appState, esc, invoke, runRefresh, stripWinPrefix, toast } from "./00-core.js";
+import { $, appState, esc, invoke, runRefresh, stripWinPrefix, toast } from "./00-core.js";
 import { applyConfigToForm, renderProfileSelect, updateWorkdirUI } from "./50-configs-prompt.js";
 import { loadWorkspaceFiles } from "./70-workspace.js";
 

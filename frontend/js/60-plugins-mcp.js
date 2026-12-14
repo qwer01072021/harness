@@ -1,5 +1,5 @@
 // Strata Desktop Lite — plugins list, MCP server management
-import { appConfirm, appState, esc, invoke, runRefresh, toast } from "./00-core.js";
+import { $, appConfirm, appState, esc, invoke, runRefresh, toast } from "./00-core.js";
 import { autoResizePrompt } from "./40-nav-composer.js";
 
   // ---- Plugins (Fig 1 Collapsible Builtin Badge + Clear Descriptions) ----

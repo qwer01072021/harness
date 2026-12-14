@@ -1,6 +1,6 @@
 // Strata Desktop Lite — new conversation, serving view, assistant card, chat dispatch
 import { activeConv, appendCompactNoticeCard, buildMessageFooter, clearApprovalDock, clearPendingQuote, makeConv, renderConversations, renderEmptyState, saveConversations } from "./30-conversations.js";
-import { appPrompt, appState, esc, fmtSecs, fmtTokens, invoke, runRefresh, tauriDialog } from "./00-core.js";
+import { $, appPrompt, appState, esc, fmtSecs, fmtTokens, invoke, runRefresh, tauriDialog } from "./00-core.js";
 import { applyAppearanceSettings, openSettingsModal, renderSettingsTools } from "./100-settings.js";
 import { autoResizePrompt, closeAllPopovers, exportActiveConversation, openWebsitePreview, pickFolderForWorkdir, pickPreviewLocalFile, renderAttachments, runCompactCommand, showSlashHelpCard, startLoopCommand, stopLoopCommand, switchTab, updateEffortUI, updatePermissionUI } from "./40-nav-composer.js";
 import { fillPromptPanel } from "./50-configs-prompt.js";

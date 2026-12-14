@@ -1,6 +1,6 @@
 // Strata Desktop Lite — init(), resizers, boot
 import { activeConv, loadConversations, renderConversationThread, renderConversations, renderTodoStages, switchConversation, upsertPreviewArtifact } from "./30-conversations.js";
-import { addDailyTokens, appState, applyThemeChoice, esc, invoke, notifyBackground, playDoneChime, stripWinPrefix, tauriEvent } from "./00-core.js";
+import { $, addDailyTokens, appState, applyThemeChoice, esc, invoke, notifyBackground, playDoneChime, stripWinPrefix, tauriEvent } from "./00-core.js";
 import { applyAppearanceSettings } from "./100-settings.js";
 import { autoResizePrompt, updateEffortUI, updatePermissionUI } from "./40-nav-composer.js";
 import { commitAssistantToConv, dispatchPromptSubmission, refreshServingView, scrollBottom, setBusy } from "./90-chat-serving.js";

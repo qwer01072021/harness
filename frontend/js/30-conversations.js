@@ -1,5 +1,5 @@
 // Strata Desktop Lite — conversation persistence, thread rendering
-import { STORAGE_CONVS, appConfirm, appState, esc, fmtAge, fmtSecs, invoke, stripWinPrefix, toast } from "./00-core.js";
+import { $, STORAGE_CONVS, appConfirm, appState, esc, fmtAge, fmtSecs, invoke, stripWinPrefix, toast } from "./00-core.js";
 import { autoResizePrompt, stopLoopCommand, switchTab } from "./40-nav-composer.js";
 import { createAssistantCard, dispatchPromptSubmission, scrollBottom } from "./90-chat-serving.js";
 import { openPreviewDrawer } from "./20-preview-dock.js";
