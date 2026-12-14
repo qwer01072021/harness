@@ -1,5 +1,7 @@
 // Strata Desktop Lite — plugins list, MCP server management
-// Split from app.js (kept as app.js.bak). Pure code move, no logic changes.
+import { appConfirm, appState, esc, invoke, runRefresh, toast } from "./00-core.js";
+import { autoResizePrompt } from "./40-nav-composer.js";
+
   // ---- Plugins (Fig 1 Collapsible Builtin Badge + Clear Descriptions) ----
   $("builtin-tools-toggle").addEventListener("click", () => {
     const list = $("builtin-plugin-list");
@@ -9,7 +11,7 @@
     $("builtin-tools-chev").textContent = open ? "▾ 点击收起" : "▸ 点击展开";
   });
 
-  function renderPlugins() {
+  export function renderPlugins() {
     const builtinList = $("builtin-plugin-list");
     const customList = $("custom-plugin-list");
     const enabledCount = appState.plugins.filter((p) => p.manifest.enabled).length;
@@ -94,14 +96,14 @@
     $("mcp-field-url").hidden = !http;
   });
 
-  async function refreshMcpList() {
+  export async function refreshMcpList() {
     try {
       appState.mcpServers = await invoke("get_mcp_servers");
     } catch (e) { /* keep previous list */ }
     renderMcpServers();
   }
 
-  function renderMcpServers() {
+  export function renderMcpServers() {
     const list = $("mcp-server-list");
     if (!list) return;
     const servers = appState.mcpServers || [];

@@ -1,7 +1,16 @@
 // Strata Desktop Lite — navigation, popovers, attachments, composer, slash commands
-// Split from app.js (kept as app.js.bak). Pure code move, no logic changes.
+import { EFFORT_LABELS, PERM_LABELS, appPrompt, appState, applyThemeChoice, esc, invoke, stripWinPrefix, tauriDialog, tauriEvent, toast } from "./00-core.js";
+import { activeConv, appendCompactNoticeCard, renderConversations, saveConversations } from "./30-conversations.js";
+import { applyAppearanceSettings, closeSettingsModal, openSettingsModal } from "./100-settings.js";
+import { closePreviewDrawer, openPreviewDrawer, openRightDock } from "./20-preview-dock.js";
+import { createNewConversation, dispatchPromptSubmission, refreshServingView, scrollBottom } from "./90-chat-serving.js";
+import { loadWorkspaceFiles } from "./70-workspace.js";
+import { refreshMonitorDashboard, updateTelemetryDisplays } from "./80-monitor.js";
+import { renderMarkdown } from "./10-highlight.js";
+import { updateWorkdirUI } from "./50-configs-prompt.js";
+
   // ---- Navigation & Sidebar ----
-  function switchTab(tabName) {
+  export function switchTab(tabName) {
     appState.activeTab = tabName;
     document.querySelectorAll(".sb-nav-item").forEach((b) => b.classList.toggle("is-active", b.dataset.tab === tabName));
     document.querySelectorAll(".view").forEach((v) => v.classList.remove("is-active"));
@@ -82,7 +91,7 @@
   });
 
   // ---- Popovers ----
-  function closeAllPopovers() {
+  export function closeAllPopovers() {
     ["plus-menu", "slash-menu", "effort-menu", "perm-menu"].forEach((id) => {
       const el = $(id);
       if (el) el.hidden = true;
@@ -91,7 +100,7 @@
     $("perm-btn").classList.remove("is-open");
   }
 
-  function togglePopover(menuId, btnId) {
+  export function togglePopover(menuId, btnId) {
     const menu = $(menuId);
     const wasOpen = !menu.hidden;
     closeAllPopovers();
@@ -109,7 +118,7 @@
   $("effort-btn").addEventListener("click", (e) => { e.stopPropagation(); togglePopover("effort-menu", "effort-btn"); });
   $("perm-btn").addEventListener("click", (e) => { e.stopPropagation(); togglePopover("perm-menu", "perm-btn"); });
 
-  function updateEffortUI(effort) {
+  export function updateEffortUI(effort) {
     appState.reasoningEffort = effort;
     $("effort-label").textContent = EFFORT_LABELS[effort] || effort;
     $("effort-menu").querySelectorAll(".popover-option").forEach((b) => b.classList.toggle("is-selected", b.dataset.effort === effort));
@@ -122,7 +131,7 @@
     });
   });
 
-  function updatePermissionUI(mode) {
+  export function updatePermissionUI(mode) {
     appState.permissionMode = mode;
     $("perm-label").textContent = PERM_LABELS[mode] || mode;
     $("perm-menu").querySelectorAll(".popover-perm-item").forEach((b) => b.classList.toggle("is-selected", b.dataset.perm === mode));
@@ -136,7 +145,7 @@
   });
 
   // ---- Attachments ----
-  function renderAttachments() {
+  export function renderAttachments() {
     const row = $("attachments-row");
     if (!appState.attachments.length) {
       row.hidden = true;
@@ -159,7 +168,7 @@
     renderAttachments();
   });
 
-  async function pickFilesAndAttach() {
+  export async function pickFilesAndAttach() {
     closeAllPopovers();
     if (!tauriDialog?.open) return;
     const picked = await tauriDialog.open({ directory: false, multiple: true });
@@ -175,7 +184,7 @@
     $("prompt-input").focus();
   }
 
-  async function pickFolderForWorkdir(asAttachment = false) {
+  export async function pickFolderForWorkdir(asAttachment = false) {
     closeAllPopovers();
     if (!tauriDialog?.open) return;
     try {
@@ -226,7 +235,7 @@
     }
   });
 
-  const composerEl = $("composer");
+  export const composerEl = $("composer");
   composerEl.addEventListener("dragover", (e) => { e.preventDefault(); composerEl.classList.add("is-dragover"); });
   composerEl.addEventListener("dragleave", () => composerEl.classList.remove("is-dragover"));
   composerEl.addEventListener("drop", async (e) => {
@@ -247,7 +256,7 @@
     renderAttachments();
   });
 
-  async function attachPaths(paths) {
+  export async function attachPaths(paths) {
     for (const p of paths) {
       try {
         appState.attachments.push(await invoke("read_attachment_preview", { path: p }));
@@ -270,7 +279,7 @@
   }
 
   // ---- Composer Auto-Resize & Slash Commands ----
-  function autoResizePrompt() {
+  export function autoResizePrompt() {
     const ta = $("prompt-input");
     if (!ta) return;
     ta.style.height = "auto";
@@ -280,10 +289,10 @@
     ta.style.overflowY = ta.scrollHeight > maxH ? "auto" : "hidden";
   }
 
-  let slashCursor = 0;
-  let activeLoop = null;
+  export let slashCursor = 0;
+  export let activeLoop = null;
 
-  function stopLoopCommand(silent = false) {
+  export function stopLoopCommand(silent = false) {
     if (activeLoop?.timer) {
       clearInterval(activeLoop.timer);
       activeLoop = null;
@@ -296,7 +305,7 @@
 
   $("loop-stop-btn").addEventListener("click", () => stopLoopCommand(false));
 
-  function parseLoopSpec(rest) {
+  export function parseLoopSpec(rest) {
     const trimmed = String(rest || "").trim();
     if (!trimmed || /^stop$/i.test(trimmed)) return { stop: true };
     const m = /^(\d+)\s*([smh])\s+([\s\S]+)$/i.exec(trimmed);
@@ -311,7 +320,7 @@
     return { stop: false, intervalMs, prompt };
   }
 
-  function startLoopCommand(rest) {
+  export function startLoopCommand(rest) {
     const spec = parseLoopSpec(rest);
     if (spec.stop) {
       stopLoopCommand(false);
@@ -334,7 +343,7 @@
     }
   }
 
-  async function runCompactCommand() {
+  export async function runCompactCommand() {
     if (appState.busy) {
       appendCompactNoticeCard({ ok: false, message: "当前正在生成回答，请等待完成后再执行 /compact。" });
       return;
@@ -370,7 +379,7 @@
     }
   }
 
-  async function pickPreviewLocalFile() {
+  export async function pickPreviewLocalFile() {
     if (!tauriDialog?.open) return;
     const picked = await tauriDialog.open({ directory: false, multiple: false, defaultPath: appState.workdir || undefined });
     if (typeof picked !== "string" || !picked) return;
@@ -391,7 +400,7 @@
     }
   }
 
-  async function openWebsitePreview(rawUrl = "") {
+  export async function openWebsitePreview(rawUrl = "") {
     let url = String(rawUrl || "").trim();
     if (!url) {
       url = (await appPrompt({
@@ -418,7 +427,7 @@
     });
   }
 
-  async function exportActiveConversation() {
+  export async function exportActiveConversation() {
     const conv = activeConv();
     if (!conv?.entries?.length) {
       appendCompactNoticeCard({ ok: false, message: "当前对话还没有可导出的消息。" });
@@ -443,7 +452,7 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 1500);
   }
 
-  function showSlashHelpCard() {
+  export function showSlashHelpCard() {
     const cmds = buildSlashItems("");
     const lines = cmds.map((c) => `- **${c.cmd}**：${c.desc}`).join("\n");
     const empty = $("empty-state");
@@ -455,7 +464,7 @@
     scrollBottom();
   }
 
-  function buildSlashItems(filter = "") {
+  export function buildSlashItems(filter = "") {
     const builtins = [
       { cmd: "/compact", desc: "压缩较早的对话消息以释放上下文空间", immediate: true, action: () => runCompactCommand() },
       { cmd: "/goal", desc: "设定长期目标并让助手持续执行直到完成", action: () => { $("prompt-input").value = "/goal "; $("prompt-input").focus(); autoResizePrompt(); } },
@@ -522,13 +531,13 @@
     return builtins.filter((it) => !q || it.cmd.toLowerCase().includes(q) || it.desc.toLowerCase().includes(q));
   }
 
-  function renderSlashHighlight(menu) {
+  export function renderSlashHighlight(menu) {
     const btns = Array.from(menu.querySelectorAll(".popover-option"));
     btns.forEach((b, i) => b.classList.toggle("is-selected", i === slashCursor));
     btns[slashCursor]?.scrollIntoView({ block: "nearest" });
   }
 
-  function openSlashMenu(filter = "") {
+  export function openSlashMenu(filter = "") {
     const items = buildSlashItems(filter);
     const menu = $("slash-menu");
     if (!items.length) { menu.hidden = true; return; }

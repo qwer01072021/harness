@@ -1,7 +1,13 @@
 // Strata Desktop Lite — model configs, workdir UI, explorer, harness, prompt panel
-// Split from app.js (kept as app.js.bak). Pure code move, no logic changes.
+import { activeConv, saveConversations } from "./30-conversations.js";
+import { appState, esc, invoke, stripWinPrefix, toast } from "./00-core.js";
+import { loadRawJsonFromDisk, renderEnvRows, updateDraftingModeUI } from "./85-model-config.js";
+import { renderKV } from "./10-highlight.js";
+import { renderSettingsHarness, renderSettingsStorage } from "./100-settings.js";
+import { updateTelemetryDisplays } from "./80-monitor.js";
+
   // ---- Configs & System Prompt ----
-  function updateWorkdirUI(resolved) {
+  export function updateWorkdirUI(resolved) {
     const clean = stripWinPrefix(resolved);
     appState.workdir = clean;
     const leaf = clean ? clean.split(/[\\/]/).filter(Boolean).pop() || clean : "-";
@@ -16,7 +22,7 @@
   }
 
   // ---- Explorer integration: reveal files/folders in Windows Explorer ----
-  async function revealPath(path) {
+  export async function revealPath(path) {
     if (!path) return;
     try {
       await invoke("reveal_in_explorer", { path });
@@ -26,7 +32,7 @@
   }
 
   // ---- Harness compatibility layer (OpenCode / Claude / Codex / Gemini) ----
-  async function loadHarness(force = false) {
+  export async function loadHarness(force = false) {
     const wd = appState.workdir || "";
     if (!force && appState.harness && appState.harnessWorkdir === wd) return appState.harness;
     try {
@@ -43,7 +49,7 @@
     return appState.harness;
   }
 
-  function applyConfigToForm(cfg, idx) {
+  export function applyConfigToForm(cfg, idx) {
     appState.selectedConfig = cfg;
     if (typeof idx === "number") appState.selectedIdx = idx;
     if (!cfg) return;
@@ -129,7 +135,7 @@
     updateTelemetryDisplays(appState.lastMetrics);
   }
 
-  function renderProfileSelect() {
+  export function renderProfileSelect() {
     $("profile-select").innerHTML = appState.configs
       .map((c, idx) => `<option value="${idx}">${esc(c.id)} (${esc(c.model_name)})</option>`)
       .join("");
@@ -142,7 +148,7 @@
     }
   }
 
-  async function selectConfigByIndex(idx) {
+  export async function selectConfigByIndex(idx) {
     const cfg = appState.configs[idx];
     if (!cfg) return;
     applyConfigToForm(cfg, idx);
@@ -158,7 +164,7 @@
   $("profile-select").addEventListener("change", () => selectConfigByIndex(Number($("profile-select").value)));
   $("composer-model-select").addEventListener("change", () => selectConfigByIndex(Number($("composer-model-select").value)));
 
-  function fillPromptPanel(pcfg) {
+  export function fillPromptPanel(pcfg) {
     $("builtin-prompt-input").value = pcfg.builtin_override || pcfg.builtin_default || "";
   }
 

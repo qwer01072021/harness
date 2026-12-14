@@ -1,11 +1,10 @@
 // Strata Desktop Lite — core: state, $, invoke, dialogs, toast, utilities
-// Split from app.js (kept as app.js.bak). Pure code move, no logic changes.
-  const tauriCore = window.__TAURI__?.core;
-  const tauriEvent = window.__TAURI__?.event;
-  const tauriDialog = window.__TAURI__?.dialog;
-  const $ = (id) => document.getElementById(id);
+  export const tauriCore = window.__TAURI__?.core;
+  export const tauriEvent = window.__TAURI__?.event;
+  export const tauriDialog = window.__TAURI__?.dialog;
+  export const $ = (id) => document.getElementById(id);
 
-  async function invoke(cmd, args = {}) {
+  export async function invoke(cmd, args = {}) {
     if (!tauriCore?.invoke) {
       throw new Error("请在 Tauri 桌面环境中运行此客户端");
     }
@@ -13,7 +12,7 @@
   }
 
   // Adds visible feedback to every refresh button: 刷新中… → 已刷新 / 刷新失败.
-  async function runRefresh(btn, fn, { busyText = "刷新中…", doneText = "已刷新", failText = "刷新失败" } = {}) {
+  export async function runRefresh(btn, fn, { busyText = "刷新中…", doneText = "已刷新", failText = "刷新失败" } = {}) {
     if (!btn || btn.dataset.refreshBusy === "1") return;
     const original = btn.textContent;
     btn.dataset.refreshBusy = "1";
@@ -36,12 +35,12 @@
     }
   }
 
-  const STORAGE_CONVS = "strata.lite.conversations.v1";
-  const STORAGE_DAILY = "strata.lite.daily_tokens.v1";
-  const EFFORT_LABELS = { xhigh: "深度", high: "高", medium: "中", low: "低", off: "关闭" };
-  const PERM_LABELS = { ask_all: "请求", default: "默认", auto: "自动", full: "极速" };
+  export const STORAGE_CONVS = "strata.lite.conversations.v1";
+  export const STORAGE_DAILY = "strata.lite.daily_tokens.v1";
+  export const EFFORT_LABELS = { xhigh: "深度", high: "高", medium: "中", low: "低", off: "关闭" };
+  export const PERM_LABELS = { ask_all: "请求", default: "默认", auto: "自动", full: "极速" };
 
-  const appState = {
+  export const appState = {
     configs: [],
     selectedIdx: 0,
     selectedConfig: null,
@@ -109,7 +108,7 @@
   };
 
   // ---- In-App Safe Modal Dialog (replaces native window.confirm / window.prompt) ----
-  function openAppDialog({ title = "确认", msg = "", withInput = false, defaultValue = "", okText = "确定", danger = false }) {
+  export function openAppDialog({ title = "确认", msg = "", withInput = false, defaultValue = "", okText = "确定", danger = false }) {
     return new Promise((resolve) => {
       const modal = $("app-dialog-modal");
       const titleEl = $("app-dialog-title");
@@ -158,10 +157,10 @@
       }, 20);
     });
   }
-  const appConfirm = (opts) => openAppDialog({ ...opts, withInput: false });
-  const appPrompt = (opts) => openAppDialog({ ...opts, withInput: true });
+  export const appConfirm = (opts) => openAppDialog({ ...opts, withInput: false });
+  export const appPrompt = (opts) => openAppDialog({ ...opts, withInput: true });
 
-  function toast(msg, type) {
+  export function toast(msg, type) {
     let wrap = $("toast-wrap");
     if (!wrap) {
       wrap = document.createElement("div");
@@ -180,11 +179,11 @@
     }, type === "error" ? 5000 : 3200);
   }
 
-  function stripWinPrefix(p) {
+  export function stripWinPrefix(p) {
     return String(p || "").replace(/^\\\\\?\\UNC\\/, "\\\\").replace(/^\\\\\?\\/, "");
   }
 
-  function playDoneChime() {
+  export function playDoneChime() {
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
@@ -206,7 +205,7 @@
     } catch (e) {}
   }
 
-  function notifyBackground(title, body) {
+  export function notifyBackground(title, body) {
     try {
       if (!appState.settings.approval_notify) return;
       if (!document.hidden && document.hasFocus()) return;
@@ -222,7 +221,7 @@
     } catch (e) {}
   }
 
-  async function applyThemeChoice(choice, syncBackend = true) {
+  export async function applyThemeChoice(choice, syncBackend = true) {
     const mode = choice === "dark" || choice === "system" ? choice : "light";
     const resolved = mode === "system"
       ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
@@ -235,12 +234,12 @@
     }
   }
 
-  function todayKey() {
+  export function todayKey() {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   }
 
-  function loadDailyTokens() {
+  export function loadDailyTokens() {
     try {
       const obj = JSON.parse(localStorage.getItem(STORAGE_DAILY) || "{}");
       if (obj.date === todayKey() && typeof obj.tokens === "number") return obj.tokens;
@@ -248,7 +247,7 @@
     return 0;
   }
 
-  function addDailyTokens(delta) {
+  export function addDailyTokens(delta) {
     if (!delta || delta <= 0) return loadDailyTokens();
     const next = loadDailyTokens() + delta;
     try {
@@ -257,14 +256,14 @@
     return next;
   }
 
-  function fmtTokens(n) {
+  export function fmtTokens(n) {
     const v = Number(n || 0);
     if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
     if (v >= 1_000) return `${(v / 1_000).toFixed(1)}K`;
     return String(Math.round(v));
   }
 
-  function fmtAge(ts) {
+  export function fmtAge(ts) {
     if (!ts) return "";
     const diff = Math.max(0, Math.floor((Date.now() - ts) / 1000));
     if (diff < 60) return "刚刚";
@@ -273,7 +272,7 @@
     return `${Math.floor(diff / 86400)}d`;
   }
 
-  function fmtSecs(ms) {
+  export function fmtSecs(ms) {
     const s = Math.max(0, Math.round(Number(ms || 0) / 1000));
     if (s >= 60) {
       const m = Math.floor(s / 60);
@@ -283,7 +282,7 @@
     return `${s} 秒`;
   }
 
-  function esc(str) {
+  export function esc(str) {
     return String(str ?? "")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")

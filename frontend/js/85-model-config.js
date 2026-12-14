@@ -1,20 +1,23 @@
 // Strata Desktop Lite — model config editor: env rows, raw JSON editor
-// Split from app.js (kept as app.js.bak). Pure code move, no logic changes.
-  function optFloat(id) {
+import { appState, esc, invoke, runRefresh, stripWinPrefix, toast } from "./00-core.js";
+import { applyConfigToForm, renderProfileSelect, updateWorkdirUI } from "./50-configs-prompt.js";
+import { loadWorkspaceFiles } from "./70-workspace.js";
+
+  export function optFloat(id) {
     const raw = $(id)?.value?.trim() || "";
     if (!raw) return null;
     const n = Number(raw);
     return Number.isFinite(n) ? n : null;
   }
 
-  function optInt(id) {
+  export function optInt(id) {
     const raw = $(id)?.value?.trim() || "";
     if (!raw) return null;
     const n = parseInt(raw, 10);
     return Number.isFinite(n) ? n : null;
   }
 
-  const ENV_HINTS = {
+  export const ENV_HINTS = {
     STRATA_ARENA_PIN_GIB: "专家内存池锁页上限 (GiB)",
     STRATA_RESIDENT_HEADROOM_GIB: "为系统留出的空闲内存边界 (GiB)",
     STRATA_KV_GROW_FLOOR: "弹性 KV 最低保留余量",
@@ -26,7 +29,7 @@
     STRATA_ROUTE_PRIOR: "小显存卡驻留优先路由偏置",
   };
 
-  function addEnvRow(key = "", val = "") {
+  export function addEnvRow(key = "", val = "") {
     const list = $("k-env-list");
     const row = document.createElement("div");
     row.className = "cfg-env-row";
@@ -39,7 +42,7 @@
     list.append(row);
   }
 
-  function renderEnvRows(envObj = {}) {
+  export function renderEnvRows(envObj = {}) {
     const list = $("k-env-list");
     list.innerHTML = "";
     const entries = Object.entries(envObj || {});
@@ -50,7 +53,7 @@
     for (const [k, v] of entries) addEnvRow(k, v);
   }
 
-  function collectEnvMap() {
+  export function collectEnvMap() {
     const out = {};
     $("k-env-list").querySelectorAll(".cfg-env-row").forEach((row) => {
       const k = row.querySelector('[data-env="key"]')?.value?.trim() || "";
@@ -60,7 +63,7 @@
     return out;
   }
 
-  function updateDraftingModeUI() {
+  export function updateDraftingModeUI() {
     const mode = $("k-drafting")?.value || "auto";
     const items = document.querySelectorAll("#cfg-form [data-draft-group]");
     items.forEach((el) => {
@@ -87,7 +90,7 @@
     if (q) filterModelParams(q);
   }
 
-  function filterModelParams(raw) {
+  export function filterModelParams(raw) {
     const q = String(raw || "").trim().toLowerCase();
     const groups = document.querySelectorAll("#cfg-form .cfg-group");
     groups.forEach((grp) => {
@@ -112,21 +115,21 @@
     });
   }
 
-  async function loadRawJsonFromDisk() {
+  export async function loadRawJsonFromDisk() {
     if (!appState.selectedConfig) return;
     const raw = await invoke("read_config_raw", { configPath: appState.selectedConfig.path });
     $("cfg-json-textarea").value = raw;
     $("cfg-json-status").textContent = `已载入 ${appState.selectedConfig.id}.json`;
   }
 
-  async function openRawJsonEditor() {
+  export async function openRawJsonEditor() {
     if (!appState.selectedConfig) return;
     $("cfg-json-box").hidden = false;
     await loadRawJsonFromDisk();
     $("cfg-json-box").scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 
-  async function openSelectedConfigFile() {
+  export async function openSelectedConfigFile() {
     if (!appState.selectedConfig?.path) return;
     try {
       await invoke("open_file_external", { path: appState.selectedConfig.path });

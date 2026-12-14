@@ -1,7 +1,13 @@
 // Strata Desktop Lite — settings modal
-// Split from app.js (kept as app.js.bak). Pure code move, no logic changes.
+import { STORAGE_CONVS, appConfirm, appState, applyThemeChoice, esc, fmtTokens, invoke, playDoneChime, toast } from "./00-core.js";
+import { applyWorkspaceLayout, createNewConversation } from "./90-chat-serving.js";
+import { closeAllPopovers, renderSlashHighlight, slashCursor, switchTab } from "./40-nav-composer.js";
+import { fillPromptPanel, loadHarness, revealPath } from "./50-configs-prompt.js";
+import { openSelectedConfigFile } from "./85-model-config.js";
+import { renderPlugins } from "./60-plugins-mcp.js";
+
   // ---- Strata-Style Settings Modal ----
-  function applyAppearanceSettings(cfg) {
+  export function applyAppearanceSettings(cfg) {
     appState.settings = { ...appState.settings, ...cfg };
     document.documentElement.style.setProperty("--st-reading-size", `${cfg.reading_font_size || 14}px`);
     const widthMap = { comfortable: "760px", wide: "980px", full: "100%" };
@@ -28,7 +34,7 @@
     }
   }
 
-  function populateSettingsForm() {
+  export function populateSettingsForm() {
     const s = appState.settings;
     $("set-language").value = "zh-CN";
     $("set-while-busy").value = s.while_busy || "wait";
@@ -54,7 +60,7 @@
     $("set-compact-threshold").value = String(s.compact_threshold_pct || 80);
   }
 
-  function renderSettingsTools() {
+  export function renderSettingsTools() {
     const baseCard = $("settings-tools-base-card");
     const largeCard = $("settings-tools-large-card");
     if (!baseCard || !largeCard) return;
@@ -115,7 +121,7 @@
     });
   }
 
-  function renderSettingsHarness() {
+  export function renderSettingsHarness() {
     const box = $("settings-harness-card");
     if (!box) return;
     const h = appState.harness;
@@ -199,7 +205,7 @@
     });
   }
 
-  function renderSettingsStorage() {
+  export function renderSettingsStorage() {
     const box = $("settings-storage-card");
     if (!box) return;
     const convBytes = new Blob([localStorage.getItem(STORAGE_CONVS) || "[]"]).size;
@@ -252,7 +258,7 @@
     }
   }
 
-  async function persistSettingsFromForm() {
+  export async function persistSettingsFromForm() {
     const prevLayout = appState.settings.workspace_layout || "engineering";
     const nextLayout = $("set-workspace-layout").value === "knowledge" ? "knowledge" : "engineering";
     const next = {
@@ -295,7 +301,7 @@
     }
   }
 
-  function openSettingsModal(tab = "appearance") {
+  export function openSettingsModal(tab = "appearance") {
     populateSettingsForm();
     renderSettingsTools();
     renderSettingsHarness();
@@ -309,17 +315,17 @@
     $("settings-modal").hidden = false;
   }
 
-  function closeSettingsModal() {
+  export function closeSettingsModal() {
     $("settings-modal").hidden = true;
   }
 
-  function switchSettingsTab(tab) {
+  export function switchSettingsTab(tab) {
     document.querySelectorAll(".settings-nav__item").forEach((b) => b.classList.toggle("is-active", b.dataset.stab === tab));
     document.querySelectorAll(".settings-tabpanel").forEach((p) => p.classList.toggle("is-active", p.dataset.spanel === tab));
     $("settings-scroll").scrollTop = 0;
   }
 
-  function filterSettingsSearch(query) {
+  export function filterSettingsSearch(query) {
     const q = query.trim().toLowerCase();
     $("settings-search-clear").hidden = !q;
     const panels = document.querySelectorAll(".settings-tabpanel");
