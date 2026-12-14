@@ -4,7 +4,7 @@
 
 ## 目录结构
 
-- `frontend/`：Strata 风格桌面界面（`index.html`、`style.css`、`app.js`）
+- `frontend/`：Strata 风格桌面界面（`index.html`、`style.css`、`js/` 模块化脚本）
 - `src-tauri/`：Tauri v2 Rust 后端
   - `src/config_store.rs`：扫描本地 `Strata\install\*.json`（只读启动；仅在手动点“显式保存参数”时才写入）
   - `src/runtime.rs`：直接拉起/停止 `serve/server.py`，绝不调用 `setup.py` 或 `profile use-config`

@@ -5,11 +5,14 @@ import { execFileSync } from "node:child_process";
 
 const root = path.resolve(import.meta.dirname, "..");
 
+const frontendJs = fs.readdirSync(path.join(root, "frontend/js")).filter((f) => f.endsWith(".js")).sort();
+assert.ok(frontendJs.length >= 13, `Expected 13 frontend JS modules, found ${frontendJs.length}`);
+
 for (const rel of [
   "package.json",
   "frontend/index.html",
   "frontend/style.css",
-  "frontend/app.js",
+  ...frontendJs.map((f) => `frontend/js/${f}`),
   "src-tauri/Cargo.toml",
   "src-tauri/build.rs",
   "src-tauri/tauri.conf.json",
@@ -37,5 +40,7 @@ assert.deepEqual(tauriConf.bundle.targets, ["nsis", "msi"]);
 const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 assert.ok(pkg.devDependencies["@tauri-apps/cli"]);
 
-execFileSync(process.execPath, ["--check", path.join(root, "frontend/app.js")], { stdio: "inherit" });
+for (const f of frontendJs) {
+  execFileSync(process.execPath, ["--check", path.join(root, "frontend/js", f)], { stdio: "inherit" });
+}
 console.log("All Tauri v2 project structure, config, icons, and frontend JS checks passed.");
