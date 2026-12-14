@@ -1,4 +1,5 @@
 // Strata Desktop Lite — core: state, $, invoke, dialogs, toast, utilities
+
   export const tauriCore = window.__TAURI__?.core;
   export const tauriEvent = window.__TAURI__?.event;
   export const tauriDialog = window.__TAURI__?.dialog;

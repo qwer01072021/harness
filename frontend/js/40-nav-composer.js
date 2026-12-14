@@ -1,5 +1,5 @@
 // Strata Desktop Lite — navigation, popovers, attachments, composer, slash commands
-import { EFFORT_LABELS, PERM_LABELS, appPrompt, appState, applyThemeChoice, esc, invoke, stripWinPrefix, tauriDialog, tauriEvent, toast } from "./00-core.js";
+import { $, EFFORT_LABELS, PERM_LABELS, appPrompt, appState, applyThemeChoice, esc, invoke, stripWinPrefix, tauriDialog, tauriEvent, toast } from "./00-core.js";
 import { activeConv, appendCompactNoticeCard, renderConversations, saveConversations } from "./30-conversations.js";
 import { applyAppearanceSettings, closeSettingsModal, openSettingsModal } from "./100-settings.js";
 import { closePreviewDrawer, openPreviewDrawer, openRightDock } from "./20-preview-dock.js";

@@ -1,6 +1,6 @@
 // Strata Desktop Lite — model configs, workdir UI, explorer, harness, prompt panel
 import { activeConv, saveConversations } from "./30-conversations.js";
-import { appState, esc, invoke, stripWinPrefix, toast } from "./00-core.js";
+import { $, appState, esc, invoke, stripWinPrefix, toast } from "./00-core.js";
 import { loadRawJsonFromDisk, renderEnvRows, updateDraftingModeUI } from "./85-model-config.js";
 import { renderKV } from "./10-highlight.js";
 import { renderSettingsHarness, renderSettingsStorage } from "./100-settings.js";

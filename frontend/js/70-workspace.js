@@ -1,5 +1,5 @@
 // Strata Desktop Lite — workspace folder explorer
-import { appConfirm, appPrompt, appState, esc, invoke, stripWinPrefix, toast } from "./00-core.js";
+import { $, appConfirm, appPrompt, appState, esc, invoke, stripWinPrefix, toast } from "./00-core.js";
 import { buildCodePreviewEl } from "./10-highlight.js";
 import { fmtBytes } from "./30-conversations.js";
 import { revealPath } from "./50-configs-prompt.js";

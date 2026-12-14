@@ -1,6 +1,6 @@
 // Strata Desktop Lite — telemetry, runtime refresh, monitor dashboard, log tail
 import { activeConv } from "./30-conversations.js";
-import { appState, esc, fmtTokens, invoke, loadDailyTokens, runRefresh } from "./00-core.js";
+import { $, appState, esc, fmtTokens, invoke, loadDailyTokens, runRefresh } from "./00-core.js";
 import { loadWorkspaceFiles } from "./70-workspace.js";
 import { makeSparkline } from "./10-highlight.js";
 import { revealPath } from "./50-configs-prompt.js";
