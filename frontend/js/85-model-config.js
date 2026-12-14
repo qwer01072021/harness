@@ -1,5 +1,5 @@
 // Strata Desktop Lite — model config editor: env rows, raw JSON editor
-import { $, appState, esc, invoke, runRefresh, stripWinPrefix, toast } from "./00-core.js";
+import { $, appState, esc, invoke, patchState, runRefresh, stripWinPrefix, toast } from "./00-core.js";
 import { applyConfigToForm, renderProfileSelect, updateWorkdirUI } from "./50-configs-prompt.js";
 import { loadWorkspaceFiles } from "./70-workspace.js";
 
@@ -186,11 +186,13 @@ import { loadWorkspaceFiles } from "./70-workspace.js";
   $("cfg-refresh-btn").addEventListener("click", (e) => runRefresh(e.currentTarget, async () => {
     const prevPath = appState.selectedConfig?.path;
     const configs = await invoke("list_configs");
-    appState.configs = configs;
+    patchState({ configs: configs });
     const prevIdx = prevPath ? configs.findIndex((c) => c.path === prevPath) : -1;
-    appState.selectedIdx = prevIdx >= 0
-      ? prevIdx
-      : Math.max(0, Math.min(appState.selectedIdx, configs.length - 1));
+    patchState({
+      selectedIdx: prevIdx >= 0
+        ? prevIdx
+        : Math.max(0, Math.min(appState.selectedIdx, configs.length - 1)),
+    });
     renderProfileSelect();
     if (!$("cfg-json-box").hidden) await loadRawJsonFromDisk().catch(() => {});
   }));
@@ -274,7 +276,7 @@ import { loadWorkspaceFiles } from "./70-workspace.js";
     if (!val) return;
     try {
       const resolved = stripWinPrefix(await invoke("set_workdir", { path: val }));
-      appState.wsSubPath = ".";
+      patchState({ wsSubPath: "." });
       updateWorkdirUI(resolved);
       loadWorkspaceFiles(".");
     } catch (err) {

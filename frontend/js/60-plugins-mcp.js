@@ -1,5 +1,5 @@
 // Strata Desktop Lite — plugins list, MCP server management
-import { $, appConfirm, appState, esc, invoke, runRefresh, toast } from "./00-core.js";
+import { $, appConfirm, appState, esc, invoke, patchState, runRefresh, toast } from "./00-core.js";
 import { autoResizePrompt } from "./40-nav-composer.js";
 
   // ---- Plugins (Fig 1 Collapsible Builtin Badge + Clear Descriptions) ----
@@ -43,7 +43,7 @@ import { autoResizePrompt } from "./40-nav-composer.js";
         </label>
         ${deleteBtn}`;
       row.querySelector("input").addEventListener("change", async (e) => {
-        appState.plugins = await invoke("set_plugin_enabled", { id: m.id, enabled: e.target.checked });
+        patchState({ plugins: await invoke("set_plugin_enabled", { id: m.id, enabled: e.target.checked }) });
         renderPlugins();
       });
       const delBtn = row.querySelector("[data-plugin-del]");
@@ -57,7 +57,7 @@ import { autoResizePrompt } from "./40-nav-composer.js";
           });
           if (!confirmed) return;
           try {
-            appState.plugins = await invoke("delete_plugin", { id: delBtn.dataset.pluginDel });
+            patchState({ plugins: await invoke("delete_plugin", { id: delBtn.dataset.pluginDel }) });
             renderPlugins();
           } catch (err) { toast(String(err)); }
         });
@@ -98,7 +98,7 @@ import { autoResizePrompt } from "./40-nav-composer.js";
 
   export async function refreshMcpList() {
     try {
-      appState.mcpServers = await invoke("get_mcp_servers");
+      patchState({ mcpServers: await invoke("get_mcp_servers") });
     } catch (e) { /* keep previous list */ }
     renderMcpServers();
   }
@@ -167,7 +167,7 @@ import { autoResizePrompt } from "./40-nav-composer.js";
           danger: true,
         });
         if (confirmed) {
-          appState.mcpServers = await invoke("remove_mcp_server", { id: d.dataset.mcpRemove });
+          patchState({ mcpServers: await invoke("remove_mcp_server", { id: d.dataset.mcpRemove }) });
         }
       }
     } catch (err) {
@@ -180,7 +180,7 @@ import { autoResizePrompt } from "./40-nav-composer.js";
     const chk = e.target.closest("[data-mcp-toggle]");
     if (!chk) return;
     try {
-      appState.mcpServers = await invoke("toggle_mcp_server", { id: chk.dataset.mcpToggle, enabled: chk.checked });
+      patchState({ mcpServers: await invoke("toggle_mcp_server", { id: chk.dataset.mcpToggle, enabled: chk.checked }) });
     } catch (err) {
       toast(String(err));
       chk.checked = !chk.checked;
@@ -225,7 +225,7 @@ import { autoResizePrompt } from "./40-nav-composer.js";
       url: kind === "http" ? $("mcp-new-url").value.trim() : "",
     };
     try {
-      appState.mcpServers = await invoke("add_mcp_server", { server });
+      patchState({ mcpServers: await invoke("add_mcp_server", { server }) });
       ["mcp-new-id", "mcp-new-name", "mcp-new-command", "mcp-new-url", "mcp-new-args", "mcp-new-env"].forEach((k) => { $(k).value = ""; });
     } catch (err) {
       toast(String(err));

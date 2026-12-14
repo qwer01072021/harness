@@ -1,6 +1,6 @@
 // Strata Desktop Lite — telemetry, runtime refresh, monitor dashboard, log tail
 import { activeConv } from "./30-conversations.js";
-import { $, appState, esc, fmtTokens, invoke, loadDailyTokens, runRefresh } from "./00-core.js";
+import { $, appState, esc, fmtTokens, invoke, loadDailyTokens, patchState, runRefresh } from "./00-core.js";
 import { loadWorkspaceFiles } from "./70-workspace.js";
 import { makeSparkline } from "./10-highlight.js";
 import { revealPath } from "./50-configs-prompt.js";
@@ -65,8 +65,8 @@ import { revealPath } from "./50-configs-prompt.js";
     try {
       const [snap, sess] = await Promise.all([invoke("get_runtime_snapshot"), invoke("get_session_overview")]);
       const h = snap.health;
-      appState.runningEngine = Boolean(snap.managed_pid || h);
-      if (h?.max_context) appState.maxContext = Number(h.max_context);
+      patchState({ runningEngine: Boolean(snap.managed_pid || h) });
+      if (h?.max_context) patchState({ maxContext: Number(h.max_context) });
 
       let state = "offline";
       let text = "引擎未启动";
@@ -121,7 +121,7 @@ import { revealPath } from "./50-configs-prompt.js";
         reused_tokens: Number(liveReused || 0),
       };
       if (snap.metrics || Object.keys(merged).length) {
-        appState.lastMetrics = merged;
+        patchState({ lastMetrics: merged });
         queueTelemetryDisplays(merged);
       }
     } catch (e) {}
@@ -315,7 +315,7 @@ import { revealPath } from "./50-configs-prompt.js";
   });
   $("mon-refresh-btn").addEventListener("click", (e) => runRefresh(e.currentTarget, refreshMonitorDashboard));
   $("mon-all-req-btn").addEventListener("click", () => {
-    appState.monAllRequests = !appState.monAllRequests;
+    patchState({ monAllRequests: !appState.monAllRequests });
     refreshMonitorDashboard();
   });
   $("log-refresh-btn").addEventListener("click", (e) => runRefresh(e.currentTarget, refreshLogTail));

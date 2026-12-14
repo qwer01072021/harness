@@ -1,5 +1,5 @@
 // Strata Desktop Lite — workspace folder explorer
-import { $, appConfirm, appPrompt, appState, esc, invoke, stripWinPrefix, toast } from "./00-core.js";
+import { $, appConfirm, appPrompt, appState, esc, invoke, patchState, stripWinPrefix, toast } from "./00-core.js";
 import { buildCodePreviewEl } from "./10-highlight.js";
 import { fmtBytes } from "./30-conversations.js";
 import { revealPath } from "./50-configs-prompt.js";
@@ -61,7 +61,7 @@ import { revealPath } from "./50-configs-prompt.js";
   }
 
   export async function loadWorkspaceFiles(relPath = ".") {
-    appState.wsSubPath = relPath || ".";
+    patchState({ wsSubPath: relPath || "." });
     renderWsBreadcrumbs(appState.wsSubPath);
     $("ws-up-btn").hidden = appState.wsSubPath === ".";
     $("ws-file-preview").hidden = true;

@@ -1,6 +1,6 @@
 // Strata Desktop Lite — new conversation, serving view, assistant card, chat dispatch
 import { activeConv, appendCompactNoticeCard, buildMessageFooter, clearApprovalDock, clearPendingQuote, makeConv, renderConversations, renderEmptyState, saveConversations } from "./30-conversations.js";
-import { $, appPrompt, appState, esc, fmtSecs, fmtTokens, invoke, runRefresh, tauriDialog } from "./00-core.js";
+import { $, appPrompt, appState, esc, fmtSecs, fmtTokens, invoke, patchState, runRefresh, tauriDialog } from "./00-core.js";
 import { applyAppearanceSettings, openSettingsModal, renderSettingsTools } from "./100-settings.js";
 import { autoResizePrompt, closeAllPopovers, exportActiveConversation, openWebsitePreview, pickFolderForWorkdir, pickPreviewLocalFile, renderAttachments, runCompactCommand, showSlashHelpCard, startLoopCommand, stopLoopCommand, switchTab, updateEffortUI, updatePermissionUI } from "./40-nav-composer.js";
 import { fillPromptPanel } from "./50-configs-prompt.js";
@@ -21,8 +21,8 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     } catch (e) {}
     const fresh = makeConv(appState.workdir);
     appState.conversations.unshift(fresh);
-    appState.activeConvId = fresh.id;
-    appState.lastMetrics = {};
+    patchState({ activeConvId: fresh.id });
+    patchState({ lastMetrics: {} });
     renderEmptyState();
     renderConversations();
     updateTelemetryDisplays({});
@@ -34,17 +34,19 @@ import { renderPlugins } from "./60-plugins-mcp.js";
   $("conv-new-mini").addEventListener("click", createNewConversation);
 
   $("plugin-refresh-btn").addEventListener("click", (e) => runRefresh(e.currentTarget, async () => {
-    appState.plugins = await invoke("get_plugins");
+    patchState({ plugins: await invoke("get_plugins") });
     renderPlugins();
   }));
 
   $("plugin-create-btn").addEventListener("click", async () => {
     const id = $("new-plugin-id").value.trim();
     if (!id) return;
-    appState.plugins = await invoke("create_plugin_template", {
-      id,
-      name: $("new-plugin-name").value.trim(),
-      description: $("new-plugin-desc").value.trim(),
+    patchState({
+      plugins: await invoke("create_plugin_template", {
+        id,
+        name: $("new-plugin-name").value.trim(),
+        description: $("new-plugin-desc").value.trim(),
+      }),
     });
     $("new-plugin-id").value = "";
     $("new-plugin-name").value = "";
@@ -56,7 +58,7 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     if (!tauriDialog?.open) return;
     const picked = await tauriDialog.open({ multiple: false, filters: [{ name: "Plugin Zip", extensions: ["zip"] }] });
     if (typeof picked === "string" && picked) {
-      appState.plugins = await invoke("import_plugin_archive", { zipPath: picked });
+      patchState({ plugins: await invoke("import_plugin_archive", { zipPath: picked }) });
       renderPlugins();
     }
   });
@@ -144,7 +146,7 @@ import { renderPlugins } from "./60-plugins-mcp.js";
   export async function refreshServingViewInner() {
     try {
       const d = await invoke("get_serving_state");
-      appState.servingState = d;
+      patchState({ servingState: d });
       $("srv-base-url").textContent = d.local_url;
       $("srv-model-id").textContent = d.model_id || "尚未选择模型";
       $("srv-lan-row").hidden = !d.lan_sharing;
@@ -210,7 +212,7 @@ import { renderPlugins } from "./60-plugins-mcp.js";
   $("srv-filter-pills").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-sfilter]");
     if (!btn) return;
-    appState.servingFilter = btn.dataset.sfilter;
+    patchState({ servingFilter: btn.dataset.sfilter });
     $("srv-filter-pills").querySelectorAll("button").forEach((b) => b.classList.toggle("is-active", b === btn));
     renderServingRequests();
   });
@@ -323,7 +325,7 @@ import { renderPlugins } from "./60-plugins-mcp.js";
   }
 
   export function setBusy(flag) {
-    appState.busy = flag;
+    patchState({ busy: flag });
     const sendBtn = $("send-btn");
     sendBtn.classList.toggle("is-stop", flag);
     sendBtn.title = flag ? "停止生成" : "发送 (Enter)";
@@ -331,14 +333,14 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     sendBtn.querySelector(".stop-icon").hidden = !flag;
     if (appState.liveTimer) {
       clearInterval(appState.liveTimer);
-      appState.liveTimer = null;
+      patchState({ liveTimer: null });
     }
     if (flag) {
-      appState.liveMetrics = {};
-      appState.liveTimer = setInterval(refreshRuntime, 1000);
+      patchState({ liveMetrics: {} });
+      patchState({ liveTimer: setInterval(refreshRuntime, 1000) });
       refreshRuntime();
     } else {
-      appState.liveMetrics = null;
+      patchState({ liveMetrics: null });
     }
   }
 
@@ -375,7 +377,7 @@ import { renderPlugins } from "./60-plugins-mcp.js";
   export async function dispatchPromptSubmission(text, atts) {
     $("prompt-input").value = "";
     autoResizePrompt();
-    appState.attachments = [];
+    patchState({ attachments: [] });
     renderAttachments();
     closeAllPopovers();
 
@@ -455,7 +457,7 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     userMsg.append(buildMessageFooter(userEnt, userIdx));
     $("chat-thread").append(userMsg);
 
-    appState.activeAssistant = createAssistantCard();
+    patchState({ activeAssistant: createAssistantCard() });
     startWorkTicker(appState.activeAssistant);
     setBusy(true);
     scrollBottom();
@@ -465,7 +467,7 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     } catch (err) {
       appState.activeAssistant.mdEl.innerHTML += `<p style="color:var(--st-danger)">${esc(err)}</p>`;
       commitAssistantToConv();
-      appState.activeAssistant = null;
+      patchState({ activeAssistant: null });
       setBusy(false);
     }
   }
@@ -481,14 +483,14 @@ import { renderPlugins } from "./60-plugins-mcp.js";
       if (mode === "queue") {
         appState.queuedMessages.push({ text, atts });
         $("prompt-input").value = "";
-        appState.attachments = [];
+        patchState({ attachments: [] });
         renderAttachments();
         return;
       }
       if (mode === "interject") {
         appState.queuedMessages.unshift({ text, atts });
         $("prompt-input").value = "";
-        appState.attachments = [];
+        patchState({ attachments: [] });
         renderAttachments();
         await invoke("stop_chat");
         return;
@@ -523,7 +525,7 @@ import { renderPlugins } from "./60-plugins-mcp.js";
         const p = appState.plugins.find((x) => x.manifest.id === id);
         if (p && p.manifest.enabled !== targetEnabled) {
           try {
-            appState.plugins = await invoke("set_plugin_enabled", { id, enabled: targetEnabled });
+            patchState({ plugins: await invoke("set_plugin_enabled", { id, enabled: targetEnabled }) });
           } catch (e) {}
         }
       }
@@ -537,7 +539,7 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     appState.settings.workspace_layout = next;
     await applyWorkspaceLayout(next, true);
     try {
-      appState.settings = await invoke("save_app_settings", { settings: appState.settings });
+      patchState({ settings: await invoke("save_app_settings", { settings: appState.settings }) });
       const pcfg = await invoke("get_system_prompt_config");
       fillPromptPanel(pcfg);
     } catch (e) {}

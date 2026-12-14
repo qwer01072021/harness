@@ -1,5 +1,5 @@
 // Strata Desktop Lite — conversation persistence, thread rendering
-import { $, STORAGE_CONVS, appConfirm, appState, esc, fmtAge, fmtSecs, invoke, stripWinPrefix, toast } from "./00-core.js";
+import { $, STORAGE_CONVS, appConfirm, appState, esc, fmtAge, fmtSecs, invoke, patchState, stripWinPrefix, toast } from "./00-core.js";
 import { autoResizePrompt, stopLoopCommand, switchTab } from "./40-nav-composer.js";
 import { createAssistantCard, dispatchPromptSubmission, scrollBottom } from "./90-chat-serving.js";
 import { openPreviewDrawer } from "./20-preview-dock.js";
@@ -34,14 +34,14 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
       } catch (e) {}
     }
     if (raw && raw.length) {
-      appState.conversations = raw.map((c) => ({ ...c, workdir: c.workdir ? stripWinPrefix(c.workdir) : "" }));
-      appState.activeConvId = appState.conversations[0].id;
+      patchState({ conversations: raw.map((c) => ({ ...c, workdir: c.workdir ? stripWinPrefix(c.workdir) : "" })) });
+      patchState({ activeConvId: appState.conversations[0].id });
       saveConversations();
       return;
     }
     const fresh = makeConv(appState.workdir);
-    appState.conversations = [fresh];
-    appState.activeConvId = fresh.id;
+    patchState({ conversations: [fresh] });
+    patchState({ activeConvId: fresh.id });
   }
 
   export function saveConversations() {
@@ -56,7 +56,7 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
     if (!c) {
       c = makeConv(appState.workdir);
       appState.conversations.unshift(c);
-      appState.activeConvId = c.id;
+      patchState({ activeConvId: c.id });
     }
     return c;
   }
@@ -84,7 +84,7 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
             danger: true,
           });
           if (!confirmed) return;
-          appState.conversations = appState.conversations.filter((x) => x.id !== c.id);
+          patchState({ conversations: appState.conversations.filter((x) => x.id !== c.id) });
           if (!appState.conversations.length) appState.conversations.push(makeConv(appState.workdir));
           if (appState.activeConvId === c.id) await switchConversation(appState.conversations[0].id);
           else {
@@ -293,14 +293,14 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
   export function setPendingQuote(role, text) {
     const snippet = String(text || "").replace(/\s+/g, " ").trim();
     if (!snippet) return;
-    appState.pendingQuote = { role, text: snippet.slice(0, 600) };
+    patchState({ pendingQuote: { role, text: snippet.slice(0, 600) } });
     $("quote-banner-text").textContent = snippet.length > 90 ? snippet.slice(0, 90) + "…" : snippet;
     $("quote-banner").hidden = false;
     $("prompt-input").focus();
   }
 
   export function clearPendingQuote() {
-    appState.pendingQuote = null;
+    patchState({ pendingQuote: null });
     $("quote-banner").hidden = true;
     $("quote-banner-text").textContent = "";
   }
@@ -454,7 +454,7 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
   export async function switchConversation(convId) {
     stopLoopCommand(true);
     clearApprovalDock();
-    appState.activeConvId = convId;
+    patchState({ activeConvId: convId });
     const conv = activeConv();
     const turns = (conv.entries || [])
       .filter((e) => e.role === "user" || e.role === "compact" || (e.role === "assistant" && e.text))

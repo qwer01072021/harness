@@ -1,5 +1,5 @@
 // Strata Desktop Lite — preview drawer, right utility dock, side chat
-import { $, appPrompt, appState, esc, fmtTokens, invoke, runRefresh, stripWinPrefix, toast } from "./00-core.js";
+import { $, appPrompt, appState, esc, fmtTokens, invoke, patchState, runRefresh, stripWinPrefix, toast } from "./00-core.js";
 import { buildCodePreviewEl } from "./10-highlight.js";
 import { clampPaneWidths } from "./110-init.js";
 import { fmtBytes } from "./30-conversations.js";
@@ -144,7 +144,7 @@ import { runCompactCommand } from "./40-nav-composer.js";
   }
 
   export async function refreshDockFiles(relPath = appState.dockFilesPath || ".") {
-    appState.dockFilesPath = relPath || ".";
+    patchState({ dockFilesPath: relPath || "." });
     $("dock-files-path").textContent = appState.dockFilesPath;
     $("dock-files-up").hidden = appState.dockFilesPath === ".";
     try {
@@ -181,7 +181,7 @@ import { runCompactCommand } from "./40-nav-composer.js";
   }
 
   export async function openRightDock(tabName) {
-    appState.activeDockTab = tabName;
+    patchState({ activeDockTab: tabName });
     $("preview-drawer").hidden = false;
     $("preview-resizer").hidden = false;
     clampPaneWidths();
@@ -229,7 +229,7 @@ import { runCompactCommand } from "./40-nav-composer.js";
   export function closePreviewDrawer() {
     $("preview-drawer").hidden = true;
     $("preview-resizer").hidden = true;
-    appState.activeDockTab = null;
+    patchState({ activeDockTab: null });
     updateDockTabHighlight();
   }
 
@@ -272,7 +272,7 @@ import { runCompactCommand } from "./40-nav-composer.js";
     if (!cmd) return;
     $("dock-term-input").value = "";
     appState.termHistory.unshift(cmd);
-    appState.termHistIdx = -1;
+    patchState({ termHistIdx: -1 });
     const outBox = $("dock-term-output");
     const cmdEl = document.createElement("div");
     cmdEl.className = "term-entry__cmd";
@@ -282,7 +282,7 @@ import { runCompactCommand } from "./40-nav-composer.js";
     try {
       const res = await invoke("run_terminal_command", { command: cmd, cwd: appState.termCwd || appState.workdir || null });
       if (res.cwd) {
-        appState.termCwd = stripWinPrefix(res.cwd);
+        patchState({ termCwd: stripWinPrefix(res.cwd) });
         $("dock-term-cwd").textContent = `PS ${appState.termCwd}>`;
       }
       if (res.stdout) {
@@ -307,11 +307,11 @@ import { runCompactCommand } from "./40-nav-composer.js";
   $("dock-term-input").addEventListener("keydown", (e) => {
     if (e.key === "ArrowUp" && appState.termHistory.length) {
       e.preventDefault();
-      appState.termHistIdx = Math.min(appState.termHistory.length - 1, appState.termHistIdx + 1);
+      patchState({ termHistIdx: Math.min(appState.termHistory.length - 1, appState.termHistIdx + 1) });
       $("dock-term-input").value = appState.termHistory[appState.termHistIdx];
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
-      appState.termHistIdx = Math.max(-1, appState.termHistIdx - 1);
+      patchState({ termHistIdx: Math.max(-1, appState.termHistIdx - 1) });
       $("dock-term-input").value = appState.termHistIdx >= 0 ? appState.termHistory[appState.termHistIdx] : "";
     }
   });
@@ -328,7 +328,7 @@ import { runCompactCommand } from "./40-nav-composer.js";
     thread.scrollTop = thread.scrollHeight;
   }
   $("dock-sidechat-clear").addEventListener("click", () => {
-    appState.sideChatMessages = [];
+    patchState({ sideChatMessages: [] });
     renderSideChat();
   });
   $("dock-sidechat-input").addEventListener("keydown", (e) => {
