@@ -1,6 +1,6 @@
 // Strata Desktop Lite — init(), resizers, boot
 import { activeConv, loadConversations, renderConversationThread, renderConversations, renderTodoStages, switchConversation, upsertPreviewArtifact } from "./30-conversations.js";
-import { $, addDailyTokens, appState, applyThemeChoice, esc, invoke, notifyBackground, playDoneChime, stripWinPrefix, tauriEvent } from "./00-core.js";
+import { $, addDailyTokens, appState, applyThemeChoice, esc, invoke, notifyBackground, patchState, playDoneChime, stripWinPrefix, tauriEvent } from "./00-core.js";
 import { applyAppearanceSettings } from "./100-settings.js";
 import { autoResizePrompt, updateEffortUI, updatePermissionUI } from "./40-nav-composer.js";
 import { commitAssistantToConv, dispatchPromptSubmission, refreshServingView, scrollBottom, setBusy } from "./90-chat-serving.js";
@@ -137,11 +137,13 @@ import { renderMcpServers, renderPlugins } from "./60-plugins-mcp.js";
         scrollBottom();
       });
       await tauriEvent.listen("chat:browser_frame", ({ payload }) => {
-        appState.lastBrowserFrame = {
-          title: payload.title || "实时浏览器自检",
-          url: payload.url || "-",
-          frame: payload.frame,
-        };
+        patchState({
+          lastBrowserFrame: {
+            title: payload.title || "实时浏览器自检",
+            url: payload.url || "-",
+            frame: payload.frame,
+          },
+        });
         if (!$("preview-drawer").hidden || payload.tool === "browser_open" || payload.tool === "browser_update_html") {
           openPreviewDrawer(appState.lastBrowserFrame);
         }
@@ -161,13 +163,13 @@ import { renderMcpServers, renderPlugins } from "./60-plugins-mcp.js";
         a.toolHistory.push({ name: entry.name, args: entry.args, result: resObj, ok: Boolean(resObj.ok) });
       });
       await tauriEvent.listen("chat:live_stats", ({ payload }) => {
-        appState.liveMetrics = payload;
+        patchState({ liveMetrics: payload });
         // Do not paint on every stream chunk (≈3x per second). refreshRuntime()
         // samples the engine's live metrics at 1 Hz and renders through the
         // shared telemetry queue, keeping chat and monitor views in sync.
       });
       await tauriEvent.listen("chat:telemetry", ({ payload }) => {
-        appState.lastMetrics = payload;
+        patchState({ lastMetrics: payload });
         const conv = activeConv();
         conv.turns = payload.turns ?? conv.turns;
         conv.steps = payload.steps ?? conv.steps;
@@ -186,7 +188,7 @@ import { renderMcpServers, renderPlugins } from "./60-plugins-mcp.js";
       });
       await tauriEvent.listen("chat:done", async ({ payload }) => {
         commitAssistantToConv(payload?.elapsed_ms);
-        appState.activeAssistant = null;
+        patchState({ activeAssistant: null });
         setBusy(false);
         if (appState.settings.done_sound) playDoneChime();
         refreshRuntime();
@@ -200,7 +202,7 @@ import { renderMcpServers, renderPlugins } from "./60-plugins-mcp.js";
         if (a) {
           a.mdEl.innerHTML += `<p style="color:var(--st-danger)">错误：${esc(payload.message)}</p>`;
           commitAssistantToConv();
-          appState.activeAssistant = null;
+          patchState({ activeAssistant: null });
         }
         setBusy(false);
         refreshRuntime();
@@ -209,21 +211,23 @@ import { renderMcpServers, renderPlugins } from "./60-plugins-mcp.js";
 
     try {
       const boot = await invoke("get_bootstrap");
-      appState.configs = boot.configs || [];
-      appState.plugins = boot.plugins || [];
-      appState.mcpServers = boot.mcp_servers || [];
-      appState.workdir = stripWinPrefix(boot.workdir || "");
-      appState.dirs = {
-        install_dir: stripWinPrefix(boot.install_dir || ""),
-        data_dir: stripWinPrefix(boot.data_dir || ""),
-        plugins_dir: stripWinPrefix(boot.plugins_dir || ""),
-      };
-      if (boot.app_settings) appState.settings = { ...appState.settings, ...boot.app_settings };
+      patchState({ configs: boot.configs || [] });
+      patchState({ plugins: boot.plugins || [] });
+      patchState({ mcpServers: boot.mcp_servers || [] });
+      patchState({ workdir: stripWinPrefix(boot.workdir || "") });
+      patchState({
+        dirs: {
+          install_dir: stripWinPrefix(boot.install_dir || ""),
+          data_dir: stripWinPrefix(boot.data_dir || ""),
+          plugins_dir: stripWinPrefix(boot.plugins_dir || ""),
+        },
+      });
+      if (boot.app_settings) patchState({ settings: { ...appState.settings, ...boot.app_settings } });
 
       const savedId = appState.settings.last_profile_id;
       if (savedId) {
         const idx = appState.configs.findIndex((c) => c.id === savedId);
-        if (idx >= 0) appState.selectedIdx = idx;
+        if (idx >= 0) patchState({ selectedIdx: idx });
       }
 
       await applyThemeChoice(appState.settings.theme || "light", true);

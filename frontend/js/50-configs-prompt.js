@@ -1,6 +1,6 @@
 // Strata Desktop Lite — model configs, workdir UI, explorer, harness, prompt panel
 import { activeConv, saveConversations } from "./30-conversations.js";
-import { $, appState, esc, invoke, stripWinPrefix, toast } from "./00-core.js";
+import { $, appState, esc, invoke, patchState, stripWinPrefix, toast } from "./00-core.js";
 import { loadRawJsonFromDisk, renderEnvRows, updateDraftingModeUI } from "./85-model-config.js";
 import { renderKV } from "./10-highlight.js";
 import { renderSettingsHarness, renderSettingsStorage } from "./100-settings.js";
@@ -9,7 +9,7 @@ import { updateTelemetryDisplays } from "./80-monitor.js";
   // ---- Configs & System Prompt ----
   export function updateWorkdirUI(resolved) {
     const clean = stripWinPrefix(resolved);
-    appState.workdir = clean;
+    patchState({ workdir: clean });
     const leaf = clean ? clean.split(/[\\/]/).filter(Boolean).pop() || clean : "-";
     $("workdir-name").textContent = leaf;
     $("workdir-path-short").textContent = clean || "-";
@@ -37,11 +37,11 @@ import { updateTelemetryDisplays } from "./80-monitor.js";
     if (!force && appState.harness && appState.harnessWorkdir === wd) return appState.harness;
     try {
       const info = await invoke("get_harness_info");
-      appState.harness = info || null;
-      appState.harnessWorkdir = wd;
+      patchState({ harness: info || null });
+      patchState({ harnessWorkdir: wd });
     } catch (err) {
-      appState.harness = null;
-      appState.harnessWorkdir = wd;
+      patchState({ harness: null });
+      patchState({ harnessWorkdir: wd });
     }
     if (!$("settings-modal").hidden && document.querySelector('.settings-nav__item.is-active')?.dataset.stab === "tools") {
       renderSettingsHarness();
@@ -50,8 +50,8 @@ import { updateTelemetryDisplays } from "./80-monitor.js";
   }
 
   export function applyConfigToForm(cfg, idx) {
-    appState.selectedConfig = cfg;
-    if (typeof idx === "number") appState.selectedIdx = idx;
+    patchState({ selectedConfig: cfg });
+    if (typeof idx === "number") patchState({ selectedIdx: idx });
     if (!cfg) return;
 
     $("profile-select").value = String(appState.selectedIdx);
@@ -62,7 +62,7 @@ import { updateTelemetryDisplays } from "./80-monitor.js";
     $("topbar-model-name").textContent = cfg.id;
 
     const k = cfg.knobs || {};
-    appState.maxContext = Number(k.max_context || 262144) || 262144;
+    patchState({ maxContext: Number(k.max_context || 262144) || 262144 });
 
     // 1. Context, VRAM & Expert Cache
     $("k-kv").value = k.kv || "q4_0";

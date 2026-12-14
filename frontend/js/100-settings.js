@@ -1,5 +1,5 @@
 // Strata Desktop Lite — settings modal
-import { $, STORAGE_CONVS, appConfirm, appState, applyThemeChoice, esc, fmtTokens, invoke, playDoneChime, toast } from "./00-core.js";
+import { $, STORAGE_CONVS, appConfirm, appState, applyThemeChoice, esc, fmtTokens, invoke, patchState, playDoneChime, toast } from "./00-core.js";
 import { applyWorkspaceLayout, createNewConversation } from "./90-chat-serving.js";
 import { closeAllPopovers, renderSlashHighlight, slashCursor, switchTab } from "./40-nav-composer.js";
 import { fillPromptPanel, loadHarness, revealPath } from "./50-configs-prompt.js";
@@ -8,7 +8,7 @@ import { renderPlugins } from "./60-plugins-mcp.js";
 
   // ---- Strata-Style Settings Modal ----
   export function applyAppearanceSettings(cfg) {
-    appState.settings = { ...appState.settings, ...cfg };
+    patchState({ settings: { ...appState.settings, ...cfg } });
     document.documentElement.style.setProperty("--st-reading-size", `${cfg.reading_font_size || 14}px`);
     const widthMap = { comfortable: "760px", wide: "980px", full: "100%" };
     document.documentElement.style.setProperty("--st-reply-max", widthMap[cfg.reply_width] || "840px");
@@ -114,7 +114,7 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     [baseCard, largeCard].forEach((container) => {
       container.querySelectorAll("[data-setting-plugin]").forEach((chk) => {
         chk.addEventListener("change", async (e) => {
-          appState.plugins = await invoke("set_plugin_enabled", { id: chk.dataset.settingPlugin, enabled: e.target.checked });
+          patchState({ plugins: await invoke("set_plugin_enabled", { id: chk.dataset.settingPlugin, enabled: e.target.checked }) });
           renderPlugins();
         });
       });
@@ -251,7 +251,7 @@ import { renderPlugins } from "./60-plugins-mcp.js";
         });
         if (!confirmed) return;
         localStorage.removeItem(STORAGE_CONVS);
-        appState.conversations = [];
+        patchState({ conversations: [] });
         await createNewConversation();
         renderSettingsStorage();
       });
@@ -293,7 +293,7 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     }
     await applyThemeChoice(next.theme, true);
     try {
-      appState.settings = await invoke("save_app_settings", { settings: next });
+      patchState({ settings: await invoke("save_app_settings", { settings: next }) });
       const pcfg = await invoke("get_system_prompt_config");
       fillPromptPanel(pcfg);
     } catch (err) {

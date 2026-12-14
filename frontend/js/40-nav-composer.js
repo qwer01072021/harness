@@ -1,5 +1,5 @@
 // Strata Desktop Lite — navigation, popovers, attachments, composer, slash commands
-import { $, EFFORT_LABELS, PERM_LABELS, appPrompt, appState, applyThemeChoice, esc, invoke, stripWinPrefix, tauriDialog, tauriEvent, toast } from "./00-core.js";
+import { $, EFFORT_LABELS, PERM_LABELS, appPrompt, appState, applyThemeChoice, esc, invoke, patchState, stripWinPrefix, tauriDialog, tauriEvent, toast } from "./00-core.js";
 import { activeConv, appendCompactNoticeCard, renderConversations, saveConversations } from "./30-conversations.js";
 import { applyAppearanceSettings, closeSettingsModal, openSettingsModal } from "./100-settings.js";
 import { closePreviewDrawer, openPreviewDrawer, openRightDock } from "./20-preview-dock.js";
@@ -11,7 +11,7 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
 
   // ---- Navigation & Sidebar ----
   export function switchTab(tabName) {
-    appState.activeTab = tabName;
+    patchState({ activeTab: tabName });
     document.querySelectorAll(".sb-nav-item").forEach((b) => b.classList.toggle("is-active", b.dataset.tab === tabName));
     document.querySelectorAll(".view").forEach((v) => v.classList.remove("is-active"));
     const target = $("view-" + tabName);
@@ -19,20 +19,20 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
 
     if (appState.monTimer) {
       clearInterval(appState.monTimer);
-      appState.monTimer = null;
+      patchState({ monTimer: null });
     }
     if (appState.srvTimer) {
       clearInterval(appState.srvTimer);
-      appState.srvTimer = null;
+      patchState({ srvTimer: null });
     }
     if (tabName === "workspace") loadWorkspaceFiles(appState.wsSubPath || ".");
     if (tabName === "monitor") {
       refreshMonitorDashboard().catch(() => {});
-      appState.monTimer = setInterval(() => refreshMonitorDashboard().catch(() => {}), 1000);
+      patchState({ monTimer: setInterval(() => refreshMonitorDashboard().catch(() => {}), 1000) });
     }
     if (tabName === "serving") {
       refreshServingView().catch(() => {});
-      appState.srvTimer = setInterval(() => refreshServingView().catch(() => {}), 2500);
+      patchState({ srvTimer: setInterval(() => refreshServingView().catch(() => {}), 2500) });
     }
   }
 
@@ -74,12 +74,12 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
     if (!wrap.hidden) $("conv-search-input").focus();
     else {
       $("conv-search-input").value = "";
-      appState.searchQuery = "";
+      patchState({ searchQuery: "" });
       renderConversations();
     }
   });
   $("conv-search-input").addEventListener("input", (e) => {
-    appState.searchQuery = e.target.value || "";
+    patchState({ searchQuery: e.target.value || "" });
     renderConversations();
   });
 
@@ -119,7 +119,7 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
   $("perm-btn").addEventListener("click", (e) => { e.stopPropagation(); togglePopover("perm-menu", "perm-btn"); });
 
   export function updateEffortUI(effort) {
-    appState.reasoningEffort = effort;
+    patchState({ reasoningEffort: effort });
     $("effort-label").textContent = EFFORT_LABELS[effort] || effort;
     $("effort-menu").querySelectorAll(".popover-option").forEach((b) => b.classList.toggle("is-selected", b.dataset.effort === effort));
   }
@@ -132,7 +132,7 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
   });
 
   export function updatePermissionUI(mode) {
-    appState.permissionMode = mode;
+    patchState({ permissionMode: mode });
     $("perm-label").textContent = PERM_LABELS[mode] || mode;
     $("perm-menu").querySelectorAll(".popover-perm-item").forEach((b) => b.classList.toggle("is-selected", b.dataset.perm === mode));
   }
@@ -191,7 +191,7 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
       const picked = await tauriDialog.open({ directory: true, multiple: false });
       if (typeof picked !== "string" || !picked) return;
       const resolved = stripWinPrefix(await invoke("set_workdir", { path: picked }));
-      appState.wsSubPath = ".";
+      patchState({ wsSubPath: "." });
       updateWorkdirUI(resolved);
       if (asAttachment) {
         const folderName = resolved.split(/[\\/]/).filter(Boolean).pop() || resolved;

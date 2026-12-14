@@ -108,6 +108,12 @@
     },
   };
 
+  // 全局状态的唯一写入口：所有对 appState 的修改都必须经过这里，
+  // 便于集中做持久化、日志与不变量校验。
+  export function patchState(updates) {
+    Object.assign(appState, updates);
+  }
+
   // ---- In-App Safe Modal Dialog (replaces native window.confirm / window.prompt) ----
   export function openAppDialog({ title = "确认", msg = "", withInput = false, defaultValue = "", okText = "确定", danger = false }) {
     return new Promise((resolve) => {
