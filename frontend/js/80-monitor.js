@@ -1,10 +1,15 @@
 // Strata Desktop Lite — telemetry, runtime refresh, monitor dashboard, log tail
-// Split from app.js (kept as app.js.bak). Pure code move, no logic changes.
-  let telemetryLastRender = 0;
-  let telemetryPending = null;
-  let telemetryTimer = null;
+import { activeConv } from "./30-conversations.js";
+import { appState, esc, fmtTokens, invoke, loadDailyTokens, runRefresh } from "./00-core.js";
+import { loadWorkspaceFiles } from "./70-workspace.js";
+import { makeSparkline } from "./10-highlight.js";
+import { revealPath } from "./50-configs-prompt.js";
 
-  function queueTelemetryDisplays(m) {
+  export let telemetryLastRender = 0;
+  export let telemetryPending = null;
+  export let telemetryTimer = null;
+
+  export function queueTelemetryDisplays(m) {
     telemetryPending = m;
     const now = performance.now();
     const wait = 1000 - (now - telemetryLastRender);
@@ -26,7 +31,7 @@
     }
   }
 
-  function updateTelemetryDisplays(m = {}) {
+  export function updateTelemetryDisplays(m = {}) {
     const conv = activeConv();
     const turns = m.turns ?? conv.turns ?? 0;
     const steps = m.steps ?? conv.steps ?? 0;
@@ -56,7 +61,7 @@
     $("cs-daily-text").textContent = `今日 ${fmtTokens(daily)} · 会话 ${fmtTokens(sessionTokens)}`;
   }
 
-  async function refreshRuntime() {
+  export async function refreshRuntime() {
     try {
       const [snap, sess] = await Promise.all([invoke("get_runtime_snapshot"), invoke("get_session_overview")]);
       const h = snap.health;
@@ -123,8 +128,8 @@
   }
 
   // ---- Fig 2 Strata-Grade Monitor Dashboard ----
-  let monitorRefreshInFlight = null;
-  function refreshMonitorDashboard() {
+  export let monitorRefreshInFlight = null;
+  export function refreshMonitorDashboard() {
     if (monitorRefreshInFlight) return monitorRefreshInFlight;
     monitorRefreshInFlight = refreshMonitorDashboardInner().finally(() => {
       monitorRefreshInFlight = null;
@@ -132,7 +137,7 @@
     return monitorRefreshInFlight;
   }
 
-  async function refreshMonitorDashboardInner() {
+  export async function refreshMonitorDashboardInner() {
     try {
       const d = await invoke("get_monitor_snapshot", { allRequests: appState.monAllRequests });
       const hw = d.hardware || {};
@@ -284,14 +289,14 @@
     }
   }
 
-  function currentLogPath() {
+  export function currentLogPath() {
     const cfg = appState.selectedConfig;
     if (!cfg) return "";
     if (cfg.log_path) return cfg.log_path;
     return cfg.path ? String(cfg.path).replace(/\.json$/i, ".log") : "";
   }
 
-  async function refreshLogTail() {
+  export async function refreshLogTail() {
     const logPath = currentLogPath();
     if (!logPath) throw new Error("当前配置没有日志路径（JSON 中缺少 log 字段）");
     try {

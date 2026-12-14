@@ -1,7 +1,14 @@
 // Strata Desktop Lite — conversation persistence, thread rendering
-// Split from app.js (kept as app.js.bak). Pure code move, no logic changes.
+import { STORAGE_CONVS, appConfirm, appState, esc, fmtAge, fmtSecs, invoke, stripWinPrefix, toast } from "./00-core.js";
+import { autoResizePrompt, stopLoopCommand, switchTab } from "./40-nav-composer.js";
+import { createAssistantCard, dispatchPromptSubmission, scrollBottom } from "./90-chat-serving.js";
+import { openPreviewDrawer } from "./20-preview-dock.js";
+import { renderMarkdown } from "./10-highlight.js";
+import { updateTelemetryDisplays } from "./80-monitor.js";
+import { updateWorkdirUI } from "./50-configs-prompt.js";
+
   // ---- Conversations Persistence ----
-  function makeConv(workdir) {
+  export function makeConv(workdir) {
     return {
       id: `conv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       title: "新对话",
@@ -14,7 +21,7 @@
     };
   }
 
-  async function loadConversations() {
+  export async function loadConversations() {
     let raw = null;
     try {
       const stored = await invoke("load_conversations");
@@ -37,14 +44,14 @@
     appState.activeConvId = fresh.id;
   }
 
-  function saveConversations() {
+  export function saveConversations() {
     try {
       localStorage.setItem(STORAGE_CONVS, JSON.stringify(appState.conversations));
     } catch (e) {}
     invoke("save_conversations", { list: appState.conversations }).catch(() => {});
   }
 
-  function activeConv() {
+  export function activeConv() {
     let c = appState.conversations.find((x) => x.id === appState.activeConvId);
     if (!c) {
       c = makeConv(appState.workdir);
@@ -54,7 +61,7 @@
     return c;
   }
 
-  function renderConversations() {
+  export function renderConversations() {
     const list = $("conv-list");
     const q = appState.searchQuery.trim().toLowerCase();
     const filtered = appState.conversations.filter((c) => !q || (c.title || "").toLowerCase().includes(q));
@@ -102,7 +109,7 @@
     $("topbar-conv-title").textContent = activeConv().title || "新对话";
   }
 
-  function renderEmptyState() {
+  export function renderEmptyState() {
     const isKnowledge = (appState.settings.workspace_layout || "engineering") === "knowledge";
     const sub = isKnowledge
       ? "专注知识整理、深度调研、文档撰写与要点汇总，所有内容保留在你的本地电脑。"
@@ -150,7 +157,7 @@
     }
   });
 
-  function renderTodoStages(container, stages) {
+  export function renderTodoStages(container, stages) {
     if (!Array.isArray(stages) || !stages.length) {
       container.hidden = true;
       return;
@@ -167,7 +174,7 @@
         .join("")}`;
   }
 
-  function fmtBytes(bytes) {
+  export function fmtBytes(bytes) {
     const b = Number(bytes || 0);
     if (!b) return "";
     if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
@@ -175,7 +182,7 @@
     return `${b} B`;
   }
 
-  function upsertPreviewArtifact(wrap, info, storeArr = null) {
+  export function upsertPreviewArtifact(wrap, info, storeArr = null) {
     const key = stripWinPrefix(info.abs_path || info.rel_path || info.title || "");
     if (Array.isArray(storeArr)) {
       const idx = storeArr.findIndex((p) => stripWinPrefix(p.abs_path || p.rel_path) === key);
@@ -264,7 +271,7 @@
     });
   }
 
-  function appendCompactNoticeCard(info) {
+  export function appendCompactNoticeCard(info) {
     const empty = $("empty-state");
     if (empty) empty.remove();
     const box = document.createElement("div");
@@ -283,7 +290,7 @@
     scrollBottom();
   }
 
-  function setPendingQuote(role, text) {
+  export function setPendingQuote(role, text) {
     const snippet = String(text || "").replace(/\s+/g, " ").trim();
     if (!snippet) return;
     appState.pendingQuote = { role, text: snippet.slice(0, 600) };
@@ -292,7 +299,7 @@
     $("prompt-input").focus();
   }
 
-  function clearPendingQuote() {
+  export function clearPendingQuote() {
     appState.pendingQuote = null;
     $("quote-banner").hidden = true;
     $("quote-banner-text").textContent = "";
@@ -300,7 +307,7 @@
 
   $("quote-clear-btn").addEventListener("click", clearPendingQuote);
 
-  async function branchConversationAt(entryIdx) {
+  export async function branchConversationAt(entryIdx) {
     if (appState.busy) return;
     const cur = activeConv();
     const clonedEntries = JSON.parse(JSON.stringify((cur.entries || []).slice(0, entryIdx + 1)));
@@ -315,7 +322,7 @@
     switchTab("chat");
   }
 
-  async function retryAssistantAt(entryIdx) {
+  export async function retryAssistantAt(entryIdx) {
     if (appState.busy) return;
     const conv = activeConv();
     let userIdx = -1;
@@ -333,7 +340,7 @@
     await dispatchPromptSubmission(promptText, []);
   }
 
-  function buildMessageFooter(ent, idx) {
+  export function buildMessageFooter(ent, idx) {
     const foot = document.createElement("div");
     foot.className = "msg-foot";
     const copySvg = `<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="6.5" y="6.5" width="9" height="10" rx="2"/><path d="M13.5 6.5V5a2 2 0 0 0-2-2H5.5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h1"/></svg>`;
@@ -383,7 +390,7 @@
     return foot;
   }
 
-  function renderConversationThread(conv) {
+  export function renderConversationThread(conv) {
     const thread = $("chat-thread");
     thread.innerHTML = "";
     if (!conv.entries || !conv.entries.length) {
@@ -437,14 +444,14 @@
     scrollBottom();
   }
 
-  function clearApprovalDock() {
+  export function clearApprovalDock() {
     const dock = $("approval-dock");
     if (!dock) return;
     dock.innerHTML = "";
     dock.hidden = true;
   }
 
-  async function switchConversation(convId) {
+  export async function switchConversation(convId) {
     stopLoopCommand(true);
     clearApprovalDock();
     appState.activeConvId = convId;

@@ -1,6 +1,16 @@
 // Strata Desktop Lite — init(), resizers, boot
-// Split from app.js (kept as app.js.bak). Pure code move, no logic changes.
-  async function init() {
+import { activeConv, loadConversations, renderConversationThread, renderConversations, renderTodoStages, switchConversation, upsertPreviewArtifact } from "./30-conversations.js";
+import { addDailyTokens, appState, applyThemeChoice, esc, invoke, notifyBackground, playDoneChime, stripWinPrefix, tauriEvent } from "./00-core.js";
+import { applyAppearanceSettings } from "./100-settings.js";
+import { autoResizePrompt, updateEffortUI, updatePermissionUI } from "./40-nav-composer.js";
+import { commitAssistantToConv, dispatchPromptSubmission, refreshServingView, scrollBottom, setBusy } from "./90-chat-serving.js";
+import { fillPromptPanel, renderProfileSelect, updateWorkdirUI } from "./50-configs-prompt.js";
+import { openPreviewDrawer, refreshDockContext } from "./20-preview-dock.js";
+import { queueTelemetryDisplays, refreshRuntime, updateTelemetryDisplays } from "./80-monitor.js";
+import { renderMarkdown } from "./10-highlight.js";
+import { renderMcpServers, renderPlugins } from "./60-plugins-mcp.js";
+
+  export async function init() {
     if (tauriEvent?.listen) {
       await tauriEvent.listen("chat:reasoning", ({ payload }) => {
         const a = appState.activeAssistant;
@@ -263,7 +273,7 @@
     }
   }
 
-  function clampPaneWidths() {
+  export function clampPaneWidths() {
     const totalW = window.innerWidth || document.documentElement.clientWidth || 1280;
     const collapsed = $("app-shell").classList.contains("is-collapsed") || $("app-shell").classList.contains("is-focus");
     const sbMax = Math.max(210, Math.min(360, Math.floor(totalW * 0.30)));
@@ -282,7 +292,7 @@
     }
   }
 
-  function initResizers() {
+  export function initResizers() {
     clampPaneWidths();
     window.addEventListener("resize", () => {
       clampPaneWidths();

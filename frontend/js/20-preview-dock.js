@@ -1,9 +1,15 @@
 // Strata Desktop Lite — preview drawer, right utility dock, side chat
-// Split from app.js (kept as app.js.bak). Pure code move, no logic changes.
-  // ---- Preview Drawer (Visual Browser & Deliverable Preview) ----
-  const previewState = { title: "", url: "", frame: null, html: null, image: null, text: null, binary: false, absPath: "", rawMode: false };
+import { appPrompt, appState, esc, fmtTokens, invoke, runRefresh, stripWinPrefix, toast } from "./00-core.js";
+import { buildCodePreviewEl } from "./10-highlight.js";
+import { clampPaneWidths } from "./110-init.js";
+import { fmtBytes } from "./30-conversations.js";
+import { revealPath } from "./50-configs-prompt.js";
+import { runCompactCommand } from "./40-nav-composer.js";
 
-  function renderPreviewDrawerBody() {
+  // ---- Preview Drawer (Visual Browser & Deliverable Preview) ----
+  export const previewState = { title: "", url: "", frame: null, html: null, image: null, text: null, binary: false, absPath: "", rawMode: false };
+
+  export function renderPreviewDrawerBody() {
     const body = $("preview-drawer-body");
     body.innerHTML = "";
     const modeBtn = $("preview-mode-btn");
@@ -50,7 +56,7 @@
   }
 
   // ---- Unified Right Utility Dock (Fig 6-9) ----
-  const DOCK_TITLES = {
+  export const DOCK_TITLES = {
     context: "环境与上下文",
     terminal: "PowerShell 终端",
     changes: "工作区更改",
@@ -59,14 +65,14 @@
     sidechat: "侧聊",
   };
 
-  function updateDockTabHighlight() {
+  export function updateDockTabHighlight() {
     const visible = !$("preview-drawer").hidden;
     document.querySelectorAll(".dock-icon-btn").forEach((btn) => {
       btn.classList.toggle("is-active", visible && btn.dataset.dock === appState.activeDockTab);
     });
   }
 
-  async function refreshDockContext() {
+  export async function refreshDockContext() {
     try {
       const d = await invoke("get_context_breakdown", { maxContext: appState.maxContext || 262144 });
       $("dock-env-workdir").textContent = stripWinPrefix(d.workdir || appState.workdir || "-");
@@ -98,7 +104,7 @@
     } catch (e) {}
   }
 
-  async function refreshDockChanges() {
+  export async function refreshDockChanges() {
     try {
       const res = await invoke("get_workspace_changes");
       const files = res.files || [];
@@ -137,7 +143,7 @@
     } catch (e) {}
   }
 
-  async function refreshDockFiles(relPath = appState.dockFilesPath || ".") {
+  export async function refreshDockFiles(relPath = appState.dockFilesPath || ".") {
     appState.dockFilesPath = relPath || ".";
     $("dock-files-path").textContent = appState.dockFilesPath;
     $("dock-files-up").hidden = appState.dockFilesPath === ".";
@@ -174,7 +180,7 @@
     } catch (e) {}
   }
 
-  async function openRightDock(tabName) {
+  export async function openRightDock(tabName) {
     appState.activeDockTab = tabName;
     $("preview-drawer").hidden = false;
     $("preview-resizer").hidden = false;
@@ -202,7 +208,7 @@
     }
   }
 
-  function openPreviewDrawer(opts) {
+  export function openPreviewDrawer(opts) {
     Object.assign(previewState, {
       title: opts.title || "实时预览",
       url: opts.url || "-",
@@ -220,7 +226,7 @@
     renderPreviewDrawerBody();
   }
 
-  function closePreviewDrawer() {
+  export function closePreviewDrawer() {
     $("preview-drawer").hidden = true;
     $("preview-resizer").hidden = true;
     appState.activeDockTab = null;
@@ -310,7 +316,7 @@
     }
   });
 
-  function renderSideChat() {
+  export function renderSideChat() {
     const thread = $("dock-sidechat-thread");
     if (!appState.sideChatMessages.length) {
       thread.innerHTML = `<div class="muted" style="text-align:center;padding:24px 8px;">在这里快速向本地模型提问、翻译或解释代码，主对话记录保持干净。</div>`;

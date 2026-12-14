@@ -1,12 +1,13 @@
 // Strata Desktop Lite — syntax highlighter, markdown render, sparkline
-// Split from app.js (kept as app.js.bak). Pure code move, no logic changes.
+import { esc } from "./00-core.js";
+
   // ---- VS Code Dark+ Multi-Language Syntax Highlighter ----
-  const HL_CTRL = new Set([
+  export const HL_CTRL = new Set([
     "if", "else", "for", "while", "do", "switch", "case", "break", "continue", "default",
     "try", "catch", "finally", "throw", "return", "await", "yield", "import", "from", "export",
     "as", "match", "loop", "elif", "except", "raise", "with", "pass", "then", "elseif", "end",
   ]);
-  const HL_KW = new Set([
+  export const HL_KW = new Set([
     "const", "let", "var", "function", "async", "class", "extends", "implements", "interface",
     "type", "enum", "new", "delete", "typeof", "instanceof", "void", "in", "of", "static",
     "public", "private", "protected", "readonly", "get", "set", "declare", "namespace",
@@ -14,7 +15,7 @@
     "def", "lambda", "global", "nonlocal", "local", "and", "or", "not", "is",
     "true", "false", "null", "undefined", "None", "True", "False", "nil", "this", "super", "self", "Self", "NaN", "Infinity",
   ]);
-  const HL_TYPES = new Set([
+  export const HL_TYPES = new Set([
     "string", "number", "boolean", "object", "any", "unknown", "never", "symbol", "bigint",
     "Promise", "Array", "Map", "Set", "WeakMap", "WeakSet", "Record", "Date", "RegExp", "Error",
     "Math", "JSON", "Object", "Number", "String", "Boolean", "Symbol", "Function",
@@ -23,9 +24,9 @@
     "int", "float", "list", "dict", "tuple", "set", "bytes",
     "document", "window", "console", "navigator", "location", "localStorage",
   ]);
-  const HL_SQL_KW = /^(?:SELECT|FROM|WHERE|INSERT|INTO|VALUES|UPDATE|SET|DELETE|CREATE|DROP|ALTER|TABLE|INDEX|JOIN|LEFT|RIGHT|INNER|OUTER|ON|AS|ORDER|BY|GROUP|HAVING|LIMIT|OFFSET|DISTINCT|UNION|ALL|AND|OR|NOT|NULL|TRUE|FALSE|CASE|WHEN|THEN|ELSE|END|IN|IS|LIKE|EXISTS|COUNT|SUM|AVG|MIN|MAX)$/i;
+  export const HL_SQL_KW = /^(?:SELECT|FROM|WHERE|INSERT|INTO|VALUES|UPDATE|SET|DELETE|CREATE|DROP|ALTER|TABLE|INDEX|JOIN|LEFT|RIGHT|INNER|OUTER|ON|AS|ORDER|BY|GROUP|HAVING|LIMIT|OFFSET|DISTINCT|UNION|ALL|AND|OR|NOT|NULL|TRUE|FALSE|CASE|WHEN|THEN|ELSE|END|IN|IS|LIKE|EXISTS|COUNT|SUM|AVG|MIN|MAX)$/i;
 
-  function detectCodeLang(hint = "", code = "") {
+  export function detectCodeLang(hint = "", code = "") {
     const clean = String(hint || "").toLowerCase().replace(/^.*\./, "").trim();
     if (clean) return clean;
     const head = String(code || "").trim().slice(0, 240);
@@ -37,7 +38,7 @@
     return "js";
   }
 
-  function highlightCss(src) {
+  export function highlightCss(src) {
     let out = "";
     let i = 0;
     let depth = 0;
@@ -132,7 +133,7 @@
     return out;
   }
 
-  function highlightHtmlTag(tag) {
+  export function highlightHtmlTag(tag) {
     const m = tag.match(/^(<\/?!?)([a-zA-Z0-9:-]+)([\s\S]*?)(\/?>)$/);
     if (!m) return esc(tag);
     const [, openP, name, attrs, closeP] = m;
@@ -152,7 +153,7 @@
     return `<span class="hl-punct">${esc(openP)}</span><span class="hl-tag">${esc(name)}</span>${attrHtml}<span class="hl-punct">${esc(closeP)}</span>`;
   }
 
-  function highlightHtml(src) {
+  export function highlightHtml(src) {
     const reHtml = /(<!--[\s\S]*?-->)|(<style\b[^>]*>)([\s\S]*?)(<\/style\s*>)|(<script\b[^>]*>)([\s\S]*?)(<\/script\s*>)|(<\/?[a-zA-Z!][a-zA-Z0-9:-]*(?:\s+[^<>]*?)?\s*\/?>)/gi;
     let out = "";
     let last = 0;
@@ -173,7 +174,7 @@
     return out;
   }
 
-  function highlightCodeTokens(src, lang = "js") {
+  export function highlightCodeTokens(src, lang = "js") {
     const isHashCmt = /^(?:py|python|sh|bash|zsh|ps1|powershell|yaml|yml|toml|ini|conf)$/.test(lang);
     const isSql = lang === "sql";
     const isJsLike = /^(?:js|mjs|cjs|jsx|ts|tsx|code)$/.test(lang);
@@ -363,7 +364,7 @@
     return out;
   }
 
-  function highlightCodeHtml(code, langHint = "") {
+  export function highlightCodeHtml(code, langHint = "") {
     const src = String(code || "");
     const lang = detectCodeLang(langHint, src);
     if (lang === "html" || lang === "htm" || lang === "xml" || lang === "svg") return highlightHtml(src);
@@ -371,7 +372,7 @@
     return highlightCodeTokens(src, lang);
   }
 
-  function buildCodePreviewEl(code, langHint = "") {
+  export function buildCodePreviewEl(code, langHint = "") {
     const lang = detectCodeLang(langHint, code);
     const wrap = document.createElement("div");
     wrap.className = "code-preview-wrap";
@@ -390,7 +391,7 @@
     return wrap;
   }
 
-  function renderMarkdown(raw) {
+  export function renderMarkdown(raw) {
     const blocks = [];
     let text = String(raw || "").replace(/```([\w.-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
       const idx = blocks.length;
@@ -406,12 +407,12 @@
     return paras.replace(/\u0000BLOCK_(\d+)\u0000/g, (_, idx) => blocks[Number(idx)] || "");
   }
 
-  function renderKV(el, pairs) {
+  export function renderKV(el, pairs) {
     el.innerHTML = pairs.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v ?? "-")}</dd>`).join("");
   }
 
   // ---- Sparkline SVG helper for Fig 2 Monitor ----
-  function makeSparkline(values, strokeColor, fillColor, fixedMax = null) {
+  export function makeSparkline(values, strokeColor, fillColor, fixedMax = null) {
     const arr = Array.isArray(values) && values.length ? values.map((v) => Number(v || 0)) : [0, 0];
     const pts = arr.length === 1 ? [arr[0], arr[0]] : arr;
     const minV = 0;

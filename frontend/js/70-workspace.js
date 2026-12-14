@@ -1,7 +1,11 @@
 // Strata Desktop Lite — workspace folder explorer
-// Split from app.js (kept as app.js.bak). Pure code move, no logic changes.
+import { appConfirm, appPrompt, appState, esc, invoke, stripWinPrefix, toast } from "./00-core.js";
+import { buildCodePreviewEl } from "./10-highlight.js";
+import { fmtBytes } from "./30-conversations.js";
+import { revealPath } from "./50-configs-prompt.js";
+
   // ---- Fig 3 Workspace Folder Explorer (Create / Rename / Move / Delete / Drag-Drop) ----
-  function renderWsBreadcrumbs(relPath) {
+  export function renderWsBreadcrumbs(relPath) {
     const box = $("ws-breadcrumbs");
     const parts = !relPath || relPath === "." ? [] : relPath.split("/").filter(Boolean);
     const crumbs = [`<button class="ws-crumb" type="button" data-cpath=".">工作区根目录</button>`];
@@ -30,7 +34,7 @@
     });
   }
 
-  async function openWorkspaceFilePreview(ent) {
+  export async function openWorkspaceFilePreview(ent) {
     try {
       const res = await invoke("read_preview_file", { relPath: ent.rel_path });
       $("ws-file-preview").hidden = false;
@@ -56,7 +60,7 @@
     }
   }
 
-  async function loadWorkspaceFiles(relPath = ".") {
+  export async function loadWorkspaceFiles(relPath = ".") {
     appState.wsSubPath = relPath || ".";
     renderWsBreadcrumbs(appState.wsSubPath);
     $("ws-up-btn").hidden = appState.wsSubPath === ".";

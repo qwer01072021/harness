@@ -1,6 +1,14 @@
 // Strata Desktop Lite — new conversation, serving view, assistant card, chat dispatch
-// Split from app.js (kept as app.js.bak). Pure code move, no logic changes.
-  async function createNewConversation() {
+import { activeConv, appendCompactNoticeCard, buildMessageFooter, clearApprovalDock, clearPendingQuote, makeConv, renderConversations, renderEmptyState, saveConversations } from "./30-conversations.js";
+import { appPrompt, appState, esc, fmtSecs, fmtTokens, invoke, runRefresh, tauriDialog } from "./00-core.js";
+import { applyAppearanceSettings, openSettingsModal, renderSettingsTools } from "./100-settings.js";
+import { autoResizePrompt, closeAllPopovers, exportActiveConversation, openWebsitePreview, pickFolderForWorkdir, pickPreviewLocalFile, renderAttachments, runCompactCommand, showSlashHelpCard, startLoopCommand, stopLoopCommand, switchTab, updateEffortUI, updatePermissionUI } from "./40-nav-composer.js";
+import { fillPromptPanel } from "./50-configs-prompt.js";
+import { openRightDock } from "./20-preview-dock.js";
+import { refreshRuntime, updateTelemetryDisplays } from "./80-monitor.js";
+import { renderPlugins } from "./60-plugins-mcp.js";
+
+  export async function createNewConversation() {
     if (appState.busy) return;
     stopLoopCommand(true);
     clearApprovalDock();
@@ -72,13 +80,13 @@
     if (head) head.closest(".tool-card").classList.toggle("is-open");
   });
 
-  function scrollBottom() {
+  export function scrollBottom() {
     const sc = $("chat-scroll");
     sc.scrollTop = sc.scrollHeight;
   }
 
   // ---- Fig 11 API Serving View ----
-  function renderServingRequests() {
+  export function renderServingRequests() {
     const d = appState.servingState;
     if (!d) return;
     const reqs = Array.isArray(d.requests) ? d.requests : [];
@@ -124,8 +132,8 @@
       </div>`;
   }
 
-  let servingRefreshInFlight = null;
-  function refreshServingView() {
+  export let servingRefreshInFlight = null;
+  export function refreshServingView() {
     if (servingRefreshInFlight) return servingRefreshInFlight;
     servingRefreshInFlight = refreshServingViewInner().finally(() => {
       servingRefreshInFlight = null;
@@ -133,7 +141,7 @@
     return servingRefreshInFlight;
   }
 
-  async function refreshServingViewInner() {
+  export async function refreshServingViewInner() {
     try {
       const d = await invoke("get_serving_state");
       appState.servingState = d;
@@ -223,7 +231,7 @@
     setTimeout(() => { $("ca-copy-btn").textContent = "复制配置命令"; }, 1200);
   });
 
-  function createAssistantCard() {
+  export function createAssistantCard() {
     const card = document.createElement("div");
     card.className = "msg msg--assistant";
 
@@ -292,7 +300,7 @@
     };
   }
 
-  function startWorkTicker(a) {
+  export function startWorkTicker(a) {
     a.ticker = setInterval(() => {
       const sec = Math.max(0, Math.round((Date.now() - a.startedAt) / 1000));
       const hint = a.activeToolName ? ` · 正在调用 ${a.activeToolName}` : " · 思考中";
@@ -300,7 +308,7 @@
     }, 500);
   }
 
-  function finishWorkSummary(a, elapsedMs) {
+  export function finishWorkSummary(a, elapsedMs) {
     if (a.ticker) {
       clearInterval(a.ticker);
       a.ticker = null;
@@ -314,7 +322,7 @@
     return { text, ms };
   }
 
-  function setBusy(flag) {
+  export function setBusy(flag) {
     appState.busy = flag;
     const sendBtn = $("send-btn");
     sendBtn.classList.toggle("is-stop", flag);
@@ -334,7 +342,7 @@
     }
   }
 
-  function commitAssistantToConv(elapsedMs) {
+  export function commitAssistantToConv(elapsedMs) {
     const a = appState.activeAssistant;
     if (!a) return;
     const { text: summaryText, ms } = finishWorkSummary(a, elapsedMs);
@@ -364,7 +372,7 @@
     renderConversations();
   }
 
-  async function dispatchPromptSubmission(text, atts) {
+  export async function dispatchPromptSubmission(text, atts) {
     $("prompt-input").value = "";
     autoResizePrompt();
     appState.attachments = [];
@@ -491,7 +499,7 @@
     await dispatchPromptSubmission(text, atts);
   });
 
-  async function applyWorkspaceLayout(layout, syncTools = false) {
+  export async function applyWorkspaceLayout(layout, syncTools = false) {
     const mode = layout === "knowledge" ? "knowledge" : "engineering";
     document.body.dataset.layout = mode;
     const pill = $("layout-mode-btn");
