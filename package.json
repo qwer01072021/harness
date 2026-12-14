@@ -1,0 +1,15 @@
+{
+  "name": "strata-desktop-lite",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Strata Desktop Lite (Tauri v2) with Read-Only Model Config, Coding Harness & Plugin System",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "check:frontend": "node tests/check-frontend.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.2.0"
+  }
+}
