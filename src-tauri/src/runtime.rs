@@ -17,6 +17,63 @@ pub const DEFAULT_PYTHON: &str = r"E:\strata-1\control\python\python.exe";
 pub const DEFAULT_SERVER_PY: &str = r"E:\strata-1\control\serve\server.py";
 pub const DEFAULT_CONTROL_DIR: &str = r"E:\strata-1\control";
 
+pub const DEFAULT_POLY_PYTHON: &str = r"E:\polystrata\kvmem-v0.20.poly2-windows-x64-nvidia-gtx10-16-rtx20-30-40-p100-v100-polystrata\kvmem-v0.20.poly2\runtime\python\python.exe";
+pub const DEFAULT_POLY_SERVER_PY: &str = r"E:\polystrata\kvmem-v0.20.poly2-windows-x64-nvidia-gtx10-16-rtx20-30-40-p100-v100-polystrata\kvmem-v0.20.poly2\backends\polystrata\serve\server.py";
+pub const DEFAULT_POLY_CONTROL_DIR: &str = r"E:\polystrata\kvmem-v0.20.poly2-windows-x64-nvidia-gtx10-16-rtx20-30-40-p100-v100-polystrata\kvmem-v0.20.poly2\backends\polystrata";
+
+fn resolve_engine_launch(config_path: &Path) -> Result<(PathBuf, PathBuf, PathBuf, String), String> {
+    let raw = std::fs::read_to_string(config_path)
+        .map_err(|e| format!("Failed to read config JSON {}: {e}", config_path.display()))?;
+    let root: Value = serde_json::from_str(&raw)
+        .map_err(|e| format!("Invalid JSON in {}: {e}", config_path.display()))?;
+    let kind = crate::config_store::detect_engine_kind(&root).to_string();
+
+    let cfg_str = |key: &str| -> Option<PathBuf> {
+        root.get(key)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+    };
+
+    if kind == "polystrata" {
+        let cwd = cfg_str("engine_cwd")
+            .or_else(|| cfg_str("cwd"))
+            .filter(|p| p.is_dir())
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_POLY_CONTROL_DIR));
+        let server_py = cfg_str("engine_server_py")
+            .or_else(|| {
+                let cand = cwd.join("serve").join("server.py");
+                cand.is_file().then_some(cand)
+            })
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_POLY_SERVER_PY));
+        let python = cfg_str("engine_python")
+            .or_else(|| {
+                // <kvmem_root>/backends/polystrata -> <kvmem_root>/runtime/python/python.exe
+                let cand = cwd
+                    .parent()
+                    .and_then(|p| p.parent())
+                    .map(|p| p.join("runtime").join("python").join("python.exe"));
+                cand.filter(|p| p.is_file())
+            })
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_POLY_PYTHON));
+        Ok((python, server_py, cwd, kind))
+    } else {
+        let python = cfg_str("engine_python").unwrap_or_else(|| PathBuf::from(DEFAULT_PYTHON));
+        let server_py = cfg_str("engine_server_py").unwrap_or_else(|| PathBuf::from(DEFAULT_SERVER_PY));
+        let cwd = cfg_str("engine_cwd").unwrap_or_else(|| PathBuf::from(DEFAULT_CONTROL_DIR));
+        Ok((python, server_py, cwd, kind))
+    }
+}
+
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+pub struct CloudConfig {
+    pub base_url: String,
+    pub api_key: String,
+    pub model: String,
+    pub max_context: u64,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct RuntimeSnapshot {
     pub managed_pid: Option<u32>,
@@ -24,12 +81,15 @@ pub struct RuntimeSnapshot {
     pub health: Option<Value>,
     pub status: Option<Value>,
     pub metrics: Option<Value>,
+    pub cloud_mode: bool,
+    pub cloud_model: String,
 }
 
 pub struct EngineManager {
     pub child: Option<Child>,
     pub active_config: Option<PathBuf>,
     pub active_port: u16,
+    pub cloud: Option<CloudConfig>,
 }
 
 impl Default for EngineManager {
@@ -38,13 +98,46 @@ impl Default for EngineManager {
             child: None,
             active_config: None,
             active_port: 8080,
+            cloud: None,
         }
+    }
+}
+
+/// Join a base URL with an API path, avoiding a duplicated `/v1`
+/// prefix when the user already included it in the cloud API address.
+pub fn api_url(base: &str, path: &str) -> String {
+    let b = base.trim().trim_end_matches('/');
+    if b.ends_with("/v1") && path.starts_with("/v1/") {
+        format!("{}{}", b, &path[3..])
+    } else {
+        format!("{}{}", b, path)
     }
 }
 
 impl EngineManager {
     pub fn base_url(&self) -> String {
+        if let Some(c) = self.cloud.as_ref() {
+            let u = c.base_url.trim_end_matches('/');
+            if !u.is_empty() {
+                return u.to_string();
+            }
+        }
         format!("http://127.0.0.1:{}", self.active_port)
+    }
+
+    /// Returns the Authorization header value when cloud API mode is active.
+    pub fn cloud_auth_header(&self) -> Option<String> {
+        let c = self.cloud.as_ref()?;
+        let key = c.api_key.trim();
+        if key.is_empty() {
+            return None;
+        }
+        Some(format!("Bearer {key}"))
+    }
+
+    /// True when cloud API mode is active and usable.
+    pub fn cloud_active(&self) -> bool {
+        self.cloud.as_ref().is_some_and(|c| !c.base_url.trim().is_empty())
     }
 
     pub fn managed_pid(&mut self) -> Option<u32> {
@@ -62,14 +155,16 @@ impl EngineManager {
         if self.managed_pid().is_some() {
             return Err("Managed Strata process is already running; stop it first.".into());
         }
-        if !Path::new(DEFAULT_PYTHON).exists() {
-            return Err(format!("Strata Python not found: {DEFAULT_PYTHON}"));
-        }
-        if !Path::new(DEFAULT_SERVER_PY).exists() {
-            return Err(format!("Strata server.py not found: {DEFAULT_SERVER_PY}"));
-        }
         if !config_path.exists() {
             return Err(format!("Config JSON not found: {}", config_path.display()));
+        }
+
+        let (python, server_py, cwd, kind) = resolve_engine_launch(config_path)?;
+        if !python.exists() {
+            return Err(format!("{kind} Python not found: {}", python.display()));
+        }
+        if !server_py.exists() {
+            return Err(format!("{kind} server.py not found: {}", server_py.display()));
         }
 
         let log_file = config_path.with_file_name("strata-desktop-lite-server.log");
@@ -79,15 +174,15 @@ impl EngineManager {
             .try_clone()
             .map_err(|e| format!("Failed to clone log handle: {e}"))?;
 
-        let mut cmd = Command::new(DEFAULT_PYTHON);
-        cmd.arg(DEFAULT_SERVER_PY)
+        let mut cmd = Command::new(&python);
+        cmd.arg(&server_py)
             .arg("--engine")
             .arg("strata")
             .arg("--config")
             .arg(config_path)
             .arg("--port")
             .arg(port.to_string())
-            .current_dir(DEFAULT_CONTROL_DIR)
+            .current_dir(&cwd)
             .stdout(Stdio::from(stdout_file))
             .stderr(Stdio::from(stderr_file));
 
@@ -96,7 +191,7 @@ impl EngineManager {
 
         let child = cmd
             .spawn()
-            .map_err(|e| format!("Failed to start Strata server.py: {e}"))?;
+            .map_err(|e| format!("Failed to start {kind} server.py: {e}"))?;
         let pid = child.id();
         self.child = Some(child);
         self.active_config = Some(config_path.to_path_buf());
@@ -263,6 +358,7 @@ pub struct MonitorCollector {
     prev_cpu: Option<(u64, u64, u64)>,
     last_sample: Option<Instant>,
     energy_wh: f64,
+    disk_write_total_mb: f64,
     cpu_name: String,
     cpu_threads: usize,
     hist_gpu_util: VecDeque<f64>,
@@ -283,6 +379,7 @@ impl Default for MonitorCollector {
             prev_cpu: None,
             last_sample: None,
             energy_wh: 0.0,
+            disk_write_total_mb: 0.0,
             cpu_name,
             cpu_threads,
             hist_gpu_util: VecDeque::with_capacity(60),
@@ -376,6 +473,9 @@ impl MonitorCollector {
         if dt_h > 0.0 && power > 0.0 {
             self.energy_wh += power * dt_h;
         }
+        if dt_h > 0.0 {
+            self.disk_write_total_mb += disk_write * dt_h * 3600.0;
+        }
         let price = if electricity_price >= 0.0 { electricity_price } else { 0.55 };
         let cost_rmb = (self.energy_wh / 1000.0) * price;
 
@@ -445,6 +545,7 @@ impl MonitorCollector {
                 "disk_read_mb": disk_read,
                 "disk_write_mb": disk_write,
                 "energy_wh": (self.energy_wh * 10.0).round() / 10.0,
+                "disk_write_total_mb": (self.disk_write_total_mb * 10.0).round() / 10.0,
                 "cost_rmb": (cost_rmb * 100.0).round() / 100.0,
             },
             "history": {
@@ -468,7 +569,7 @@ pub async fn collect_monitor_snapshot(
     electricity_price: f64,
 ) -> Value {
     let metrics_url = if all_requests {
-        format!("{url}/metrics?all=1")
+        format!("{url}/metrics?requests=all")
     } else {
         format!("{url}/metrics")
     };

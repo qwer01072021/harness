@@ -13,6 +13,21 @@
   - `src/chat.rs`：流式 `/v1/chat/completions` 与多步工具调用循环
 - `src-tauri/tauri.conf.json`：配置输出 Windows `nsis`（`Setup.exe`）与 `msi` 安装包
 
+## 云端 API 模式（OpenAI 兼容）
+
+设置 → “本地模型”标签页底部新增 **云端 API** 配置卡片：
+
+- **启用开关**：开启后所有对话（含侧边栏快速问答、子代理、上下文压缩）直连云端模型服务，无需启动本地引擎；关闭则恢复本地模型。
+- **服务商配置**：可保存多个云端服务商，每个服务商独立保存名称、地址、密钥、上下文长度与模型列表，通过下拉框随时切换；支持新增与删除。
+- **API 地址**：如 `https://api.deepseek.com/v1`（DeepSeek）、`https://dashscope.aliyuncs.com/compatible-mode/v1`（千问）。
+- **API 密钥**：仅保存在本机 `%APPDATA%\StrataDesktopLite\settings.json`，请求自动携带 `Authorization: Bearer` 头。
+- **可用模型**：每个服务商可保存多个模型 ID（多选标签），可手动添加，也可由“测试连接”自动拉取 `/models` 列表并合并。
+- **当前使用模型**：从已勾选的模型中选择一个用于对话，切换即时生效。
+- **上下文长度**：每个服务商单独设置，可选 32K / 128K / 256K / **1M**，用于上下文预算与自动压缩计算。
+- **测试连接**：请求 `/models` 接口验证地址与密钥，并列出可用模型。
+
+云端模式下会自动省略 Strata 私有请求字段（`reasoning_effort`、`chat_template_kwargs`、`top_k` 等），保证与云端 OpenAI 兼容接口互操作；本地“API 服务”网关也会把请求代理到云端并注入密钥。云端模式启用期间切换本地模型会被拒绝，需先关闭云端模式。
+
 ## 打包生成可分享安装包（Windows）
 
 由于本机目前尚未安装 Rust 与 Visual Studio C++ 构建工具链，打包前只需一次准备：

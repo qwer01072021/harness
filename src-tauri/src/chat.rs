@@ -1,22 +1,60 @@
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
+use base64::{engine::general_purpose, Engine as _};
+
 use crate::browser::{run_web_search, visual_browser_tool_schemas, web_search_tool_schema};
 use crate::harness;
 use crate::mcp::McpManager;
-use crate::plugins::{active_plugin_tool_schemas, execute_plugin_tool, is_pack_enabled, load_plugins};
-use crate::tools::{
-    ask_user_tool_schema, execute_builtin_tool, fs_tool_schemas, present_tool_schema,
-    resolve_safe_path, shell_tool_schemas, skills_tool_schema, subagent_tool_schema,
-    todo_tool_schema,
+use crate::permissions::{
+    classify_url, evaluate_tool_confirmation, is_readonly_tool, max_tool_calls_for_rounds,
+    ToolHint, ToolRisk, UrlClass,
 };
-use crate::{AttachmentPayload, SharedState};
+use crate::plugins::{
+    active_plugin_tool_schemas, execute_plugin_tool_with_cancel, find_plugin_tool_def,
+    is_pack_enabled, load_plugins,
+};
+use crate::tools::{
+    ask_user_tool_schema, execute_builtin_tool, execute_builtin_tool_with_cancel, fs_tool_schemas,
+    present_tool_schema, resolve_safe_path, shell_tool_schemas, skills_tool_schema,
+    subagent_tool_schema, todo_tool_schema,
+};
+use crate::{AttachmentPayload, CancelHandle, SharedState, SteerMessage};
+
+/// Cap on raw tool-result image size that will be base64-encoded (8 MB).
+const MAX_TOOL_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Read an image file and encode it as a data URL for OpenAI-compatible
+/// `image_url` content parts. Returns None if the file is missing, empty,
+/// or larger than the cap.
+fn encode_image_data_url(path: &Path) -> Option<String> {
+    let meta = fs::metadata(path).ok()?;
+    let len = meta.len();
+    if len == 0 || len > MAX_TOOL_IMAGE_BYTES {
+        return None;
+    }
+    let bytes = fs::read(path).ok()?;
+    let mime = match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        _ => "image/png",
+    };
+    let b64 = general_purpose::STANDARD.encode(&bytes);
+    Some(format!("data:{mime};base64,{b64}"))
+}
 
 /// Claude Code-style core prompt, adapted to Strata Desktop Lite's tool set and local-model runtime.
 pub const STRATA_AGENT_PROMPT: &str = "\
@@ -26,13 +64,25 @@ You are Strata, an expert AI assistant that works on this computer through tools
 Prefer file tools (glob_files, search_text, read_file) over shell commands whenever they fit. When a shell is genuinely needed, run_command already uses PowerShell 7 (pwsh) when installed, falling back to Windows PowerShell 5.1 — in 5.1 use Get-ChildItem, Get-Content, Select-String (uname, wc and grep do not exist). For file processing, JSON manipulation or cross-platform logic prefer Node.js scripts (node script.mjs); for Unix-style commands prefer Git Bash (bash -c). Avoid Windows PowerShell 5.1 unless nothing else fits.
 
 # Style
-Answer directly and briefly; use plain words, not tool names or jargon. Never narrate single tool calls. During multi-step tool work, keep the visible text of each step to one short sentence about what you are doing next — no multi-sentence paragraphs between tool calls; save the full explanation for the final summary. Reply in the user's language. On failure, state what went wrong concisely and what you will try next.
+Answer directly and briefly; use plain words, not tool names or jargon. Never narrate single tool calls. During multi-step tool work, keep the visible text of each step to one short sentence about what you are doing next — no multi-sentence paragraphs between tool calls; save the full explanation for the final summary. Reply in the user's language. Never leak internal reasoning into the reply: no chains of thought in a language other than the user's, no transition narration like \\\"Let me...\\\" or \\\"I should...\\\", and no think/analysis tags. Reason silently and output only the final response. On failure, state what went wrong concisely and what you will try next.
 
 # Tools
 Use glob_files, search_text and read_file to explore; run_command to run programs (background=true for servers, then job_status or fetch_url to inspect). Read a file before editing it and prefer small targeted edits over rewrites. When the user asks to open, locate or select a file or folder in Explorer, call reveal_in_explorer; use open_path to launch a file with its default app. Tools from MCP servers appear as mcp__<server>__<tool> — treat them like built-ins. Never invent undeclared tool names.
 
 # Task discipline
-On multi-step tasks, maintain 3-5 stages with todo_write and keep exactly one in progress. When a saved skill matches the task (see the Skills list in context), load it with use_skill and follow it. Named subagents appear in the Agents list; pass their name as subagent(agent='<name>', task='<assignment>'). Do not stop while the user's request is unfinished; diagnose ordinary errors and work through them. Report faithfully: if a step was skipped or a check failed, say so plainly.
+Match planning effort to task complexity (do NOT pad steps or create todo lists unnecessarily):
+- Simple task (single lookup, direct question, tiny edit): answer or execute directly; do NOT call todo_write.
+- Normal task: inspect briefly, execute, verify if needed.
+- Complex multi-step task: use todo_write with concise stages (keep one in progress); never invent extra stages just to hit a count.
+- High-risk/destructive task: present a short plan and get user approval before acting.
+
+When a saved skill matches the task (see the Skills list in context), load it with use_skill and follow it. Named subagents appear in the Agents list; pass their name as subagent(agent='<name>', task='<assignment>').
+
+# Stop rules
+- If the same error occurs twice, change strategy instead of repeating the same call.
+- If 3 consecutive steps make no real progress, stop and explain what blocked you.
+- Tool success alone does not mean the task is complete — verify the actual result, then stop immediately once the goal is met and verified.
+- Report faithfully: if a step was skipped or a check failed, say so plainly.
 
 # Verification
 Starting a program, folder or page only confirms it started. Never claim a window opened, a page rendered or that something was verified unless a tool actually verified it in this session. For UI work use browser_open and browser_inspect_design to catch layout overflow, broken images or console errors, and fix them before finishing.
@@ -88,6 +138,7 @@ fn sync_dynamic_context(sess_messages: &mut Vec<Value>, dyn_ctx: &str) {
                 sess_messages.remove(i);
             } else {
                 sess_messages[i] = json!({ "role": "system", "content": format!("{DYN_CONTEXT_MARKER}\n{ctx}") });
+                crate::context::log_event("inject", json!({ "action": "replace", "chars": ctx.chars().count() }));
             }
         }
         None => {
@@ -97,6 +148,7 @@ fn sync_dynamic_context(sess_messages: &mut Vec<Value>, dyn_ctx: &str) {
                     insert_at.min(sess_messages.len()),
                     json!({ "role": "system", "content": format!("{DYN_CONTEXT_MARKER}\n{ctx}") }),
                 );
+                crate::context::log_event("inject", json!({ "action": "insert", "chars": ctx.chars().count() }));
             }
         }
     }
@@ -157,6 +209,518 @@ struct StreamCollected {
     timings: Value,
     rejected_tool_calls: Value,
     unread_tool_markup: Value,
+    steered: bool,
+}
+
+/// Recognized reasoning wrapper tag names (ASCII case-insensitive).
+const THINK_TAGS: &[&str] = &["think", "thinking", "thought", "reasoning", "analysis"];
+
+enum TagMatch {
+    /// Complete opening tag like `<think>`.
+    Open { len: usize, name: &'static str },
+    /// Complete closing tag like `</think>`.
+    Close { len: usize, name: &'static str },
+    /// Prefix of a valid tag cut off at the end of the buffer; wait for more bytes.
+    Partial,
+    /// Not a reasoning tag.
+    None,
+}
+
+/// Inspect `s` (which must start with `'<'`) for a reasoning open/close tag.
+fn match_think_tag(s: &str) -> TagMatch {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() || bytes[0] != b'<' {
+        return TagMatch::None;
+    }
+    if bytes.len() == 1 {
+        return TagMatch::Partial;
+    }
+    let (is_close, name_start) = if bytes[1] == b'/' {
+        (true, 2)
+    } else {
+        (false, 1)
+    };
+    let rest = &bytes[name_start..];
+    if rest.is_empty() {
+        return TagMatch::Partial;
+    }
+    let mut name_len = 0usize;
+    while name_len < rest.len() && rest[name_len].is_ascii_alphabetic() {
+        name_len += 1;
+    }
+    if name_len == 0 {
+        return TagMatch::None;
+    }
+    let candidate = &rest[..name_len];
+    if name_start + name_len == bytes.len() {
+        // Check if `candidate` matches or is a proper prefix of any known tag.
+        let is_prefix = THINK_TAGS.iter().any(|t| {
+            candidate.len() <= t.len()
+                && candidate
+                    .iter()
+                    .zip(t.as_bytes().iter())
+                    .all(|(a, b)| a.to_ascii_lowercase() == *b)
+        });
+        return if is_prefix {
+            TagMatch::Partial
+        } else {
+            TagMatch::None
+        };
+    }
+    // Full name seen; require an exact match against THINK_TAGS.
+    let Some(&tag_name) = THINK_TAGS.iter().find(|t| {
+        candidate.len() == t.len()
+            && candidate
+                .iter()
+                .zip(t.as_bytes().iter())
+                .all(|(a, b)| a.to_ascii_lowercase() == *b)
+    }) else {
+        return TagMatch::None;
+    };
+    let mut idx = name_start + name_len;
+    while idx < bytes.len() && matches!(bytes[idx], b' ' | b'\t' | b'\r' | b'\n') {
+        idx += 1;
+    }
+    if idx == bytes.len() {
+        return TagMatch::Partial;
+    }
+    if bytes[idx] != b'>' {
+        return TagMatch::None;
+    }
+    if is_close {
+        TagMatch::Close {
+            len: idx + 1,
+            name: tag_name,
+        }
+    } else {
+        TagMatch::Open {
+            len: idx + 1,
+            name: tag_name,
+        }
+    }
+}
+
+/// Strips inline `<think>...</think>` blocks (and variants like `<thinking>`,
+/// `<thought>`, `<reasoning>`, `<analysis>`, case-insensitive) that some models
+/// leak into the content channel. Block text is routed to the reasoning channel.
+///
+/// Outside an open block, Markdown inline code spans and fenced code blocks are
+/// skipped so documentation mentioning `` `<think>` `` / `` `</think>` `` is not
+/// corrupted. An orphan closing tag (e.g. `</think>` with no preceding `<think>`)
+/// routes everything emitted so far into the reasoning channel and sets
+/// `orphan_closed` so the caller can retroactively reclassify earlier chunks.
+#[derive(Default)]
+struct ThinkStripper {
+    /// Currently open reasoning tag name, if inside a block.
+    open_tag: Option<&'static str>,
+    /// Active Markdown fenced code block delimiter `(b'`' | b'~', len)`.
+    fence: Option<(u8, usize)>,
+    /// Active Markdown inline code span backtick length (`0` = not inside code).
+    inline_bt: usize,
+    /// False while still at the start of a line (leading spaces/tabs only).
+    not_line_start: bool,
+    /// Tracks whether we saw a newline inside an inline code span (for blank-line reset).
+    saw_nl_in_inline: bool,
+    /// Trailing partial tag or backtick/tilde run held across stream chunks.
+    hold: String,
+    /// Captured hidden reasoning text ready for `take_hidden()`.
+    hidden: String,
+    /// Set when an orphan closing tag was encountered since the last check.
+    orphan_closed: bool,
+}
+
+impl ThinkStripper {
+    /// Feed one content delta; returns the text safe to show in the body.
+    fn feed(&mut self, chunk: &str) -> String {
+        let mut s = std::mem::take(&mut self.hold);
+        s.push_str(chunk);
+        let bytes = s.as_bytes();
+        let mut out = String::new();
+        let mut i = 0usize;
+
+        while i < bytes.len() {
+            // 1. Inside an open reasoning block: ignore Markdown code syntax and
+            //    scan strictly for the matching closing tag.
+            if let Some(open_name) = self.open_tag {
+                let Some(rel_lt) = s[i..].find('<') else {
+                    self.hidden.push_str(&s[i..]);
+                    return out;
+                };
+                if rel_lt > 0 {
+                    self.hidden.push_str(&s[i..i + rel_lt]);
+                    i += rel_lt;
+                }
+                match match_think_tag(&s[i..]) {
+                    TagMatch::Close { len, name } if name == open_name => {
+                        i += len;
+                        self.open_tag = None;
+                        self.fence = None;
+                        self.inline_bt = 0;
+                        self.saw_nl_in_inline = false;
+                        self.not_line_start = false;
+                    }
+                    TagMatch::Partial => {
+                        self.hold = s[i..].to_string();
+                        return out;
+                    }
+                    _ => {
+                        self.hidden.push('<');
+                        i += 1;
+                    }
+                }
+                continue;
+            }
+
+            // 2. Inside a Markdown fenced code block: pass everything through
+            //    until a matching closing fence line is seen.
+            if let Some((fch, flen)) = self.fence {
+                if !self.not_line_start && bytes[i] == fch {
+                    let mut run = 0usize;
+                    while i + run < bytes.len() && bytes[i + run] == fch {
+                        run += 1;
+                    }
+                    if i + run == bytes.len() {
+                        self.hold = s[i..].to_string();
+                        return out;
+                    }
+                    if run >= flen {
+                        let mut j = i + run;
+                        while j < bytes.len() && matches!(bytes[j], b' ' | b'\t' | b'\r') {
+                            j += 1;
+                        }
+                        if j == bytes.len() {
+                            self.hold = s[i..].to_string();
+                            return out;
+                        }
+                        if bytes[j] == b'\n' {
+                            out.push_str(&s[i..=j]);
+                            i = j + 1;
+                            self.fence = None;
+                            self.not_line_start = false;
+                            continue;
+                        }
+                    }
+                    out.push_str(&s[i..i + run]);
+                    i += run;
+                    self.not_line_start = true;
+                    continue;
+                }
+                let next_nl = s[i..].find('\n');
+                match next_nl {
+                    Some(rel) => {
+                        out.push_str(&s[i..=i + rel]);
+                        i += rel + 1;
+                        self.not_line_start = false;
+                    }
+                    None => {
+                        let rest = &s[i..];
+                        out.push_str(rest);
+                        if rest.bytes().any(|b| !matches!(b, b' ' | b'\t' | b'\r')) {
+                            self.not_line_start = true;
+                        }
+                        return out;
+                    }
+                }
+                continue;
+            }
+
+            // 3. Inside a Markdown inline code span: pass everything through
+            //    until a matching backtick run (or blank-line safety reset).
+            if self.inline_bt > 0 {
+                let b = bytes[i];
+                if b == b'`' {
+                    let mut run = 0usize;
+                    while i + run < bytes.len() && bytes[i + run] == b'`' {
+                        run += 1;
+                    }
+                    if i + run == bytes.len() {
+                        self.hold = s[i..].to_string();
+                        return out;
+                    }
+                    out.push_str(&s[i..i + run]);
+                    i += run;
+                    self.not_line_start = true;
+                    self.saw_nl_in_inline = false;
+                    if run == self.inline_bt {
+                        self.inline_bt = 0;
+                    }
+                    continue;
+                }
+                if b == b'\n' {
+                    out.push('\n');
+                    i += 1;
+                    self.not_line_start = false;
+                    if self.saw_nl_in_inline {
+                        // Safety valve: inline code spans cannot cross blank lines.
+                        self.inline_bt = 0;
+                        self.saw_nl_in_inline = false;
+                    } else {
+                        self.saw_nl_in_inline = true;
+                    }
+                    continue;
+                }
+                let ch = s[i..].chars().next().unwrap();
+                out.push(ch);
+                i += ch.len_utf8();
+                if !matches!(ch, ' ' | '\t' | '\r') {
+                    self.not_line_start = true;
+                    self.saw_nl_in_inline = false;
+                }
+                continue;
+            }
+
+            // 4. Normal Markdown body text.
+            let b = bytes[i];
+            if b == b'`' || (b == b'~' && !self.not_line_start) {
+                let mut run = 0usize;
+                while i + run < bytes.len() && bytes[i + run] == b {
+                    run += 1;
+                }
+                if i + run == bytes.len() {
+                    self.hold = s[i..].to_string();
+                    return out;
+                }
+                if !self.not_line_start && run >= 3 {
+                    if b == b'~' {
+                        self.fence = Some((b'~', run));
+                        out.push_str(&s[i..i + run]);
+                        i += run;
+                        self.not_line_start = true;
+                        continue;
+                    }
+                    // For backtick fences, CommonMark forbids backticks in the info string.
+                    let rest = &s[i + run..];
+                    if let Some(nl_rel) = rest.find('\n') {
+                        let info = &rest[..nl_rel];
+                        if !info.contains('`') {
+                            self.fence = Some((b'`', run));
+                            out.push_str(&s[i..i + run]);
+                            i += run;
+                            self.not_line_start = true;
+                            continue;
+                        }
+                    } else if !rest.contains('`') {
+                        // Hold until newline or another backtick clarifies fence vs inline span.
+                        self.hold = s[i..].to_string();
+                        return out;
+                    }
+                }
+                if b == b'`' {
+                    self.inline_bt = run;
+                    self.saw_nl_in_inline = false;
+                }
+                out.push_str(&s[i..i + run]);
+                i += run;
+                self.not_line_start = true;
+                continue;
+            }
+
+            if b == b'<' {
+                match match_think_tag(&s[i..]) {
+                    TagMatch::Open { len, name } => {
+                        i += len;
+                        self.open_tag = Some(name);
+                        self.not_line_start = false;
+                    }
+                    TagMatch::Close { len, .. } => {
+                        // Orphan closing tag with no opening tag: reclassify
+                        // everything emitted so far in this chunk as reasoning.
+                        if !out.is_empty() {
+                            self.hidden.push_str(&out);
+                            out.clear();
+                        }
+                        self.orphan_closed = true;
+                        i += len;
+                        self.not_line_start = false;
+                    }
+                    TagMatch::Partial => {
+                        self.hold = s[i..].to_string();
+                        return out;
+                    }
+                    TagMatch::None => {
+                        out.push('<');
+                        i += 1;
+                        self.not_line_start = true;
+                    }
+                }
+                continue;
+            }
+
+            let ch = s[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+            if ch == '\n' {
+                self.not_line_start = false;
+            } else if !matches!(ch, ' ' | '\t' | '\r') {
+                self.not_line_start = true;
+            }
+        }
+        out
+    }
+
+    /// Returns true once if an orphan closing tag (e.g. `</think>`) was seen.
+    fn take_orphan_close(&mut self) -> bool {
+        std::mem::take(&mut self.orphan_closed)
+    }
+
+    /// Drain text captured from stripped blocks (route to reasoning channel).
+    fn take_hidden(&mut self) -> String {
+        std::mem::take(&mut self.hidden)
+    }
+
+    /// End of stream: flush held bytes; an unterminated block is dropped.
+    fn finish(&mut self) -> String {
+        if self.open_tag.is_some() {
+            self.hold.clear();
+            String::new()
+        } else {
+            std::mem::take(&mut self.hold)
+        }
+    }
+}
+
+#[cfg(test)]
+mod think_stripper_tests {
+    use super::ThinkStripper;
+
+    #[test]
+    fn passes_plain_content_through() {
+        let mut s = ThinkStripper::default();
+        assert_eq!(s.feed("你好，世界"), "你好，世界");
+        assert_eq!(s.finish(), "");
+        assert!(!s.take_orphan_close());
+    }
+
+    #[test]
+    fn strips_single_chunk_block() {
+        let mut s = ThinkStripper::default();
+        let out = s.feed("前缀<think>hidden english</think>后缀");
+        assert_eq!(out, "前缀后缀");
+        assert_eq!(s.take_hidden(), "hidden english");
+        assert_eq!(s.finish(), "");
+        assert!(!s.take_orphan_close());
+    }
+
+    #[test]
+    fn strips_block_split_across_chunks() {
+        let mut s = ThinkStripper::default();
+        let mut visible = String::new();
+        let mut hidden = String::new();
+        for part in ["前缀<thi", "nk>let me think</th", "ink>后", "缀"].iter() {
+            visible.push_str(&s.feed(part));
+            hidden.push_str(&s.take_hidden());
+        }
+        visible.push_str(&s.finish());
+        assert_eq!(visible, "前缀后缀");
+        assert_eq!(hidden, "let me think");
+    }
+
+    #[test]
+    fn handles_thinking_and_case_variants() {
+        let mut s = ThinkStripper::default();
+        assert_eq!(s.feed("A<thinking>secret</thinking>B"), "AB");
+        assert_eq!(s.take_hidden(), "secret");
+        assert_eq!(s.feed("C<THINK>upper</THINK>D"), "CD");
+        assert_eq!(s.take_hidden(), "upper");
+        assert_eq!(s.feed("E<thought>t</thought>F"), "EF");
+        assert_eq!(s.take_hidden(), "t");
+    }
+
+    #[test]
+    fn keeps_legit_angle_text_and_similar_tags() {
+        let mut s = ThinkStripper::default();
+        assert_eq!(s.feed("a < b and c > d"), "a < b and c > d");
+        assert_eq!(s.feed("代码 <thin king>"), "代码 <thin king>");
+        assert_eq!(s.feed("<thinker>hi</thinker>"), "<thinker>hi</thinker>");
+        assert_eq!(s.finish(), "");
+        assert!(!s.take_orphan_close());
+    }
+
+    #[test]
+    fn unterminated_block_is_dropped() {
+        let mut s = ThinkStripper::default();
+        let out = s.feed("正文<think>未闭合的思维链");
+        assert_eq!(out, "正文");
+        assert_eq!(s.take_hidden(), "未闭合的思维链");
+        assert_eq!(s.finish(), "");
+    }
+
+    #[test]
+    fn partial_open_tag_flushed_at_end() {
+        let mut s = ThinkStripper::default();
+        s.feed("结尾有个半截标签<thin");
+        assert_eq!(s.finish(), "<thin");
+    }
+
+    #[test]
+    fn orphan_close_tag_single_chunk() {
+        let mut s = ThinkStripper::default();
+        let out = s.feed("Let me think. Keep concise.</think>### 直接原因");
+        assert_eq!(out, "### 直接原因");
+        assert_eq!(s.take_hidden(), "Let me think. Keep concise.");
+        assert!(s.take_orphan_close());
+        assert_eq!(s.finish(), "");
+    }
+
+    #[test]
+    fn orphan_close_tag_split_across_chunks() {
+        let mut s = ThinkStripper::default();
+        assert_eq!(s.feed("reasoning part 1 "), "reasoning part 1 ");
+        assert!(!s.take_orphan_close());
+        assert_eq!(s.feed("part 2</th"), "part 2");
+        assert!(!s.take_orphan_close());
+        assert_eq!(s.feed("ink>### 回答"), "### 回答");
+        assert!(s.take_orphan_close());
+        assert_eq!(s.take_hidden(), "");
+    }
+
+    #[test]
+    fn preserves_tags_inside_inline_code_and_fences() {
+        let mut s = ThinkStripper::default();
+        let inline = "只认成对的 `<think>...</think>` 标签，孤立的 `</think>` 也原样保留。";
+        assert_eq!(s.feed(inline), inline);
+        assert_eq!(s.take_hidden(), "");
+        assert!(!s.take_orphan_close());
+
+        let mut s2 = ThinkStripper::default();
+        let mut fenced = String::new();
+        for part in ["说明：\n```xml\n<th", "ink>示例</think>\n```\n正文"].iter() {
+            fenced.push_str(&s2.feed(part));
+        }
+        fenced.push_str(&s2.finish());
+        assert_eq!(fenced, "说明：\n```xml\n<think>示例</think>\n```\n正文");
+        assert_eq!(s2.take_hidden(), "");
+        assert!(!s2.take_orphan_close());
+    }
+
+    #[test]
+    fn unmatched_backtick_inside_think_does_not_trap_close() {
+        let mut s = ThinkStripper::default();
+        let out = s.feed("<think>check `unclosed</think>Answer");
+        assert_eq!(out, "Answer");
+        assert_eq!(s.take_hidden(), "check `unclosed");
+        assert!(!s.take_orphan_close());
+    }
+
+    #[test]
+    fn blank_line_resets_unmatched_inline_backtick() {
+        let mut s = ThinkStripper::default();
+        let out = s.feed("oops `unclosed\n\n<think>hidden</think>ok");
+        assert_eq!(out, "oops `unclosed\n\nok");
+        assert_eq!(s.take_hidden(), "hidden");
+    }
+
+    #[test]
+    fn backtick_run_split_across_chunks_preserved() {
+        let mut s = ThinkStripper::default();
+        let mut vis = String::new();
+        vis.push_str(&s.feed("see `"));
+        vis.push_str(&s.feed("`<think>`"));
+        vis.push_str(&s.feed("` end"));
+        vis.push_str(&s.finish());
+        assert_eq!(vis, "see ``<think>`` end");
+        assert_eq!(s.take_hidden(), "");
+    }
 }
 
 pub fn build_active_tool_list(mcp: &McpManager) -> Vec<Value> {
@@ -197,8 +761,43 @@ pub fn build_active_tool_list(mcp: &McpManager) -> Vec<Value> {
 fn prune_messages_for_request(messages: &[Value]) -> Vec<Value> {
     let len = messages.len();
     let keep_recent_from = len.saturating_sub(4);
+
+    // Drop stale screenshot messages: keep only the most recent N image-bearing
+    // user messages. Each base64 data-URL image is heavy, and old screenshots
+    // are no longer actionable once the model has moved on.
+    const KEEP_IMAGE_MSGS: usize = 2;
+    let image_indices: Vec<usize> = messages
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| {
+            m.get("role").and_then(|v| v.as_str()) == Some("user")
+                && m
+                    .get("content")
+                    .and_then(|v| v.as_array())
+                    .map(|parts| {
+                        parts
+                            .iter()
+                            .any(|p| p.get("type").and_then(|t| t.as_str()) == Some("image_url"))
+                    })
+                    .unwrap_or(false)
+        })
+        .map(|(i, _)| i)
+        .collect();
+    let stale_images: std::collections::HashSet<usize> = if image_indices.len() > KEEP_IMAGE_MSGS {
+        image_indices
+            .iter()
+            .take(image_indices.len() - KEEP_IMAGE_MSGS)
+            .copied()
+            .collect()
+    } else {
+        std::collections::HashSet::new()
+    };
+
     let mut out = Vec::with_capacity(len);
     for (idx, msg) in messages.iter().enumerate() {
+        if stale_images.contains(&idx) {
+            continue;
+        }
         if idx == 0 || idx >= keep_recent_from {
             out.push(msg.clone());
             continue;
@@ -244,8 +843,13 @@ async fn stream_one_completion(
     messages: &[Value],
     tools: &[Value],
     step: usize,
+    cancel: &CancelHandle,
 ) -> Result<StreamCollected, String> {
-    let url = format!("{}/v1/chat/completions", base_url.trim_end_matches('/'));
+    let url = crate::runtime::api_url(&base_url, "/v1/chat/completions");
+    let (cloud_mode, cloud_auth) = {
+        let rt = state.runtime.lock().await;
+        (rt.cloud_active(), rt.cloud_auth_header())
+    };
     let prepared_msgs = prune_messages_for_request(messages);
     let (eff_level, thinking_on) = normalized_effort_for_model(model, reasoning_effort);
     let out_budget = if max_context > 0 {
@@ -294,18 +898,49 @@ async fn stream_one_completion(
         body["tools"] = Value::Array(tools.to_vec());
         body["tool_choice"] = json!("auto");
     }
+    if cloud_mode {
+        // Cloud OpenAI-compatible endpoints may reject Strata-specific fields
+        if let Some(obj) = body.as_object_mut() {
+            for k in ["reasoning_effort", "chat_template_kwargs", "top_k", "presence_penalty", "strata_prefix"] {
+                obj.remove(k);
+            }
+        }
+    }
 
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(600))
         .build()
         .map_err(|e| format!("HTTP client error: {e}"))?;
 
-    let resp = client
-        .post(&url)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("Cannot reach Strata at {url}: {e}"))?;
+    if cancel.is_cancelled() || state.cancel_flag.load(Ordering::Relaxed) {
+        return Err("Cancelled by user".into());
+    }
+    if cancel.is_steered() {
+        return Ok(StreamCollected {
+            steered: true,
+            finish_reason: "steered".into(),
+            ..Default::default()
+        });
+    }
+    let mut req = client.post(&url).json(&body);
+    if let Some(h) = cloud_auth {
+        req = req.header("Authorization", h);
+    }
+    let resp = tokio::select! {
+        res = req.send() => {
+            res.map_err(|e| format!("Cannot reach model service at {url}: {e}"))?
+        }
+        _ = cancel.notify.notified() => {
+            return Err("Cancelled by user".into());
+        }
+        _ = cancel.steer_notify.notified() => {
+            return Ok(StreamCollected {
+                steered: true,
+                finish_reason: "steered".into(),
+                ..Default::default()
+            });
+        }
+    };
 
     if !resp.status().is_success() {
         let code = resp.status();
@@ -325,14 +960,44 @@ async fn stream_one_completion(
     // Real-time repetition detection: track paragraph fingerprints to catch model loops
     let mut recent_paragraphs: Vec<u64> = Vec::new();
     let mut current_paragraph = String::new();
+    let mut think_stripper = ThinkStripper::default();
     let mut repeat_count = 0u32;
     const REPEAT_THRESHOLD: u32 = 3;
     const MAX_PARAGRAPHS_TRACKED: usize = 10;
 
-    while let Some(chunk_res) = stream.next().await {
-        if state.cancel_flag.load(Ordering::Relaxed) {
+    loop {
+        if cancel.is_cancelled() || state.cancel_flag.load(Ordering::Relaxed) {
             return Err("Cancelled by user".into());
         }
+        if cancel.is_steered() {
+            let tail = think_stripper.finish();
+            if !tail.is_empty() {
+                out.content.push_str(&tail);
+                let _ = app.emit("chat:content", json!({ "delta": tail, "step": step }));
+            }
+            out.steered = true;
+            out.finish_reason = "steered".into();
+            return Ok(out);
+        }
+        let next_chunk = tokio::select! {
+            item = stream.next() => item,
+            _ = cancel.notify.notified() => {
+                return Err("Cancelled by user".into());
+            }
+            _ = cancel.steer_notify.notified() => {
+                let tail = think_stripper.finish();
+                if !tail.is_empty() {
+                    out.content.push_str(&tail);
+                    let _ = app.emit("chat:content", json!({ "delta": tail, "step": step }));
+                }
+                out.steered = true;
+                out.finish_reason = "steered".into();
+                return Ok(out);
+            }
+        };
+        let Some(chunk_res) = next_chunk else {
+            break;
+        };
         let bytes = chunk_res.map_err(|e| format!("Stream read error: {e}"))?;
         buffer.push_str(&String::from_utf8_lossy(&bytes));
 
@@ -371,18 +1036,46 @@ async fn stream_one_completion(
                 continue;
             };
             let mut got_token = false;
-            if let Some(r) = delta.get("reasoning_content").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+            let reasoning_delta = delta
+                .get("reasoning_content")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    delta
+                        .get("reasoning")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                });
+            if let Some(r) = reasoning_delta {
                 out.reasoning.push_str(r);
                 got_token = true;
                 let _ = app.emit("chat:reasoning", json!({ "delta": r, "step": step }));
             }
             if let Some(c) = delta.get("content").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
-                out.content.push_str(c);
                 got_token = true;
-                let _ = app.emit("chat:content", json!({ "delta": c, "step": step }));
+                let clean = think_stripper.feed(c);
+                let orphan = think_stripper.take_orphan_close();
+                let hidden = think_stripper.take_hidden();
+                if orphan && !out.content.is_empty() {
+                    // Retroactively move earlier chunks from this step to reasoning.
+                    let prev = std::mem::take(&mut out.content);
+                    out.reasoning.push_str(&prev);
+                    let _ = app.emit("chat:step_think_flush", json!({ "moved": prev, "step": step }));
+                    current_paragraph.clear();
+                    recent_paragraphs.clear();
+                    repeat_count = 0;
+                }
+                if !hidden.is_empty() {
+                    out.reasoning.push_str(&hidden);
+                    let _ = app.emit("chat:reasoning", json!({ "delta": hidden, "step": step }));
+                }
+                if !clean.is_empty() {
+                    out.content.push_str(&clean);
+                    let _ = app.emit("chat:content", json!({ "delta": clean, "step": step }));
+                }
 
                 // Real-time repetition detection
-                current_paragraph.push_str(c);
+                current_paragraph.push_str(&clean);
                 if current_paragraph.contains('\n') {
                     // Paragraph complete, check for repetition
                     let paragraphs: Vec<&str> = current_paragraph.split('\n').collect();
@@ -465,29 +1158,279 @@ async fn stream_one_completion(
         }
     }
 
+    let tail = think_stripper.finish();
+    if !tail.is_empty() {
+        out.content.push_str(&tail);
+        let _ = app.emit("chat:content", json!({ "delta": tail, "step": step }));
+    }
+
     out.tool_calls = by_idx.into_values().collect();
+
+    // Language guard (option A): when this step ends with tool calls, its text
+    // is intermediate narration. In a Chinese conversation, move English
+    // narration paragraphs into the reasoning channel so the body stays clean.
+    if !out.tool_calls.is_empty() {
+        reclassify_english_narration(app, &mut out, &messages, step);
+    }
     Ok(out)
 }
 
-fn is_readonly_builtin(tool_name: &str) -> bool {
+fn emit_phase(app: &AppHandle, phase: &str, detail: &str) {
+    let _ = app.emit("chat:state", json!({ "phase": phase, "detail": detail }));
+}
+
+async fn drain_steer_messages(
+    app: &AppHandle,
+    state: &SharedState,
+    cancel: &CancelHandle,
+    step: usize,
+    call_tracker: &mut ToolCallTracker,
+) -> bool {
+    // Lock order everywhere: session -> inject_queue.
+    let drained: Vec<SteerMessage> = {
+        let mut sess = state.session.lock().await;
+        let items: Vec<SteerMessage> = {
+            let mut q = state.inject_queue.lock().await;
+            q.drain(..).collect()
+        };
+        if items.is_empty() {
+            cancel.clear_steer();
+            return false;
+        }
+        for msg in &items {
+            let content = if msg.text.is_empty() {
+                "[USER STEERED MID-TASK — Stop any part of your previous plan that conflicts with this and immediately adjust your course based on the attached files/images.]".to_string()
+            } else {
+                format!(
+                    "[USER STEERED MID-TASK — Stop any part of your previous plan that conflicts with this and immediately adjust your course based on the following instruction:]\n{}",
+                    msg.text
+                )
+            };
+            sess.messages.push(build_user_message_value(content, &msg.attachments));
+        }
+        cancel.clear_steer();
+        items
+    };
+
+    call_tracker.reset_for_steer();
+    for msg in drained {
+        let att_meta: Vec<Value> = msg
+            .attachments
+            .iter()
+            .map(|a| json!({ "name": a.name, "kind": a.kind }))
+            .collect();
+        let _ = app.emit(
+            "chat:interjected",
+            json!({
+                "id": msg.id,
+                "text": msg.display_text,
+                "attachments": att_meta,
+                "step": step,
+            }),
+        );
+    }
+    true
+}
+
+fn canonicalize_json(val: &Value) -> Value {
+    match val {
+        Value::Object(map) => {
+            let sorted: BTreeMap<String, Value> = map
+                .iter()
+                .map(|(k, v)| (k.clone(), canonicalize_json(v)))
+                .collect();
+            Value::Object(sorted.into_iter().collect())
+        }
+        Value::Array(arr) => Value::Array(arr.iter().map(canonicalize_json).collect()),
+        _ => val.clone(),
+    }
+}
+
+fn tool_call_fingerprint(tool_name: &str, args: &Value) -> String {
+    let canon = canonicalize_json(args);
+    format!("{tool_name}::{}", serde_json::to_string(&canon).unwrap_or_default())
+}
+
+fn is_state_mutating_tool(tool_name: &str) -> bool {
     matches!(
         tool_name,
-        "list_dir"
-            | "glob_files"
-            | "read_file"
-            | "search_text"
-            | "fetch_url"
-            | "job_status"
-            | "todo_write"
-            | "present_preview"
-            | "ask_user"
-            | "use_skill"
-            | "web_search"
-            | "subagent"
-            | "reveal_in_explorer"
-            | "browser_snapshot"
-            | "browser_inspect_design"
-    )
+        "write_file" | "edit_file" | "run_command" | "stop_job" | "browser_update_html" | "browser_click" | "browser_type" | "browser_press"
+    ) || tool_name.starts_with("mcp__")
+}
+
+struct ToolCallTracker {
+    history: HashMap<String, (usize, String, bool)>,
+    consecutive_no_progress: usize,
+}
+
+impl ToolCallTracker {
+    fn new() -> Self {
+        Self {
+            history: HashMap::new(),
+            consecutive_no_progress: 0,
+        }
+    }
+
+    fn check_repeat(&mut self, fingerprint: &str) -> Option<(usize, String, bool)> {
+        if let Some((count, prev_summary, prev_ok)) = self.history.get(fingerprint).cloned() {
+            if count >= 1 {
+                self.consecutive_no_progress += 1;
+                return Some((count, prev_summary, prev_ok));
+            }
+        }
+        None
+    }
+
+    fn record(&mut self, tool_name: &str, fingerprint: String, result: &Value) {
+        let ok = result.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+        let summary_raw = serde_json::to_string(result).unwrap_or_default();
+        let summary: String = summary_raw.chars().take(600).collect();
+
+        if ok && is_state_mutating_tool(tool_name) {
+            // A successful mutation changes workspace/page state; allow fresh reads afterward.
+            self.history.clear();
+            self.consecutive_no_progress = 0;
+        }
+        let entry = self.history.entry(fingerprint).or_insert((0, String::new(), ok));
+        entry.0 += 1;
+        entry.1 = summary;
+        entry.2 = ok;
+        if self.history.len() > 64 {
+            self.history.clear();
+        }
+    }
+
+    fn note_progress(&mut self) {
+        self.consecutive_no_progress = 0;
+    }
+
+    fn reset_for_steer(&mut self) {
+        self.history.clear();
+        self.consecutive_no_progress = 0;
+    }
+}
+
+fn cjk_char_count(s: &str) -> usize {
+    s.chars()
+        .filter(|c| matches!(c, '\u{4E00}'..='\u{9FFF}' | '\u{3400}'..='\u{4DBF}'))
+        .count()
+}
+
+fn last_user_text(messages: &[Value]) -> String {
+    for m in messages.iter().rev() {
+        if m.get("role").and_then(|v| v.as_str()) == Some("user") {
+            match m.get("content") {
+                Some(Value::String(s)) => return s.clone(),
+                Some(Value::Array(arr)) => {
+                    let mut buf = String::new();
+                    for part in arr {
+                        if part.get("type").and_then(|v| v.as_str()) == Some("text") {
+                            if let Some(t) = part.get("text").and_then(|v| v.as_str()) {
+                                buf.push_str(t);
+                            }
+                        }
+                    }
+                    return buf;
+                }
+                _ => {}
+            }
+        }
+    }
+    String::new()
+}
+
+fn is_chinese_conversation(messages: &[Value]) -> bool {
+    let text = last_user_text(messages);
+    if text.trim().is_empty() {
+        return false;
+    }
+    let cjk = cjk_char_count(&text);
+    let total = text.chars().count();
+    cjk * 3 >= total
+}
+
+/// Strip fenced code / inline code / URLs so they don't count as "English prose".
+fn strip_code_and_urls(s: &str) -> String {
+    let mut out = String::new();
+    let mut in_fence = false;
+    for line in s.lines() {
+        if line.trim_start().starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    // remove inline code and urls
+    let mut result = String::new();
+    let mut in_inline = false;
+    let mut chars = out.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '`' {
+            in_inline = !in_inline;
+            continue;
+        }
+        if in_inline {
+            continue;
+        }
+        result.push(c);
+    }
+    let mut final_s = String::new();
+    for word in result.split_whitespace() {
+        if word.starts_with("http://") || word.starts_with("https://") {
+            continue;
+        }
+        final_s.push_str(word);
+        final_s.push(' ');
+    }
+    final_s
+}
+
+fn is_english_narration(p: &str) -> bool {
+    let cleaned = strip_code_and_urls(p);
+    let latin = cleaned.chars().filter(|c| c.is_ascii_alphabetic()).count();
+    let cjk = cjk_char_count(&cleaned);
+    if latin < 20 || latin < cjk * 3 {
+        return false;
+    }
+    true
+}
+
+fn reclassify_english_narration(app: &AppHandle, out: &mut StreamCollected, messages: &[Value], step: usize) {
+    if !is_chinese_conversation(messages) {
+        return;
+    }
+    let paras: Vec<String> = out
+        .content
+        .split("\n\n")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if paras.is_empty() {
+        return;
+    }
+    let mut moved: Vec<String> = Vec::new();
+    let mut kept: Vec<String> = Vec::new();
+    for p in &paras {
+        if is_english_narration(p) {
+            moved.push(p.clone());
+        } else {
+            kept.push(p.clone());
+        }
+    }
+    if moved.is_empty() {
+        return;
+    }
+    out.content = kept.join("\n\n");
+    let moved_text = moved.join("\n\n");
+    if !out.reasoning.is_empty() {
+        out.reasoning.push_str("\n\n");
+    }
+    out.reasoning.push_str(&moved_text);
+    let _ = app.emit("chat:narration_reclassify", json!({ "paras": moved, "step": step }));
 }
 
 fn execute_use_skill(args: &Value, workdir: &Path) -> Value {
@@ -517,68 +1460,6 @@ fn execute_use_skill(args: &Value, workdir: &Path) -> Value {
         }))
         .collect();
     json!({ "ok": true, "skills": skills })
-}
-
-fn is_risky_command(cmd: &str) -> bool {
-    let low = cmd.to_ascii_lowercase();
-    const PATTERNS: &[&str] = &[
-        "rm ",
-        "del ",
-        "erase ",
-        "rmdir ",
-        "remove-item",
-        "clear-content",
-        "format ",
-        "diskpart",
-        "shutdown",
-        "restart-computer",
-        "reg delete",
-        "reg add",
-        "taskkill",
-        "stop-process",
-        "icacls ",
-        "takeown ",
-        "invoke-expression",
-        "iex ",
-        "-encodedcommand",
-        "git reset --hard",
-        "git clean -fd",
-    ];
-    PATTERNS.iter().any(|p| low.contains(p))
-}
-
-fn requires_tool_confirmation(
-    permission_mode: &str,
-    tool_name: &str,
-    args: &Value,
-    workdir: &Path,
-) -> (bool, &'static str) {
-    match permission_mode {
-        "full" => (false, ""),
-        "ask_all" => (true, "请求审查模式：每条操作均需确认"),
-        "auto" => {
-            if tool_name == "run_command" {
-                let cmd = args.get("command").and_then(|v| v.as_str()).unwrap_or("");
-                if is_risky_command(cmd) {
-                    return (true, "自动模式检测到高危命令，需人工确认");
-                }
-            }
-            if let Some(p) = args.get("path").and_then(|v| v.as_str()) {
-                if resolve_safe_path(workdir, p, false).is_err() {
-                    return (true, "自动模式检测到跨工作区路径操作，需确认");
-                }
-            }
-            (false, "")
-        }
-        _ => {
-            // "default": prompt before mutating files, commands, or third-party plugin tools
-            if !is_readonly_builtin(tool_name) {
-                (true, "默认模式：写入文件或执行命令前询问")
-            } else {
-                (false, "")
-            }
-        }
-    }
 }
 
 fn build_user_message_value(
@@ -638,7 +1519,11 @@ async fn run_subagent_task(
     task: &str,
     agent_name: &str,
 ) -> Value {
-    let url = format!("{}/v1/chat/completions", base_url.trim_end_matches('/'));
+    let url = crate::runtime::api_url(&base_url, "/v1/chat/completions");
+    let (cloud_mode, cloud_auth) = {
+        let rt = state.runtime.lock().await;
+        (rt.cloud_active(), rt.cloud_auth_header())
+    };
     let mut sub_tools = Vec::new();
     sub_tools.extend(fs_tool_schemas());
     sub_tools.push(web_search_tool_schema());
@@ -697,11 +1582,15 @@ async fn run_subagent_task(
             "tools": sub_tools,
             "tool_choice": "auto",
         });
-        if !reasoning_effort.is_empty() {
+        if !reasoning_effort.is_empty() && !cloud_mode {
             body["reasoning_effort"] = json!(reasoning_effort);
         }
-        let Ok(resp) = client.post(&url).json(&body).send().await else {
-            return json!({ "ok": false, "error": "Subagent failed to reach Strata server" });
+        let mut req = client.post(&url).json(&body);
+        if let Some(h) = &cloud_auth {
+            req = req.header("Authorization", h);
+        }
+        let Ok(resp) = req.send().await else {
+            return json!({ "ok": false, "error": "Subagent failed to reach model service" });
         };
         if !resp.status().is_success() {
             return json!({ "ok": false, "error": format!("Subagent HTTP {}", resp.status()) });
@@ -743,7 +1632,7 @@ async fn run_subagent_task(
     json!({ "ok": true, "report": "Subagent reached max steps without final summary." })
 }
 
-fn estimate_msg_tokens(msg: &Value) -> u64 {
+pub fn estimate_msg_tokens(msg: &Value) -> u64 {
     let mut chars = 0usize;
     if let Some(s) = msg.get("content").and_then(|v| v.as_str()) {
         chars += s.chars().count();
@@ -787,16 +1676,70 @@ fn msg_to_compact_line(msg: &Value) -> Option<String> {
     Some(format!("[{tag}]: {clipped}"))
 }
 
-pub async fn compact_conversation_history(
+fn is_dyn_context_msg(msg: &Value) -> bool {
+    msg.get("role").and_then(|v| v.as_str()) == Some("system")
+        && msg
+            .get("content")
+            .and_then(|v| v.as_str())
+            .map(|s| s.starts_with(DYN_CONTEXT_MARKER))
+            .unwrap_or(false)
+}
+
+/// Compute `(start_idx, cut_end)` for history compaction so that:
+/// - `msgs[0]` (base prompt) and optional `msgs[1]` (`DYN_CONTEXT_MARKER`) are preserved
+/// - the kept tail never starts on an orphaned `tool` message (never splits
+///   an `assistant(tool_calls)` message from its `tool` responses).
+fn safe_compact_range(msgs: &[Value], min_keep_tail: usize) -> Option<(usize, usize)> {
+    let start_idx = if msgs.len() > 1 && is_dyn_context_msg(&msgs[1]) {
+        2
+    } else {
+        1
+    };
+    if msgs.len() <= start_idx + min_keep_tail {
+        return None;
+    }
+    let mut cut_end = msgs.len().saturating_sub(min_keep_tail);
+    // Walk backward if cut_end lands inside a tool-response group.
+    while cut_end > start_idx
+        && msgs[cut_end].get("role").and_then(|v| v.as_str()) == Some("tool")
+    {
+        cut_end -= 1;
+    }
+    // If we backed up onto an assistant message with tool_calls, include the
+    // whole assistant+tools turn in the kept tail instead of summarizing half of it.
+    if cut_end > start_idx {
+        let role = msgs[cut_end].get("role").and_then(|v| v.as_str());
+        let has_tcs = msgs[cut_end]
+            .get("tool_calls")
+            .and_then(|v| v.as_array())
+            .map(|a| !a.is_empty())
+            .unwrap_or(false);
+        if role == Some("assistant") && has_tcs && cut_end + 1 < msgs.len() {
+            // Keep it intact in tail — cut_end is already at the start of the assistant turn.
+        }
+    }
+    if cut_end <= start_idx {
+        return None;
+    }
+    Some((start_idx, cut_end))
+}
+
+async fn compact_messages_core(
     state: &SharedState,
     max_context: u64,
+    allow_while_busy: bool,
+    min_keep_tail: usize,
+    timeout_secs: u64,
+    cancel: Option<&CancelHandle>,
 ) -> Result<Value, String> {
-    let (base_url, model, msgs_snapshot, reported_prompt_tokens) = {
+    let (base_url, model, msgs_snapshot, reported_prompt_tokens, cloud_mode, cloud_auth) = {
         let rt = state.runtime.lock().await;
         let url = rt.base_url();
+        let cloud_mode = rt.cloud_active();
+        let auth = rt.cloud_auth_header();
         drop(rt);
         let sess = state.session.lock().await;
-        if sess.busy {
+        if sess.busy && !allow_while_busy {
             return Err("当前正在生成回答，请等待完成或停止后再压缩上下文。".into());
         }
         let ptok = sess
@@ -804,20 +1747,18 @@ pub async fn compact_conversation_history(
             .get("prompt_tokens")
             .and_then(|v| v.as_u64())
             .unwrap_or(0);
-        (url, sess.model_name.clone(), sess.messages.clone(), ptok)
+        (url, sess.model_name.clone(), sess.messages.clone(), ptok, cloud_mode, auth)
     };
 
-    if msgs_snapshot.len() <= 2 {
+    let Some((start_idx, cut_end)) = safe_compact_range(&msgs_snapshot, min_keep_tail) else {
         return Ok(json!({
             "ok": false,
             "reason": "nothing",
             "message": "当前对话内容还很少，暂无可压缩的较早消息。"
         }));
-    }
+    };
 
-    let keep_tail = if msgs_snapshot.len() >= 5 { 2 } else { 1 };
-    let cut_end = msgs_snapshot.len().saturating_sub(keep_tail);
-    let to_summarize = &msgs_snapshot[1..cut_end];
+    let to_summarize = &msgs_snapshot[start_idx..cut_end];
     if to_summarize.is_empty() {
         return Ok(json!({
             "ok": false,
@@ -826,7 +1767,7 @@ pub async fn compact_conversation_history(
         }));
     }
 
-    let sys_tokens = estimate_msg_tokens(&msgs_snapshot[0]);
+    let prefix_tokens: u64 = msgs_snapshot[..start_idx].iter().map(estimate_msg_tokens).sum();
     let est_before: u64 = msgs_snapshot.iter().map(estimate_msg_tokens).sum();
     let before_tokens = est_before.max(reported_prompt_tokens);
 
@@ -843,17 +1784,16 @@ pub async fn compact_conversation_history(
         }
     }
 
-    let (summary, source) = if let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(90)).build() {
-        let url = format!("{}/v1/chat/completions", base_url.trim_end_matches('/'));
-        let body = json!({
+    let (summary, source) = if let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(timeout_secs)).build() {
+        let url = crate::runtime::api_url(&base_url, "/v1/chat/completions");
+        let mut body = json!({
             "model": model,
             "stream": false,
-            "reasoning_effort": "off",
             "max_tokens": 1200,
             "messages": [
                 {
                     "role": "system",
-                    "content": "你是上下文压缩助手。请把较早对话准确浓缩为清晰的简体中文要点摘要，保留：1) 用户核心需求与约束；2) 已完成的改动与关键文件路径；3) 关键结论/报错与待办事项。不要编造未提及的信息。"
+                    "content": "你是上下文压缩助手。请把较早对话准确浓缩为清晰的简体中文要点摘要，保留：1) 用户核心需求与约束；2) 已做出的关键决策；3) 已完成的改动与关键文件路径；4) 关键结论/报错与待办事项。不要编造未提及的信息。"
                 },
                 {
                     "role": "user",
@@ -861,8 +1801,30 @@ pub async fn compact_conversation_history(
                 }
             ]
         });
-        match client.post(&url).json(&body).send().await {
-            Ok(resp) if resp.status().is_success() => {
+        if !cloud_mode {
+            body["reasoning_effort"] = json!("off");
+        }
+        let mut req = client.post(&url).json(&body);
+        if let Some(h) = cloud_auth {
+            req = req.header("Authorization", h);
+        }
+        let send_fut = req.send();
+        let resp_opt = if let Some(ch) = cancel {
+            if ch.is_steered() {
+                return Ok(json!({ "ok": false, "reason": "steered" }));
+            }
+            tokio::select! {
+                r = send_fut => Some(r),
+                _ = ch.notify.notified() => None,
+                _ = ch.steer_notify.notified() => {
+                    return Ok(json!({ "ok": false, "reason": "steered" }));
+                }
+            }
+        } else {
+            Some(send_fut.await)
+        };
+        match resp_opt {
+            Some(Ok(resp)) if resp.status().is_success() => {
                 if let Ok(parsed) = resp.json::<Value>().await {
                     let s = parsed
                         .pointer("/choices/0/message/content")
@@ -879,6 +1841,7 @@ pub async fn compact_conversation_history(
                     (build_extractive_summary(to_summarize), "extractive")
                 }
             }
+            None => return Err("Cancelled by user".into()),
             _ => (build_extractive_summary(to_summarize), "extractive"),
         }
     } else {
@@ -893,24 +1856,35 @@ pub async fn compact_conversation_history(
     let kept_msgs = msgs_snapshot[cut_end..].to_vec();
     let kept_tokens: u64 = kept_msgs.iter().map(estimate_msg_tokens).sum();
     let summary_tokens = estimate_msg_tokens(&summary_msg);
-    let after_tokens = sys_tokens + summary_tokens + kept_tokens;
+    let after_tokens = prefix_tokens + summary_tokens + kept_tokens;
 
     {
         let mut sess = state.session.lock().await;
-        if sess.busy {
+        if sess.busy && !allow_while_busy {
             return Err("当前正在生成回答，压缩已取消。".into());
         }
-        let mut next_msgs = Vec::with_capacity(2 + kept_msgs.len());
-        next_msgs.push(sess.messages[0].clone());
+        let mut next_msgs = Vec::with_capacity(start_idx + 1 + kept_msgs.len());
+        next_msgs.extend(sess.messages.iter().take(start_idx).cloned());
         next_msgs.push(summary_msg);
         next_msgs.extend(kept_msgs);
         sess.messages = next_msgs;
         sess.session_tokens = after_tokens;
+        if let Some(obj) = sess.last_metrics.as_object_mut() {
+            obj.insert("prompt_tokens".into(), json!(after_tokens));
+        }
     }
 
     let win = max_context.max(1) as f64;
     let before_pct = ((before_tokens as f64 / win) * 100.0).round().clamp(0.0, 100.0) as u64;
     let after_pct = ((after_tokens as f64 / win) * 100.0).round().clamp(0.0, 100.0) as u64;
+    crate::context::log_event(
+        "compact",
+        json!({
+            "before_tokens": before_tokens, "after_tokens": after_tokens,
+            "summarized": to_summarize.len(), "source": source,
+            "before_pct": before_pct, "after_pct": after_pct,
+        }),
+    );
 
     Ok(json!({
         "ok": true,
@@ -922,6 +1896,54 @@ pub async fn compact_conversation_history(
         "source": source,
         "summary": summary
     }))
+}
+
+pub async fn compact_conversation_history(
+    state: &SharedState,
+    max_context: u64,
+) -> Result<Value, String> {
+    compact_messages_core(state, max_context, false, 2, 90, None).await
+}
+
+async fn auto_compact_if_needed(
+    app: &AppHandle,
+    state: &SharedState,
+    max_context: u64,
+    tool_tokens: u64,
+    cancel: &CancelHandle,
+) -> Result<bool, String> {
+    let (mode, threshold_pct) = {
+        let cfg = state.settings.lock().await;
+        (cfg.auto_compact_mode.clone(), cfg.compact_threshold_pct.clamp(50, 95))
+    };
+    if mode != "auto" || max_context == 0 {
+        return Ok(false);
+    }
+    let est_tokens = {
+        let sess = state.session.lock().await;
+        let msg_est: u64 = sess.messages.iter().map(estimate_msg_tokens).sum();
+        let reported = sess
+            .last_metrics
+            .get("prompt_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        (msg_est + tool_tokens).max(reported)
+    };
+    let trigger = ((max_context as f64) * (threshold_pct as f64) / 100.0).round() as u64;
+    if est_tokens < trigger {
+        return Ok(false);
+    }
+    emit_phase(app, "compacting", "上下文接近上限，正在自动压缩较早历史");
+    let mut res = compact_messages_core(state, max_context, true, 4, 45, Some(cancel)).await?;
+    let did = res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+    if did {
+        if let Some(obj) = res.as_object_mut() {
+            obj.insert("auto".into(), json!(true));
+        }
+        let _ = app.emit("chat:compacted", res);
+    }
+    emit_phase(app, "running", "");
+    Ok(did)
 }
 
 fn build_extractive_summary(msgs: &[Value]) -> String {
@@ -1036,12 +2058,14 @@ pub async fn get_context_breakdown_data(
 }
 
 pub async fn run_side_chat_turn(state: &SharedState, messages: Vec<Value>) -> Result<Value, String> {
-    let (base_url, model, workdir) = {
+    let (base_url, model, workdir, cloud_mode, cloud_auth) = {
         let rt = state.runtime.lock().await;
         let url = rt.base_url();
+        let cloud_mode = rt.cloud_active();
+        let auth = rt.cloud_auth_header();
         drop(rt);
         let sess = state.session.lock().await;
-        (url, sess.model_name.clone(), sess.workdir.clone())
+        (url, sess.model_name.clone(), sess.workdir.clone(), cloud_mode, auth)
     };
     let mut full_msgs = vec![json!({
         "role": "system",
@@ -1051,23 +2075,28 @@ pub async fn run_side_chat_turn(state: &SharedState, messages: Vec<Value>) -> Re
         full_msgs.push(m);
     }
 
-    let url = format!("{}/v1/chat/completions", base_url.trim_end_matches('/'));
+    let url = crate::runtime::api_url(&base_url, "/v1/chat/completions");
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(120))
         .build()
         .map_err(|e| format!("HTTP error: {e}"))?;
     let started = Instant::now();
-    let resp = client
-        .post(&url)
-        .json(&json!({
-            "model": model,
-            "messages": full_msgs,
-            "stream": false,
-            "reasoning_effort": "low",
-        }))
+    let mut side_body = json!({
+        "model": model,
+        "messages": full_msgs,
+        "stream": false,
+    });
+    if !cloud_mode {
+        side_body["reasoning_effort"] = json!("low");
+    }
+    let mut req = client.post(&url).json(&side_body);
+    if let Some(h) = cloud_auth {
+        req = req.header("Authorization", h);
+    }
+    let resp = req
         .send()
         .await
-        .map_err(|e| format!("无法连接本地模型 ({url}): {e}"))?;
+        .map_err(|e| format!("无法连接模型服务 ({url}): {e}"))?;
     if !resp.status().is_success() {
         let code = resp.status();
         let body = resp.text().await.unwrap_or_default();
@@ -1097,18 +2126,22 @@ pub async fn run_chat_turn(
     user_text: String,
     attachments: Vec<AttachmentPayload>,
     max_steps: usize,
+    cancel: CancelHandle,
 ) -> Result<(), String> {
     let turn_started = Instant::now();
     let (base_url, model, workdir, allow_outside, permission_mode, reasoning_effort, max_ctx) = {
         let rt = state.runtime.lock().await;
         let url = rt.base_url();
-        let mc = rt
-            .active_config
-            .as_ref()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-            .map(|v| crate::config_store::extract_knobs(&v).max_context.parse::<u64>().unwrap_or(262_144))
-            .unwrap_or(262_144);
+        let mc = if let Some(c) = rt.cloud.as_ref() {
+            c.max_context
+        } else {
+            rt.active_config
+                .as_ref()
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                .map(|v| crate::config_store::extract_knobs(&v).max_context.parse::<u64>().unwrap_or(262_144))
+                .unwrap_or(262_144)
+        };
         drop(rt);
         let cfg = state.session.lock().await;
         (
@@ -1126,7 +2159,10 @@ pub async fn run_chat_turn(
     let is_plan_mode = trimmed_input.starts_with("/plan")
         && (trimmed_input.len() == 5 || trimmed_input[5..].starts_with(char::is_whitespace));
 
-    state.cancel_flag.store(false, Ordering::Relaxed);
+    if cancel.is_cancelled() {
+        emit_phase(&app, "cancelled", "任务已取消");
+        return Err("Cancelled by user".into());
+    }
 
     // Per-turn dynamic context (skills catalog, MCP server instructions), Claude Code style.
     let dyn_ctx = {
@@ -1180,19 +2216,57 @@ pub async fn run_chat_turn(
         let mcp = state.mcp.lock().await;
         build_active_tool_list(&mcp)
     };
+    let tool_tokens_est: u64 = ((active_tools
+        .iter()
+        .map(|t| serde_json::to_string(t).map(|s| s.chars().count()).unwrap_or(0))
+        .sum::<usize>() as f64)
+        / 3.2)
+        .ceil() as u64;
     let declared_tool_names: Vec<String> = active_tools
         .iter()
         .filter_map(|t| t.pointer("/function/name").and_then(|v| v.as_str()).map(|s| s.to_string()))
         .collect();
+    let max_total_tool_calls = max_tool_calls_for_rounds(max_steps);
+    let mut total_tool_calls: usize = 0;
+    let mut call_tracker = ToolCallTracker::new();
+    let mut current_browser_is_external = false;
+    let mut did_compact_this_turn = false;
+    let mut last_compact_step: usize = 0;
     let mut consecutive_tool_fixes: usize = 0;
 
+    emit_phase(&app, "running", "");
+
     let result: Result<(), String> = async {
-        for step in 1..=max_steps {
+        let mut step: usize = 0;
+        let mut step_limit: usize = max_steps;
+        let max_steer_bonus: usize = 20;
+        let mut steer_bonus_used: usize = 0;
+        while step < step_limit {
+            step += 1;
+            if cancel.is_cancelled() || state.cancel_flag.load(Ordering::Relaxed) {
+                return Err("Cancelled by user".into());
+            }
+            // Deliver user steering messages queued before this step begins
+            if drain_steer_messages(&app, state, &cancel, step, &mut call_tracker).await {
+                consecutive_tool_fixes = 0;
+            }
+            // Auto-compact older history before requesting the model (cooldown: >=2 steps between compactions)
+            if step == 1 || step.saturating_sub(last_compact_step) >= 2 {
+                if auto_compact_if_needed(&app, state, max_ctx, tool_tokens_est, &cancel).await? {
+                    did_compact_this_turn = true;
+                    last_compact_step = step;
+                }
+            }
+            // If user steered during compaction, deliver immediately before calling the model
+            if drain_steer_messages(&app, state, &cancel, step, &mut call_tracker).await {
+                consecutive_tool_fixes = 0;
+            }
             let messages_copy = {
                 let sess = state.session.lock().await;
                 sess.messages.clone()
             };
             let _ = app.emit("chat:step_start", json!({ "step": step }));
+            let model_t0 = std::time::Instant::now();
             let collected = stream_one_completion(
                 &app,
                 state,
@@ -1203,8 +2277,27 @@ pub async fn run_chat_turn(
                 &messages_copy,
                 &active_tools,
                 step,
+                &cancel,
             )
             .await?;
+
+            if collected.steered {
+                if !collected.content.trim().is_empty() {
+                    let mut sess = state.session.lock().await;
+                    sess.messages.push(json!({
+                        "role": "assistant",
+                        "content": collected.content.clone()
+                    }));
+                }
+                if steer_bonus_used < max_steer_bonus {
+                    step_limit += 1;
+                    steer_bonus_used += 1;
+                }
+                drain_steer_messages(&app, state, &cancel, step, &mut call_tracker).await;
+                consecutive_tool_fixes = 0;
+                emit_phase(&app, "running", "");
+                continue;
+            }
 
             let prompt_tokens = collected.usage.get("prompt_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
             let completion_tokens = collected.usage.get("completion_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
@@ -1235,6 +2328,17 @@ pub async fn run_chat_turn(
                 (sess.turn_count, sess.step_count, sess.session_tokens)
             };
             let _ = (turns, steps, session_tokens);
+            crate::context::log_request(
+                &messages_copy,
+                tool_tokens_est,
+                &model,
+                prompt_tokens,
+                completion_tokens,
+                cached,
+                model_t0.elapsed().as_millis() as u64,
+                step,
+                turns as usize,
+            );
 
             let mut assistant_msg = json!({
                 "role": "assistant",
@@ -1290,6 +2394,15 @@ pub async fn run_chat_turn(
                     }
                     continue;
                 }
+                // Before declaring the turn done, make sure no steering message just arrived.
+                if drain_steer_messages(&app, state, &cancel, step, &mut call_tracker).await {
+                    if steer_bonus_used < max_steer_bonus {
+                        step_limit += 1;
+                        steer_bonus_used += 1;
+                    }
+                    consecutive_tool_fixes = 0;
+                    continue;
+                }
                 let _ = app.emit(
                     "chat:done",
                     json!({
@@ -1303,10 +2416,46 @@ pub async fn run_chat_turn(
             consecutive_tool_fixes = 0;
 
             let plugins_snapshot = load_plugins();
-            for call in collected.tool_calls {
-                if state.cancel_flag.load(Ordering::Relaxed) {
+            // Image references collected from tool results this step (convention:
+            // result JSON carries "image": <path> or "images": [<paths>]).
+            let mut step_images: Vec<PathBuf> = Vec::new();
+            let mut steered_during_tools = false;
+            for (call_idx, call) in collected.tool_calls.iter().cloned().enumerate() {
+                if cancel.is_cancelled() || state.cancel_flag.load(Ordering::Relaxed) {
                     return Err("Cancelled by user".into());
                 }
+                if cancel.is_steered() {
+                    // Fill valid skipped tool responses for all remaining calls so OpenAI
+                    // tool_call_id pairing stays strictly valid, then immediately steer.
+                    let mut sess = state.session.lock().await;
+                    for rem in &collected.tool_calls[call_idx..] {
+                        sess.messages.push(json!({
+                            "role": "tool",
+                            "tool_call_id": rem.id,
+                            "content": json!({
+                                "ok": false,
+                                "skipped": true,
+                                "reason": "Skipped because user sent a mid-task steering instruction."
+                            }).to_string(),
+                        }));
+                    }
+                    steered_during_tools = true;
+                    break;
+                }
+                if total_tool_calls >= max_total_tool_calls {
+                    let msg = format!(
+                        "\n\n> 已达到单次任务工具调用总量上限（{max_total_tool_calls} 次），已停止继续执行以避免无效循环。"
+                    );
+                    let _ = app.emit("chat:content", json!({ "delta": msg, "step": step }));
+                    let _ = app.emit("chat:done", json!({
+                        "finish_reason": "max_tool_calls",
+                        "stop_reason": format!("已达到单次任务工具调用上限（{max_total_tool_calls} 次）"),
+                        "elapsed_ms": turn_started.elapsed().as_millis() as u64,
+                    }));
+                    return Ok(());
+                }
+                total_tool_calls += 1;
+
                 let tname = call.function.name.clone();
                 let parsed_args: Value = if call.function.arguments.trim().is_empty() {
                     json!({})
@@ -1327,22 +2476,83 @@ pub async fn run_chat_turn(
                     }
                 };
 
+                // Duplicate tool call guard
+                let fingerprint = tool_call_fingerprint(&tname, &parsed_args);
+                if let Some((prev_count, prev_summary, prev_ok)) = call_tracker.check_repeat(&fingerprint) {
+                    let repeat_res = json!({
+                        "ok": false,
+                        "repeated": true,
+                        "repeat_count": prev_count + 1,
+                        "previous_ok": prev_ok,
+                        "previous_result": prev_summary,
+                        "error": format!(
+                            "Duplicate tool call detected: '{tname}' was already called with identical arguments ({} time(s)) with no intervening state change. Review previous_result and try a different approach or conclude if complete.",
+                            prev_count
+                        ),
+                    });
+                    let _ = app.emit("chat:tool_start", json!({ "id": call.id, "name": tname, "args": parsed_args }));
+                    let _ = app.emit("chat:tool_result", json!({ "id": call.id, "name": tname, "result": repeat_res }));
+                    {
+                        let mut sess = state.session.lock().await;
+                        sess.messages.push(json!({
+                            "role": "tool",
+                            "tool_call_id": call.id,
+                            "content": repeat_res.to_string(),
+                        }));
+                    }
+                    if call_tracker.consecutive_no_progress >= 3 {
+                        let msg = "\n\n> 连续 3 次重复调用相同工具且无有效进展，已主动停止执行。";
+                        let _ = app.emit("chat:content", json!({ "delta": msg, "step": step }));
+                        let _ = app.emit("chat:done", json!({
+                            "finish_reason": "no_progress",
+                            "stop_reason": "连续重复调用相同工具且无有效进展",
+                            "elapsed_ms": turn_started.elapsed().as_millis() as u64,
+                        }));
+                        return Ok(());
+                    }
+                    continue;
+                }
+
                 let _ = app.emit("chat:tool_start", json!({ "id": call.id, "name": tname, "args": parsed_args }));
 
-                let effective_perm = if is_plan_mode && !is_readonly_builtin(&tname) {
+                // Build unified risk hint from plugin manifest / MCP annotations / browser state
+                let plugin_def = find_plugin_tool_def(&plugins_snapshot, &tname);
+                let (mcp_ro, mcp_destr) = if tname.starts_with("mcp__") {
+                    let mcp = state.mcp.lock().await;
+                    mcp.tool_annotations(&tname)
+                } else {
+                    (None, None)
+                };
+                let hint = ToolHint {
+                    explicit_risk: plugin_def
+                        .as_ref()
+                        .and_then(|(def, _)| def.risk.as_deref())
+                        .and_then(ToolRisk::parse),
+                    mcp_read_only: mcp_ro,
+                    mcp_destructive: mcp_destr,
+                    is_plugin: plugin_def.is_some(),
+                    current_browser_is_external,
+                };
+
+                let effective_perm = if is_plan_mode && !is_readonly_tool(&tname, &hint) {
                     "ask_all"
                 } else {
                     permission_mode.as_str()
                 };
-                let (needs_confirm, reason) =
-                    requires_tool_confirmation(effective_perm, &tname, &parsed_args, &workdir);
-                let needs_confirm = if needs_confirm {
-                    let sess = state.session.lock().await;
-                    !sess.always_allowed_tools.contains(&tname)
+                let decision =
+                    evaluate_tool_confirmation(effective_perm, &tname, &parsed_args, &workdir, &hint);
+                let needs_confirm = if decision.requires_confirm {
+                    if !decision.allow_session_bypass {
+                        true
+                    } else {
+                        let sess = state.session.lock().await;
+                        !sess.always_allowed_tools.contains(&tname)
+                    }
                 } else {
                     false
                 };
                 let approved = if needs_confirm {
+                    emit_phase(&app, "waiting_approval", decision.reason);
                     let confirm_id = format!("cfm_{}_{}", step, call.id);
                     let (tx, rx) = tokio::sync::oneshot::channel::<bool>();
                     {
@@ -1354,14 +2564,49 @@ pub async fn run_chat_turn(
                         "call_id": call.id,
                         "name": tname,
                         "args": parsed_args,
-                        "reason": reason,
+                        "reason": decision.reason,
                     }));
-                    rx.await.unwrap_or(false)
+                    let mut confirm_steered = false;
+                    let ok = tokio::select! {
+                        r = rx => r.unwrap_or(false),
+                        _ = cancel.notify.notified() => {
+                            let mut pending = state.pending_confirms.lock().await;
+                            pending.remove(&confirm_id);
+                            return Err("Cancelled by user".into());
+                        }
+                        _ = cancel.steer_notify.notified() => {
+                            let mut pending = state.pending_confirms.lock().await;
+                            pending.remove(&confirm_id);
+                            confirm_steered = true;
+                            false
+                        }
+                    };
+                    emit_phase(&app, "running", "");
+                    if confirm_steered {
+                        let skip_res = json!({
+                            "ok": false,
+                            "skipped": true,
+                            "reason": "User steered mid-task before this action was approved."
+                        });
+                        let _ = app.emit("chat:tool_result", json!({ "id": call.id, "name": tname, "result": skip_res }));
+                        let mut sess = state.session.lock().await;
+                        for rem in &collected.tool_calls[call_idx..] {
+                            sess.messages.push(json!({
+                                "role": "tool",
+                                "tool_call_id": rem.id,
+                                "content": skip_res.to_string(),
+                            }));
+                        }
+                        steered_during_tools = true;
+                        break;
+                    }
+                    ok
                 } else {
                     true
                 };
 
-                let effective_allow_outside = allow_outside || (permission_mode == "auto" && approved) || permission_mode == "full";
+                let effective_allow_outside = allow_outside || (permission_mode == "auto" && approved && decision.requires_confirm) || permission_mode == "full";
+                let tool_t0 = std::time::Instant::now();
                 let tool_res = if !approved {
                     json!({ "ok": false, "error": "User declined tool execution." })
                 } else if tname == "todo_write" {
@@ -1395,6 +2640,7 @@ pub async fn run_chat_turn(
                 } else if tname == "use_skill" {
                     execute_use_skill(&parsed_args, &workdir)
                 } else if tname == "ask_user" {
+                    emit_phase(&app, "waiting_user", "等待用户输入");
                     let question = parsed_args.get("question").and_then(|v| v.as_str()).unwrap_or("请选择下一步操作");
                     let options = parsed_args.get("options").cloned().unwrap_or_else(|| json!([]));
                     let ask_id = format!("ask_{}_{}", step, call.id);
@@ -1409,24 +2655,127 @@ pub async fn run_chat_turn(
                         "question": question,
                         "options": options,
                     }));
-                    let ans = rx.await.unwrap_or_else(|_| "User cancelled".into());
+                    let mut ask_steered = false;
+                    let ans = tokio::select! {
+                        r = rx => r.unwrap_or_else(|_| "User cancelled".into()),
+                        _ = cancel.notify.notified() => {
+                            let mut pq = state.pending_questions.lock().await;
+                            pq.remove(&ask_id);
+                            return Err("Cancelled by user".into());
+                        }
+                        _ = cancel.steer_notify.notified() => {
+                            let mut pq = state.pending_questions.lock().await;
+                            pq.remove(&ask_id);
+                            ask_steered = true;
+                            String::new()
+                        }
+                    };
+                    emit_phase(&app, "running", "");
+                    if ask_steered {
+                        let skip_res = json!({
+                            "ok": false,
+                            "skipped": true,
+                            "reason": "User sent a mid-task steering instruction instead of answering."
+                        });
+                        let _ = app.emit("chat:tool_result", json!({ "id": call.id, "name": tname, "result": skip_res }));
+                        let mut sess = state.session.lock().await;
+                        for rem in &collected.tool_calls[call_idx..] {
+                            sess.messages.push(json!({
+                                "role": "tool",
+                                "tool_call_id": rem.id,
+                                "content": skip_res.to_string(),
+                            }));
+                        }
+                        steered_during_tools = true;
+                        break;
+                    }
                     json!({ "ok": true, "answer": ans })
                 } else if tname == "web_search" {
                     let query = parsed_args.get("query").and_then(|v| v.as_str()).unwrap_or("");
                     let max_r = parsed_args.get("max_results").and_then(|v| v.as_u64()).unwrap_or(6).clamp(1, 15) as usize;
-                    run_web_search(query, max_r).await
+                    let res = run_web_search(query, max_r).await;
+                    let http_ok = res.get("ok").and_then(|v| v.as_bool()) == Some(true);
+                    if http_ok || query.trim().is_empty() {
+                        res
+                    } else {
+                        // Fallback: render the search page in headless Edge to bypass TLS fingerprint blocks
+                        let mut br = state.browser.lock().await;
+                        let bres = tokio::task::block_in_place(|| {
+                            br.call("browser_search", &json!({ "query": query, "max_results": max_r }), &workdir)
+                        });
+                        if bres.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+                            bres
+                        } else {
+                            res
+                        }
+                    }
                 } else if tname == "subagent" {
                     let task = parsed_args.get("task").and_then(|v| v.as_str()).unwrap_or("");
                     let agent_name = parsed_args.get("agent").and_then(|v| v.as_str()).unwrap_or("");
                     run_subagent_task(state, &base_url, &model, &reasoning_effort, &workdir, task, agent_name).await
                 } else if tname.starts_with("mcp__") {
                     let mut mcp = state.mcp.lock().await;
-                    mcp.call_tool(&tname, &parsed_args).await
+                    tokio::select! {
+                        r = mcp.call_tool(&tname, &parsed_args) => r,
+                        _ = cancel.notify.notified() => {
+                            return Err("Cancelled by user".into());
+                        }
+                    }
                 } else if tname.starts_with("browser_") {
-                    let mut raw_res = {
-                        let mut br = state.browser.lock().await;
-                        br.call(&tname, &parsed_args, &workdir)
+                    // Guard browser_open URL scheme / metadata SSRF before forwarding to Node runner
+                    let blocked_url_err = if tname == "browser_open" {
+                        parsed_args
+                            .get("url")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.trim())
+                            .and_then(|u| {
+                                if u.contains("://") {
+                                    match classify_url(u) {
+                                        UrlClass::InvalidScheme => Some("browser_open only allows http://, https://, or workspace .html paths."),
+                                        UrlClass::MetadataBlocked => Some("Access to cloud metadata or link-local addresses is blocked."),
+                                        _ => None,
+                                    }
+                                } else {
+                                    None
+                                }
+                            })
+                    } else {
+                        None
                     };
+                    let mut raw_res = if let Some(msg) = blocked_url_err {
+                        json!({ "ok": false, "error": msg })
+                    } else {
+                        let tname_c = tname.clone();
+                        let args_c = parsed_args.clone();
+                        let wd_c = workdir.clone();
+                        let app_ev = app.clone();
+                        let mut br = state.browser.lock().await;
+                        // Stream live cursor/animation frames immediately via chat:browser_frame
+                        tokio::task::block_in_place(|| {
+                            br.call_with_events(&tname_c, &args_c, &wd_c, |ev| {
+                                if let Some(frame) = ev.get("frame").and_then(|v| v.as_str()) {
+                                    let _ = app_ev.emit("chat:browser_frame", json!({
+                                        "tool": ev.get("tool").and_then(|v| v.as_str()).unwrap_or(&tname_c),
+                                        "url": ev.get("url").and_then(|v| v.as_str()).unwrap_or(""),
+                                        "title": ev.get("title").and_then(|v| v.as_str()).unwrap_or(""),
+                                        "action": ev.get("action").and_then(|v| v.as_str()).unwrap_or(""),
+                                        "cursor": ev.get("cursor").cloned().unwrap_or(Value::Null),
+                                        "viewport": ev.get("viewport").cloned().unwrap_or(Value::Null),
+                                        "headed": ev.get("headed").and_then(|v| v.as_bool()).unwrap_or(false),
+                                        "frame": frame,
+                                        "is_browser": true,
+                                    }));
+                                }
+                            })
+                        })
+                    };
+                    if let Some(snap_url) = raw_res
+                        .pointer("/snapshot/url")
+                        .or_else(|| raw_res.pointer("/audit/url"))
+                        .and_then(|v| v.as_str())
+                    {
+                        current_browser_is_external = matches!(classify_url(snap_url), UrlClass::Public | UrlClass::PrivateLan);
+                    }
                     if let Some(frame) = raw_res.get("frame").and_then(|v| v.as_str()).map(|s| s.to_string()) {
                         let url = raw_res.pointer("/snapshot/url").or_else(|| raw_res.pointer("/audit/url")).and_then(|v| v.as_str()).unwrap_or("").to_string();
                         let title = raw_res.pointer("/snapshot/title").or_else(|| raw_res.pointer("/audit/title")).and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -1434,18 +2783,45 @@ pub async fn run_chat_turn(
                             "tool": tname,
                             "url": url,
                             "title": title,
+                            "action": raw_res.get("action").and_then(|v| v.as_str()).unwrap_or(""),
+                            "cursor": raw_res.get("cursor").cloned().unwrap_or(Value::Null),
+                            "viewport": raw_res.get("viewport").or_else(|| raw_res.pointer("/snapshot/viewport")).cloned().unwrap_or(Value::Null),
+                            "headed": raw_res.get("headed").and_then(|v| v.as_bool()).unwrap_or(false),
                             "frame": frame,
+                            "is_browser": true,
                         }));
                     }
                     if let Some(obj) = raw_res.as_object_mut() {
                         obj.remove("frame");
                     }
                     raw_res
-                } else if let Some(plugin_out) = execute_plugin_tool(&plugins_snapshot, &tname, &parsed_args, &workdir) {
-                    plugin_out
+                } else if plugin_def.is_some() {
+                    let plugins_c = plugins_snapshot.clone();
+                    let tname_c = tname.clone();
+                    let args_c = parsed_args.clone();
+                    let wd_c = workdir.clone();
+                    let cflag = cancel.flag.clone();
+                    match tokio::task::spawn_blocking(move || {
+                        execute_plugin_tool_with_cancel(&plugins_c, &tname_c, &args_c, &wd_c, Some(cflag))
+                    })
+                    .await
+                    {
+                        Ok(Some(res)) => res,
+                        Ok(None) => json!({ "ok": false, "error": format!("Plugin tool '{tname}' disappeared.") }),
+                        Err(e) => json!({ "ok": false, "error": format!("Plugin task join error: {e}") }),
+                    }
                 } else {
                     let mut jobs = state.bg_jobs.lock().await;
-                    let out = execute_builtin_tool(&tname, &parsed_args, &PathBuf::from(&workdir), effective_allow_outside, &mut jobs).await;
+                    let out = execute_builtin_tool_with_cancel(
+                        &tname,
+                        &parsed_args,
+                        &PathBuf::from(&workdir),
+                        effective_allow_outside,
+                        &mut jobs,
+                        Some(cancel.flag.clone()),
+                    )
+                    .await;
+                    drop(jobs);
                     if matches!(tname.as_str(), "write_file" | "edit_file") && out.get("ok").and_then(|v| v.as_bool()) == Some(true) {
                         let abs_path = out.get("path").and_then(|v| v.as_str()).unwrap_or("");
                         let rel_path = out.get("rel_path").and_then(|v| v.as_str()).unwrap_or(abs_path);
@@ -1473,6 +2849,29 @@ pub async fn run_chat_turn(
                     out
                 };
 
+                if tool_res.get("cancelled").and_then(|v| v.as_bool()) == Some(true)
+                    || cancel.is_cancelled()
+                    || state.cancel_flag.load(Ordering::Relaxed)
+                {
+                    return Err("Cancelled by user".into());
+                }
+
+                call_tracker.note_progress();
+                call_tracker.record(&tname, fingerprint, &tool_res);
+
+                // Collect image references from this tool result (see step_images).
+                if let Some(img) = tool_res.get("image").and_then(|v| v.as_str()) {
+                    step_images.push(PathBuf::from(img));
+                }
+                if let Some(arr) = tool_res.get("images").and_then(|v| v.as_array()) {
+                    for it in arr {
+                        if let Some(p) = it.as_str() {
+                            step_images.push(PathBuf::from(p));
+                        }
+                    }
+                }
+
+                crate::context::log_tool(&tname, &parsed_args, &tool_res, tool_t0.elapsed().as_millis() as u64, step);
                 let _ = app.emit("chat:tool_result", json!({ "id": call.id, "name": tname, "result": tool_res }));
                 let mut sess = state.session.lock().await;
                 sess.messages.push(json!({
@@ -1480,20 +2879,149 @@ pub async fn run_chat_turn(
                     "tool_call_id": call.id,
                     "content": tool_res.to_string(),
                 }));
+                if steered_during_tools {
+                    break;
+                }
+            }
+            if steered_during_tools {
+                if steer_bonus_used < max_steer_bonus {
+                    step_limit += 1;
+                    steer_bonus_used += 1;
+                }
+                drain_steer_messages(&app, state, &cancel, step, &mut call_tracker).await;
+                consecutive_tool_fixes = 0;
+                continue;
+            }
+            // Attach any screenshots produced by this step's tools as a real image
+            // user message, so the model can actually see them on the next turn.
+            // (OpenAI-compatible tool messages cannot carry image content.)
+            if !step_images.is_empty() {
+                let mut parts = vec![json!({
+                    "type": "text",
+                    "text": "[Tool screenshot attached — use the 0-1000 grid (when present) to locate click coordinates.]"
+                })];
+                let mut attached = 0usize;
+                for p in &step_images {
+                    if let Some(url) = encode_image_data_url(p) {
+                        parts.push(json!({ "type": "image_url", "image_url": { "url": url } }));
+                        attached += 1;
+                    }
+                }
+                if attached > 0 {
+                    let mut sess = state.session.lock().await;
+                    sess.messages.push(json!({ "role": "user", "content": parts }));
+                }
             }
         }
+        let msg = format!(
+            "\n\n> 已达到最大执行轮数上限（{max_steps} 轮），已停止继续执行。如需继续，请回复“继续”或在设置中调整轮数上限。"
+        );
+        let _ = app.emit("chat:content", json!({ "delta": msg, "step": max_steps }));
         let _ = app.emit("chat:done", json!({
             "finish_reason": "max_steps",
+            "stop_reason": format!("已达到最大执行轮数上限（{max_steps} 轮）"),
             "elapsed_ms": turn_started.elapsed().as_millis() as u64,
         }));
         Ok(())
     }
     .await;
 
-    let mut sess = state.session.lock().await;
-    sess.busy = false;
-    if result.is_err() {
-        sess.messages.truncate(snapshot_len);
+    let undelivered: Vec<Value> = {
+        let mut sess = state.session.lock().await;
+        sess.busy = false;
+        let items: Vec<Value> = {
+            let mut q = state.inject_queue.lock().await;
+            q.drain(..)
+                .map(|m| json!({ "id": m.id, "text": m.display_text }))
+                .collect()
+        };
+        if let Err(ref e) = result {
+            if !did_compact_this_turn && snapshot_len <= sess.messages.len() {
+                sess.messages.truncate(snapshot_len);
+            }
+            let cancelled = e.to_ascii_lowercase().contains("cancel");
+            emit_phase(&app, if cancelled { "cancelled" } else { "failed" }, e);
+        } else {
+            emit_phase(&app, "completed", "");
+        }
+        items
+    };
+    if !undelivered.is_empty() {
+        let _ = app.emit("chat:steer_cancelled", json!({ "items": undelivered }));
     }
     result
+}
+
+#[cfg(test)]
+mod narration_tests {
+    use super::*;
+
+    #[test]
+    fn english_narration_detected() {
+        let p = "I need to investigate further. Let me check the details. Next, I'll fix the issues found during re-review: the wall assembly logic and the continuity of the bridge surface.";
+        assert!(is_english_narration(p));
+    }
+
+    #[test]
+    fn chinese_narration_kept() {
+        let p = "现在写球洞数据与场景装配模块（最大的文件）。";
+        assert!(!is_english_narration(p));
+    }
+
+    #[test]
+    fn code_block_not_counted_as_english() {
+        let p = "```rust\nfn main() { let x = some_english_variable_name_here; }\n```";
+        assert!(!is_english_narration(p));
+    }
+
+    #[test]
+    fn short_english_line_below_threshold() {
+        let p = "OK";
+        assert!(!is_english_narration(p));
+    }
+
+    #[test]
+    fn chinese_conversation_detection() {
+        let msgs = vec![json!({"role": "user", "content": "帮我写一个高尔夫游戏"})];
+        assert!(is_chinese_conversation(&msgs));
+        let en = vec![json!({"role": "user", "content": "build me a golf game please"})];
+        assert!(!is_chinese_conversation(&en));
+    }
+
+    #[test]
+    fn compact_cut_never_splits_tool_call_pair() {
+        let msgs = vec![
+            json!({"role": "system", "content": "base"}),
+            json!({"role": "system", "content": format!("{DYN_CONTEXT_MARKER}\nskills")}),
+            json!({"role": "user", "content": "first task"}),
+            json!({"role": "assistant", "content": "done first"}),
+            json!({"role": "user", "content": "second task"}),
+            json!({"role": "assistant", "tool_calls": [{"id": "c1"}]}),
+            json!({"role": "tool", "tool_call_id": "c1", "content": "ok"}),
+            json!({"role": "tool", "tool_call_id": "c2", "content": "ok"}),
+        ];
+        let (start, cut) = safe_compact_range(&msgs, 2).expect("should find safe cut");
+        assert_eq!(start, 2, "must preserve system + dyn context");
+        assert_eq!(msgs[cut]["role"], "assistant", "must keep assistant+tool group intact");
+        assert_ne!(msgs[cut]["role"], "tool");
+    }
+
+    #[test]
+    fn duplicate_tracker_and_canonical_args_work() {
+        let fp1 = tool_call_fingerprint("read_file", &json!({"path": "a.rs", "start_line": 1}));
+        let fp2 = tool_call_fingerprint("read_file", &json!({"start_line": 1, "path": "a.rs"}));
+        assert_eq!(fp1, fp2);
+
+        let mut tracker = ToolCallTracker::new();
+        assert!(tracker.check_repeat(&fp1).is_none());
+        tracker.record("read_file", fp1.clone(), &json!({"ok": true, "content": "abc"}));
+        assert!(tracker.check_repeat(&fp1).is_some());
+        assert_eq!(tracker.consecutive_no_progress, 1);
+
+        // Successful write invalidates read cache and resets no-progress count
+        let wfp = tool_call_fingerprint("write_file", &json!({"path": "a.rs"}));
+        tracker.record("write_file", wfp, &json!({"ok": true}));
+        assert!(tracker.check_repeat(&fp1).is_none());
+        assert_eq!(tracker.consecutive_no_progress, 0);
+    }
 }

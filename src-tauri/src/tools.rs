@@ -1,8 +1,13 @@
 use serde_json::{json, Value};
-use std::fs;
+use std::fs::{self, File};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use futures_util::StreamExt;
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -44,7 +49,175 @@ pub fn kill_pid_tree(pid: u32) {
 }
 
 const MAX_OUTPUT_CHARS: usize = 12_000;
+const MAX_CAPTURE_BYTES: usize = 512 * 1024;
+const MAX_FETCH_BYTES: usize = 2 * 1024 * 1024;
 const SKIP_DIRS: &[&str] = &[".git", "node_modules", "__pycache__", ".venv", "target", "dist"];
+
+/// Atomically write bytes to `path` by writing a sibling temp file, syncing,
+/// and renaming over the target. Prevents truncated files on crash.
+pub fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let file_name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "file".into());
+    let tmp_path = path.with_file_name(format!(".{file_name}.tmp-{}-{nanos}", std::process::id()));
+    let write_res = (|| -> std::io::Result<()> {
+        let mut f = File::create(&tmp_path)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        Ok(())
+    })();
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+    if let Err(e) = fs::rename(&tmp_path, path) {
+        // Windows fallback when target exists and rename refuses to overwrite
+        #[cfg(windows)]
+        {
+            if path.exists() {
+                let bak_path = path.with_file_name(format!(".{file_name}.bak-{}-{nanos}", std::process::id()));
+                if fs::rename(path, &bak_path).is_ok() {
+                    if let Err(e2) = fs::rename(&tmp_path, path) {
+                        let _ = fs::rename(&bak_path, path);
+                        let _ = fs::remove_file(&tmp_path);
+                        return Err(e2);
+                    }
+                    let _ = fs::remove_file(&bak_path);
+                    return Ok(());
+                }
+            }
+        }
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+    Ok(())
+}
+
+pub fn atomic_write_string(path: &Path, content: &str) -> std::io::Result<()> {
+    atomic_write_bytes(path, content.as_bytes())
+}
+
+#[derive(Debug, Clone)]
+pub struct ProcessOutcome {
+    pub exit_code: i32,
+    pub stdout: String,
+    pub stderr: String,
+    pub stdout_truncated: bool,
+    pub stderr_truncated: bool,
+    pub timed_out: bool,
+    pub cancelled: bool,
+}
+
+fn spawn_pipe_drainer<R: Read + Send + 'static>(mut reader: R, max_bytes: usize) -> std::thread::JoinHandle<(Vec<u8>, bool)> {
+    std::thread::spawn(move || {
+        let mut captured = Vec::with_capacity(max_bytes.min(64 * 1024));
+        let mut buf = [0u8; 8192];
+        let mut truncated = false;
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if captured.len() < max_bytes {
+                        let remain = max_bytes - captured.len();
+                        let take = n.min(remain);
+                        captured.extend_from_slice(&buf[..take]);
+                        if n > remain {
+                            truncated = true;
+                        }
+                    } else {
+                        truncated = true;
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+        (captured, truncated)
+    })
+}
+
+/// Wait for an already-spawned child process while concurrently draining its
+/// stdout and stderr pipes (preventing pipe-buffer deadlocks on large output),
+/// enforcing timeout and optional cooperative cancellation, and killing the
+/// entire descendant process tree on timeout or cancel.
+pub fn wait_child_with_limits(
+    mut child: Child,
+    timeout: Duration,
+    cancel: Option<Arc<AtomicBool>>,
+    register_foreground: bool,
+) -> Result<ProcessOutcome, String> {
+    let pid = child.id();
+    let stdout_handle = child.stdout.take().map(|r| spawn_pipe_drainer(r, MAX_CAPTURE_BYTES));
+    let stderr_handle = child.stderr.take().map(|r| spawn_pipe_drainer(r, MAX_CAPTURE_BYTES));
+    if register_foreground {
+        crate::proc_registry::set_active_foreground(pid);
+    }
+
+    let deadline = Instant::now() + timeout;
+    let mut timed_out = false;
+    let mut cancelled = false;
+    let exit_code = loop {
+        if let Some(flag) = &cancel {
+            if flag.load(Ordering::Relaxed) {
+                cancelled = true;
+                kill_pid_tree(pid);
+                let _ = child.kill();
+                let _ = child.wait();
+                break -1;
+            }
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status.code().unwrap_or(-1),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    timed_out = true;
+                    kill_pid_tree(pid);
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break -1;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => {
+                if register_foreground {
+                    crate::proc_registry::set_active_foreground(0);
+                }
+                return Err(format!("Wait failed: {e}"));
+            }
+        }
+    };
+
+    if register_foreground {
+        crate::proc_registry::set_active_foreground(0);
+    }
+
+    let (stdout_bytes, stdout_truncated) = stdout_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    let (stderr_bytes, stderr_truncated) = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+
+    Ok(ProcessOutcome {
+        exit_code,
+        stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
+        stdout_truncated,
+        stderr_truncated,
+        timed_out,
+        cancelled,
+    })
+}
 
 pub struct TrackedJob {
     pub pid: u32,
@@ -427,6 +600,17 @@ pub async fn execute_builtin_tool(
     allow_outside: bool,
     bg_jobs: &mut Vec<TrackedJob>,
 ) -> Value {
+    execute_builtin_tool_with_cancel(name, args, workdir, allow_outside, bg_jobs, None).await
+}
+
+pub async fn execute_builtin_tool_with_cancel(
+    name: &str,
+    args: &Value,
+    workdir: &Path,
+    allow_outside: bool,
+    bg_jobs: &mut Vec<TrackedJob>,
+    cancel: Option<Arc<AtomicBool>>,
+) -> Value {
     match name {
         "list_dir" => {
             let rel = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
@@ -471,12 +655,13 @@ pub async fn execute_builtin_tool(
         }
         "job_status" => {
             let filter_pid = args.get("pid").and_then(|v| v.as_u64()).map(|n| n as u32);
+            // Prune jobs that have exited on their own so the list stays honest.
+            bg_jobs.retain_mut(|j| matches!(j.child.try_wait(), Ok(None)));
             let list: Vec<Value> = bg_jobs
-                .iter_mut()
+                .iter()
                 .filter(|j| filter_pid.map(|p| p == j.pid).unwrap_or(true))
                 .map(|j| {
-                    let alive = matches!(j.child.try_wait(), Ok(None));
-                    json!({ "pid": j.pid, "command": j.command, "running": alive })
+                    json!({ "pid": j.pid, "command": j.command, "running": true })
                 })
                 .collect();
             json!({ "ok": true, "jobs": list })
@@ -487,6 +672,7 @@ pub async fn execute_builtin_tool(
             };
             if let Some(pos) = bg_jobs.iter().position(|j| j.pid == pid) {
                 let mut j = bg_jobs.remove(pos);
+                crate::proc_registry::unregister(pid);
                 kill_pid_tree(pid);
                 let _ = j.child.kill();
                 let _ = j.child.wait();
@@ -566,7 +752,7 @@ pub async fn execute_builtin_tool(
             } else {
                 (1, prev_lines - new_lines + 1)
             };
-            match fs::write(&target, content) {
+            match atomic_write_string(&target, content) {
                 Ok(()) => json!({
                     "ok": true,
                     "path": target.to_string_lossy(),
@@ -623,7 +809,7 @@ pub async fn execute_builtin_tool(
             let added_lines = new_text.lines().count();
             let removed_lines = old_text.lines().count();
             let total_bytes = updated.len();
-            match fs::write(&target, updated) {
+            match atomic_write_string(&target, &updated) {
                 Ok(()) => json!({
                     "ok": true,
                     "path": target.to_string_lossy(),
@@ -727,6 +913,7 @@ pub async fn execute_builtin_tool(
                         tokio::time::sleep(Duration::from_millis(700)).await;
                         let alive = matches!(child.try_wait(), Ok(None));
                         let pid = child.id();
+                        crate::proc_registry::register(pid, "powershell.exe", "bg_job");
                         bg_jobs.push(TrackedJob {
                             pid,
                             command: command.to_string(),
@@ -739,61 +926,111 @@ pub async fn execute_builtin_tool(
             }
 
             cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-            let Ok(mut child) = cmd.spawn() else {
+            let Ok(child) = cmd.spawn() else {
                 return json!({ "ok": false, "error": "Failed to spawn shell process." });
             };
-            let deadline = Instant::now() + Duration::from_secs(timeout_sec);
-            loop {
-                match child.try_wait() {
-                    Ok(Some(_)) => {
-                        let out = child.wait_with_output().ok();
-                        let (code, stdout, stderr) = if let Some(o) = out {
-                            (
-                                o.status.code().unwrap_or(-1),
-                                String::from_utf8_lossy(&o.stdout).into_owned(),
-                                String::from_utf8_lossy(&o.stderr).into_owned(),
-                            )
-                        } else {
-                            (-1, String::new(), String::new())
-                        };
-                        return json!({
-                            "ok": code == 0,
-                            "exit_code": code,
-                            "stdout": truncate(&stdout, MAX_OUTPUT_CHARS),
-                            "stderr": truncate(&stderr, MAX_OUTPUT_CHARS),
-                        });
+            let timeout = Duration::from_secs(timeout_sec);
+            let outcome = tokio::task::spawn_blocking(move || {
+                wait_child_with_limits(child, timeout, cancel, true)
+            })
+            .await;
+            match outcome {
+                Ok(Ok(res)) if res.cancelled => json!({
+                    "ok": false,
+                    "cancelled": true,
+                    "error": "Command cancelled by user.",
+                }),
+                Ok(Ok(res)) if res.timed_out => json!({
+                    "ok": false,
+                    "timed_out": true,
+                    "error": format!("Command timed out after {timeout_sec}s. Use background=true for servers."),
+                    "stdout": truncate(&res.stdout, MAX_OUTPUT_CHARS),
+                    "stderr": truncate(&res.stderr, MAX_OUTPUT_CHARS),
+                }),
+                Ok(Ok(res)) => {
+                    let mut out_str = truncate(&res.stdout, MAX_OUTPUT_CHARS);
+                    if res.stdout_truncated && !out_str.contains("truncated") {
+                        out_str.push_str("\n... [stdout exceeded capture cap]");
                     }
-                    Ok(None) => {
-                        if Instant::now() >= deadline {
-                            kill_pid_tree(child.id());
-                            let _ = child.kill();
-                            let _ = child.wait();
-                            return json!({
-                                "ok": false,
-                                "error": format!("Command timed out after {timeout_sec}s. Use background=true for servers."),
-                            });
-                        }
-                        tokio::time::sleep(Duration::from_millis(80)).await;
+                    let mut err_str = truncate(&res.stderr, MAX_OUTPUT_CHARS);
+                    if res.stderr_truncated && !err_str.contains("truncated") {
+                        err_str.push_str("\n... [stderr exceeded capture cap]");
                     }
-                    Err(e) => return json!({ "ok": false, "error": format!("Wait failed: {e}") }),
+                    json!({
+                        "ok": res.exit_code == 0,
+                        "exit_code": res.exit_code,
+                        "stdout": out_str,
+                        "stderr": err_str,
+                    })
                 }
+                Ok(Err(e)) => json!({ "ok": false, "error": e }),
+                Err(e) => json!({ "ok": false, "error": format!("Command runner join error: {e}") }),
             }
         }
         "fetch_url" => {
             let Some(url) = args.get("url").and_then(|v| v.as_str()) else {
                 return json!({ "ok": false, "error": "Missing required parameter 'url'." });
             };
+            let url_class = crate::permissions::classify_url(url);
+            if matches!(url_class, crate::permissions::UrlClass::InvalidScheme) {
+                return json!({ "ok": false, "error": "fetch_url only allows http:// and https:// URLs." });
+            }
+            if matches!(url_class, crate::permissions::UrlClass::MetadataBlocked) {
+                return json!({ "ok": false, "error": "Access to cloud metadata or link-local addresses is blocked." });
+            }
+            let allow_private = matches!(url_class, crate::permissions::UrlClass::PrivateLan);
             let timeout_sec = args.get("timeout_sec").and_then(|v| v.as_u64()).unwrap_or(10).clamp(1, 60);
-            let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(timeout_sec)).build() else {
+            let policy = reqwest::redirect::Policy::custom(move |attempt| {
+                if attempt.previous().len() >= 5 {
+                    return attempt.error("Too many redirects");
+                }
+                match crate::permissions::classify_url(attempt.url().as_str()) {
+                    crate::permissions::UrlClass::InvalidScheme => {
+                        attempt.error("Redirect to unsupported URL scheme blocked")
+                    }
+                    crate::permissions::UrlClass::MetadataBlocked => {
+                        attempt.error("Redirect to cloud metadata / link-local address blocked")
+                    }
+                    crate::permissions::UrlClass::PrivateLan if !allow_private => {
+                        attempt.error("Redirect to private/LAN address blocked")
+                    }
+                    _ => attempt.follow(),
+                }
+            });
+            let Ok(client) = reqwest::Client::builder()
+                .timeout(Duration::from_secs(timeout_sec))
+                .redirect(policy)
+                .build()
+            else {
                 return json!({ "ok": false, "error": "Failed to build HTTP client." });
             };
             match client.get(url).send().await {
                 Ok(resp) => {
                     let status = resp.status().as_u16();
-                    let body = resp.text().await.unwrap_or_default();
+                    let final_url = resp.url().to_string();
+                    let mut stream = resp.bytes_stream();
+                    let mut buf: Vec<u8> = Vec::new();
+                    let mut truncated = false;
+                    while let Some(chunk_res) = stream.next().await {
+                        match chunk_res {
+                            Ok(chunk) => {
+                                if buf.len() + chunk.len() > MAX_FETCH_BYTES {
+                                    let remain = MAX_FETCH_BYTES.saturating_sub(buf.len());
+                                    buf.extend_from_slice(&chunk[..remain]);
+                                    truncated = true;
+                                    break;
+                                }
+                                buf.extend_from_slice(&chunk);
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    let body = String::from_utf8_lossy(&buf);
                     json!({
                         "ok": (200..400).contains(&status),
                         "status": status,
+                        "url": final_url,
+                        "body_truncated": truncated,
                         "body": truncate(&body, 4000),
                     })
                 }
@@ -911,5 +1148,68 @@ fn search_one_file(base: &Path, file: &Path, pattern: &str, max_results: usize, 
                 break;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn atomic_write_roundtrip_overwrites_safely() {
+        let dir = std::env::temp_dir().join(format!("strata_atomic_test_{}", std::process::id()));
+        let f = dir.join("cfg.json");
+        atomic_write_string(&f, "first").unwrap();
+        assert_eq!(fs::read_to_string(&f).unwrap(), "first");
+        atomic_write_string(&f, "second-updated").unwrap();
+        assert_eq!(fs::read_to_string(&f).unwrap(), "second-updated");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wait_child_handles_large_output_without_deadlock() {
+        let mut cmd = if cfg!(windows) {
+            let mut c = Command::new("powershell.exe");
+            c.args(["-NoProfile", "-Command", "1..12000 | ForEach-Object { \"line-$_-abcdefghijklmnopqrstuvwxyz\" }"]);
+            c.creation_flags(CREATE_NO_WINDOW);
+            c
+        } else {
+            let mut c = Command::new("sh");
+            c.args(["-c", "seq 1 12000"]);
+            c
+        };
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let child = cmd.spawn().expect("spawn shell");
+        let res = wait_child_with_limits(child, Duration::from_secs(20), None, false).expect("wait child");
+        assert!(!res.timed_out);
+        assert!(!res.cancelled);
+        assert_eq!(res.exit_code, 0);
+        assert!(res.stdout.len() > 100_000, "expected large stdout capture, got {} bytes", res.stdout.len());
+    }
+
+    #[test]
+    fn wait_child_respects_cancel_flag() {
+        let mut cmd = if cfg!(windows) {
+            let mut c = Command::new("powershell.exe");
+            c.args(["-NoProfile", "-Command", "Start-Sleep -Seconds 30"]);
+            c.creation_flags(CREATE_NO_WINDOW);
+            c
+        } else {
+            let mut c = Command::new("sh");
+            c.args(["-c", "sleep 30"]);
+            c
+        };
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let child = cmd.spawn().expect("spawn sleeper");
+        let flag = Arc::new(AtomicBool::new(false));
+        let flag_bg = flag.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(250));
+            flag_bg.store(true, Ordering::Relaxed);
+        });
+        let started = Instant::now();
+        let res = wait_child_with_limits(child, Duration::from_secs(20), Some(flag), false).expect("wait child");
+        assert!(res.cancelled);
+        assert!(started.elapsed() < Duration::from_secs(5), "cancel should stop quickly");
     }
 }

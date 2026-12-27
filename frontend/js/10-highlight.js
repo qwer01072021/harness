@@ -391,19 +391,147 @@ import { esc } from "./00-core.js";
     return wrap;
   }
 
+  function splitTableRow(line) {
+    let s = String(line || "").trim();
+    if (s.startsWith("|")) s = s.slice(1);
+    if (s.endsWith("|") && !s.endsWith("\\|")) s = s.slice(0, -1);
+    const cells = [];
+    let cur = "";
+    let inCode = false;
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (ch === "\\" && i + 1 < s.length && (s[i + 1] === "|" || s[i + 1] === "`" || s[i + 1] === "\\")) {
+        cur += s[i + 1];
+        i += 1;
+        continue;
+      }
+      if (ch === "`") {
+        inCode = !inCode;
+        cur += ch;
+        continue;
+      }
+      if (ch === "|" && !inCode) {
+        cells.push(cur.trim());
+        cur = "";
+        continue;
+      }
+      cur += ch;
+    }
+    cells.push(cur.trim());
+    return cells;
+  }
+
+  function parseTableAlignments(headerLine, delimLine) {
+    if (!headerLine || !delimLine || !headerLine.includes("|") || !delimLine.includes("|")) return null;
+    const headerCells = splitTableRow(headerLine);
+    const delimCells = splitTableRow(delimLine);
+    if (headerCells.length < 1 || delimCells.length !== headerCells.length) return null;
+    const aligns = [];
+    for (const c of delimCells) {
+      const t = c.trim();
+      if (!/^:?-{1,}:?$/.test(t)) return null;
+      if (t.startsWith(":") && t.endsWith(":")) aligns.push("center");
+      else if (t.endsWith(":")) aligns.push("right");
+      else aligns.push("left");
+    }
+    return { headerCells, aligns };
+  }
+
+  function looksLikeFilePath(text) {
+    const t = String(text || "").trim();
+    if (!t || /^(https?:|mailto:)/i.test(t)) return false;
+    if (t.includes("\\")) return true;
+    return /\.[A-Za-z0-9]{1,5}$/.test(t) && !t.includes(" ");
+  }
+
+  function renderInlineMarkdown(raw) {
+    const codeSpans = [];
+    let s = String(raw || "").replace(/`([^`\n]+)`/g, (_, code) => {
+      const idx = codeSpans.length;
+      codeSpans.push(looksLikeFilePath(code)
+        ? `<code class="md-file" data-path="${esc(code)}" title="在资源管理器中打开">${esc(code)}</code>`
+        : `<code>${esc(code)}</code>`);
+      return `\u0000CODE_${idx}\u0000`;
+    });
+    s = esc(s)
+      .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/(^|[^\*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
+    return s.replace(/\u0000CODE_(\d+)\u0000/g, (_, idx) => codeSpans[Number(idx)] || "");
+  }
+
+  function renderTableBlock(headerCells, aligns, bodyRows) {
+    const alignAttr = (i) => (aligns[i] && aligns[i] !== "left" ? ` style="text-align:${aligns[i]}"` : "");
+    const headHtml = `<tr>${headerCells
+      .map((cell, i) => `<th${alignAttr(i)}>${renderInlineMarkdown(cell)}</th>`)
+      .join("")}</tr>`;
+    const bodyHtml = bodyRows
+      .map((row) => {
+        const padded = headerCells.map((_, i) => row[i] ?? "");
+        return `<tr>${padded
+          .map((cell, i) => `<td${alignAttr(i)}>${renderInlineMarkdown(cell)}</td>`)
+          .join("")}</tr>`;
+      })
+      .join("");
+    return `<div class="md-table-wrap"><table class="md-table"><thead>${headHtml}</thead><tbody>${bodyHtml}</tbody></table></div>`;
+  }
+
   export function renderMarkdown(raw) {
     const blocks = [];
-    let text = String(raw || "").replace(/```([\w.-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
+    let text = String(raw || "").replace(/\r\n?/g, "\n").replace(/```([\w.-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
       const idx = blocks.length;
       blocks.push(`<pre><button class="copy-btn" type="button">复制</button><code>${highlightCodeHtml(code, lang)}</code></pre>`);
-      return `\u0000BLOCK_${idx}\u0000`;
+      return `\n\n\u0000BLOCK_${idx}\u0000\n\n`;
     });
-    text = esc(text)
-      .replace(/`([^`\n]+)`/g, "<code>$1</code>")
-      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-      .replace(/^### (.+)$/gm, "<h4>$1</h4>")
-      .replace(/^## (.+)$/gm, "<h3>$1</h3>");
-    const paras = text.split(/\n{2,}/).map((p) => `<p>${p.replace(/\n/g, "<br>")}</p>`).join("");
+
+    // Extract GFM tables before paragraph splitting so rows stay cleanly grouped
+    const lines = text.split("\n");
+    const rebuilt = [];
+    let i = 0;
+    while (i < lines.length) {
+      const parsed = i + 1 < lines.length ? parseTableAlignments(lines[i], lines[i + 1]) : null;
+      if (parsed) {
+        const bodyRows = [];
+        let j = i + 2;
+        while (j < lines.length) {
+          const rowLine = lines[j];
+          if (!rowLine.trim() || !rowLine.includes("|") || /^\u0000BLOCK_\d+\u0000$/.test(rowLine.trim())) break;
+          bodyRows.push(splitTableRow(rowLine));
+          j += 1;
+        }
+        const idx = blocks.length;
+        blocks.push(renderTableBlock(parsed.headerCells, parsed.aligns, bodyRows));
+        rebuilt.push("", `\u0000BLOCK_${idx}\u0000`, "");
+        i = j;
+        continue;
+      }
+      rebuilt.push(lines[i]);
+      i += 1;
+    }
+
+    text = rebuilt
+      .join("\n")
+      .split("\n")
+      .map((line) => {
+        if (/^\u0000BLOCK_\d+\u0000$/.test(line.trim())) return line.trim();
+        const h3 = line.match(/^### (.+)$/);
+        if (h3) return `<h4>${renderInlineMarkdown(h3[1])}</h4>`;
+        const h2 = line.match(/^## (.+)$/);
+        if (h2) return `<h3>${renderInlineMarkdown(h2[1])}</h3>`;
+        const h1 = line.match(/^# (.+)$/);
+        if (h1) return `<h2>${renderInlineMarkdown(h1[1])}</h2>`;
+        return renderInlineMarkdown(line);
+      })
+      .join("\n");
+
+    const paras = text
+      .split(/\n{2,}/)
+      .map((p) => p.trim())
+      .filter(Boolean)
+      .map((p) => {
+        if (/^\u0000BLOCK_\d+\u0000$/.test(p) || /^<h[2-4]>[\s\S]*<\/h[2-4]>$/.test(p)) return p;
+        return `<p>${p.replace(/\n/g, "<br>")}</p>`;
+      })
+      .join("");
     return paras.replace(/\u0000BLOCK_(\d+)\u0000/g, (_, idx) => blocks[Number(idx)] || "");
   }
 
@@ -412,7 +540,9 @@ import { esc } from "./00-core.js";
   }
 
   // ---- Sparkline SVG helper for Fig 2 Monitor ----
-  export function makeSparkline(values, strokeColor, fillColor, fixedMax = null) {
+  // opts: { unit, decimals, label } — embedded as data attributes so the monitor can show
+  // a hover tooltip with the value at each point of the history series.
+  export function makeSparkline(values, strokeColor, fillColor, fixedMax = null, opts = {}) {
     const arr = Array.isArray(values) && values.length ? values.map((v) => Number(v || 0)) : [0, 0];
     const pts = arr.length === 1 ? [arr[0], arr[0]] : arr;
     const minV = 0;
@@ -427,8 +557,10 @@ import { esc } from "./00-core.js";
     });
     const line = coords.join(" ");
     const area = `0,${H} ${line} ${W},${H}`;
+    const series = pts.map((v) => Number(v).toFixed(2)).join(",");
     return `
-      <svg class="mon-spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+      <svg class="mon-spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"
+        data-series="${series}" data-unit="${esc(opts.unit || "")}" data-dec="${opts.decimals ?? 1}" data-label="${esc(opts.label || "")}">
         <polygon points="${area}" fill="${fillColor}" />
         <polyline points="${line}" fill="none" stroke="${strokeColor}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
       </svg>`;

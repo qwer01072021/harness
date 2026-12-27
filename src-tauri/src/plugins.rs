@@ -4,6 +4,9 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::time::Duration;
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -20,6 +23,9 @@ pub struct PluginToolDef {
     pub command: String,
     #[serde(default)]
     pub args: Vec<String>,
+    /// Optional risk hint: "read" | "write" | "execute" | "external" | "destructive"
+    #[serde(default)]
+    pub risk: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -299,7 +305,7 @@ pub fn toggle_plugin(id: &str, enabled: bool) -> Result<Vec<PluginView>, String>
             let _ = fs::create_dir_all(parent);
         }
         let pretty = serde_json::to_string_pretty(&map).map_err(|e| format!("Serialize error: {e}"))?;
-        fs::write(&p, format!("{pretty}\n")).map_err(|e| format!("Write error: {e}"))?;
+        crate::tools::atomic_write_string(&p, &format!("{pretty}\n")).map_err(|e| format!("Write error: {e}"))?;
         return Ok(load_plugins());
     }
     let path = plugins_root_dir().join(id).join("manifest.json");
@@ -308,7 +314,7 @@ pub fn toggle_plugin(id: &str, enabled: bool) -> Result<Vec<PluginView>, String>
         serde_json::from_str(&raw).map_err(|e| format!("Invalid manifest for '{id}': {e}"))?;
     manifest.enabled = enabled;
     let pretty = serde_json::to_string_pretty(&manifest).map_err(|e| format!("Serialize error: {e}"))?;
-    fs::write(&path, format!("{pretty}\n")).map_err(|e| format!("Write error: {e}"))?;
+    crate::tools::atomic_write_string(&path, &format!("{pretty}\n")).map_err(|e| format!("Write error: {e}"))?;
     Ok(load_plugins())
 }
 
@@ -417,6 +423,26 @@ pub fn import_plugin_zip(zip_path: &Path) -> Result<Vec<PluginView>, String> {
             fs::write(&out_path, buf).map_err(|e| format!("Write file failed: {e}"))?;
         }
     }
+
+    // 压缩包内若只有一个顶层目录（Windows“压缩到文件夹”的常见产物），
+    // 把其内容提升一级，保证 manifest.json 位于 plugins/<插件名>/ 下被扫描到。
+    let top_entries = fs::read_dir(&dest_root).map_err(|e| format!("Scan extracted dir failed: {e}"))?;
+    let mut entries: Vec<PathBuf> = top_entries.flatten().map(|e| e.path()).collect();
+    if !dest_root.join("manifest.json").exists() && entries.len() == 1 && entries[0].is_dir() {
+        let inner = entries.pop().unwrap();
+        for child in fs::read_dir(&inner).map_err(|e| format!("Read inner dir failed: {e}"))? {
+            let child = child.map_err(|e| format!("Read inner entry failed: {e}"))?;
+            fs::rename(child.path(), dest_root.join(child.file_name()))
+                .map_err(|e| format!("Flatten plugin dir failed: {e}"))?;
+        }
+        let _ = fs::remove_dir(&inner);
+    }
+
+    if !dest_root.join("manifest.json").exists() {
+        let _ = fs::remove_dir_all(&dest_root);
+        return Err("压缩包内未找到 manifest.json，无法识别为插件。请确保 zip 根目录（或唯一顶层文件夹内）包含插件清单文件。".into());
+    }
+
     Ok(load_plugins())
 }
 
@@ -443,57 +469,79 @@ pub fn active_plugin_tool_schemas(plugins: &[PluginView]) -> Vec<Value> {
     schemas
 }
 
-pub fn execute_plugin_tool(
-    plugins: &[PluginView],
-    tool_name: &str,
-    args: &Value,
-    workdir: &Path,
-) -> Option<Value> {
+pub fn find_plugin_tool_def(plugins: &[PluginView], tool_name: &str) -> Option<(PluginToolDef, PathBuf)> {
     for pv in plugins {
         if !pv.manifest.enabled {
             continue;
         }
         if let Some(tdef) = pv.manifest.tools.iter().find(|t| t.name == tool_name) {
-            let mut cmd = Command::new(&tdef.command);
-            cmd.args(&tdef.args)
-                .current_dir(&pv.dir)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped());
-            #[cfg(windows)]
-            cmd.creation_flags(CREATE_NO_WINDOW);
-
-            let Ok(mut child) = cmd.spawn() else {
-                return Some(json!({
-                    "ok": false,
-                    "error": format!("Failed to spawn plugin command '{}' for tool '{}'.", tdef.command, tool_name)
-                }));
-            };
-            if let Some(mut stdin) = child.stdin.take() {
-                let payload = json!({
-                    "tool": tool_name,
-                    "arguments": args,
-                    "workdir": workdir.to_string_lossy(),
-                });
-                let _ = stdin.write_all(payload.to_string().as_bytes());
-            }
-            return Some(match child.wait_with_output() {
-                Ok(out) => {
-                    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                    if let Ok(parsed) = serde_json::from_str::<Value>(&stdout) {
-                        parsed
-                    } else {
-                        json!({
-                            "ok": out.status.success(),
-                            "stdout": stdout,
-                            "stderr": stderr,
-                        })
-                    }
-                }
-                Err(e) => json!({ "ok": false, "error": format!("Plugin execution failed: {e}") }),
-            });
+            return Some((tdef.clone(), PathBuf::from(&pv.dir)));
         }
     }
     None
+}
+
+pub fn execute_plugin_tool_with_cancel(
+    plugins: &[PluginView],
+    tool_name: &str,
+    args: &Value,
+    workdir: &Path,
+    cancel: Option<Arc<AtomicBool>>,
+) -> Option<Value> {
+    let (tdef, plugin_dir) = find_plugin_tool_def(plugins, tool_name)?;
+    let mut cmd = Command::new(&tdef.command);
+    cmd.args(&tdef.args)
+        .current_dir(&plugin_dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let Ok(mut child) = cmd.spawn() else {
+        return Some(json!({
+            "ok": false,
+            "error": format!("Failed to spawn plugin command '{}' for tool '{}'.", tdef.command, tool_name)
+        }));
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let payload = json!({
+            "tool": tool_name,
+            "arguments": args,
+            "workdir": workdir.to_string_lossy(),
+        });
+        let _ = stdin.write_all(payload.to_string().as_bytes());
+        drop(stdin);
+    }
+    const PLUGIN_TIMEOUT: Duration = Duration::from_secs(120);
+    Some(match crate::tools::wait_child_with_limits(child, PLUGIN_TIMEOUT, cancel, true) {
+        Ok(res) if res.cancelled => json!({
+            "ok": false,
+            "cancelled": true,
+            "error": format!("Plugin tool '{tool_name}' was cancelled."),
+        }),
+        Ok(res) if res.timed_out => json!({
+            "ok": false,
+            "timed_out": true,
+            "error": format!("Plugin tool '{tool_name}' timed out after {}s and was killed.", PLUGIN_TIMEOUT.as_secs()),
+            "stdout": res.stdout.trim(),
+            "stderr": res.stderr.trim(),
+        }),
+        Ok(res) => {
+            let stdout = res.stdout.trim().to_string();
+            let stderr = res.stderr.trim().to_string();
+            if let Ok(parsed) = serde_json::from_str::<Value>(&stdout) {
+                parsed
+            } else {
+                json!({
+                    "ok": res.exit_code == 0,
+                    "exit_code": res.exit_code,
+                    "stdout": stdout,
+                    "stderr": stderr,
+                    "stdout_truncated": res.stdout_truncated,
+                })
+            }
+        }
+        Err(e) => json!({ "ok": false, "error": format!("Plugin execution failed: {e}") }),
+    })
 }

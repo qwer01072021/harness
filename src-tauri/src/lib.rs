@@ -1,24 +1,28 @@
 pub mod browser;
 pub mod chat;
 pub mod config_store;
+pub mod context;
 pub mod harness;
 pub mod mcp;
+pub mod permissions;
 pub mod plugins;
+pub mod proc_registry;
 pub mod runtime;
 pub mod serving;
 pub mod tools;
+pub mod updater;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, Theme, WindowEvent};
-use tokio::sync::{oneshot, Mutex};
+use tokio::sync::{oneshot, Mutex, Notify};
 
 use crate::browser::BrowserManager;
 use crate::chat::{
@@ -57,6 +61,18 @@ fn user_settings_path() -> PathBuf {
     app_data_dir().join("settings.json")
 }
 
+/// One cloud (OpenAI-compatible) provider entry: endpoint + key + model list.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct CloudProfile {
+    pub id: String,
+    pub name: String,
+    pub base_url: String,
+    pub api_key: String,
+    pub models: Vec<String>,
+    pub context: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
@@ -80,6 +96,7 @@ pub struct AppSettings {
     pub default_permission_mode: String,
     pub default_reasoning_effort: String,
     pub compact_threshold_pct: u16,
+    pub auto_compact_mode: String,
     pub electricity_price: f64,
     pub max_tool_rounds: usize,
     pub last_profile_id: String,
@@ -87,6 +104,45 @@ pub struct AppSettings {
     pub serving_lan: bool,
     pub workspace_layout: String,
     pub layout_sync_tools: bool,
+    #[serde(default)]
+    pub background_path: String,
+    #[serde(default)]
+    pub background_name: String,
+    #[serde(default)]
+    pub background_opacity: u16,
+    #[serde(default)]
+    pub background_blur: u16,
+    #[serde(default)]
+    pub background_fit: String,
+    #[serde(default)]
+    pub cloud_enabled: bool,
+    #[serde(default)]
+    pub cloud_base_url: String,
+    #[serde(default)]
+    pub cloud_api_key: String,
+    #[serde(default)]
+    pub cloud_model: String,
+    #[serde(default = "default_cloud_context")]
+    pub cloud_context: u64,
+    /// Multiple cloud providers; `cloud_active_profile` selects the active one.
+    #[serde(default)]
+    pub cloud_profiles: Vec<CloudProfile>,
+    #[serde(default)]
+    pub cloud_active_profile: String,
+    #[serde(default = "default_true")]
+    pub auto_check_update: bool,
+    #[serde(default)]
+    pub skipped_update_version: String,
+    #[serde(default)]
+    pub update_channel_url: String,
+}
+
+fn default_cloud_context() -> u64 {
+    131_072
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for AppSettings {
@@ -112,6 +168,7 @@ impl Default for AppSettings {
             default_permission_mode: "default".into(),
             default_reasoning_effort: "high".into(),
             compact_threshold_pct: 80,
+            auto_compact_mode: "auto".into(),
             electricity_price: 0.55,
             max_tool_rounds: 25,
             last_profile_id: String::new(),
@@ -119,6 +176,21 @@ impl Default for AppSettings {
             serving_lan: false,
             workspace_layout: "engineering".into(),
             layout_sync_tools: true,
+            background_path: String::new(),
+            background_name: String::new(),
+            background_opacity: 100,
+            background_blur: 0,
+            background_fit: "cover".into(),
+            cloud_enabled: false,
+            cloud_base_url: String::new(),
+            cloud_api_key: String::new(),
+            cloud_model: String::new(),
+            cloud_context: default_cloud_context(),
+            cloud_profiles: Vec::new(),
+            cloud_active_profile: String::new(),
+            auto_check_update: true,
+            skipped_update_version: String::new(),
+            update_channel_url: String::new(),
         }
     }
 }
@@ -139,7 +211,110 @@ fn write_settings_json(obj: &Value) -> Result<(), String> {
         let _ = std::fs::create_dir_all(parent);
     }
     let pretty = serde_json::to_string_pretty(obj).map_err(|e| format!("Serialize error: {e}"))?;
-    std::fs::write(&p, format!("{pretty}\n")).map_err(|e| format!("Write settings failed: {e}"))
+    crate::tools::atomic_write_string(&p, &format!("{pretty}\n")).map_err(|e| format!("Write settings failed: {e}"))
+}
+
+fn normalize_auto_compact_mode(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "manual" => "manual".into(),
+        "off" | "disabled" | "none" => "off".into(),
+        _ => "auto".into(),
+    }
+}
+
+impl AppSettings {
+    /// The cloud provider entry currently selected in settings.
+    fn active_cloud(&self) -> Option<&CloudProfile> {
+        self.cloud_profiles
+            .iter()
+            .find(|p| p.id == self.cloud_active_profile)
+            .or_else(|| self.cloud_profiles.first())
+    }
+
+    /// Normalize the cloud provider list: migrate the legacy single-config
+    /// fields, fill missing ids/names, dedupe models and keep the active id
+    /// pointing at a real entry.
+    fn normalize_cloud(&mut self) {
+        if self.cloud_profiles.is_empty() && !self.cloud_base_url.trim().is_empty() {
+            let mut models: Vec<String> = Vec::new();
+            let m = self.cloud_model.trim();
+            if !m.is_empty() {
+                models.push(m.to_string());
+            }
+            self.cloud_profiles.push(CloudProfile {
+                id: "p1".into(),
+                name: "默认服务商".into(),
+                base_url: self.cloud_base_url.trim().to_string(),
+                api_key: self.cloud_api_key.clone(),
+                models,
+                context: self.cloud_context.max(1024),
+            });
+            self.cloud_active_profile = "p1".into();
+        }
+        for (i, p) in self.cloud_profiles.iter_mut().enumerate() {
+            if p.id.trim().is_empty() {
+                p.id = format!("p{}", i + 1);
+            }
+            if p.name.trim().is_empty() {
+                p.name = format!("服务商 {}", i + 1);
+            }
+            p.base_url = p.base_url.trim().to_string();
+            p.context = p.context.max(1024);
+            let mut seen: Vec<String> = Vec::new();
+            for m in p.models.iter() {
+                let t = m.trim();
+                if !t.is_empty() && !seen.iter().any(|s| s == t) {
+                    seen.push(t.to_string());
+                }
+            }
+            p.models = seen;
+        }
+        if !self.cloud_profiles.iter().any(|p| p.id == self.cloud_active_profile) {
+            self.cloud_active_profile = self
+                .cloud_profiles
+                .first()
+                .map(|p| p.id.clone())
+                .unwrap_or_default();
+        }
+        // Mirror the active entry into the legacy single-config fields so the
+        // rest of the app (monitor, status bar, API gateway) keeps working.
+        if let Some(p) = self.active_cloud() {
+            let (base, key, ctx, first_model) = (
+                p.base_url.clone(),
+                p.api_key.clone(),
+                p.context,
+                p.models.first().cloned().unwrap_or_default(),
+            );
+            self.cloud_base_url = base;
+            self.cloud_api_key = key;
+            self.cloud_context = ctx;
+            if self.cloud_model.trim().is_empty() {
+                self.cloud_model = first_model;
+            }
+        }
+    }
+
+    /// Build the runtime cloud config from the active provider entry.
+    fn cloud_runtime(&self) -> Option<runtime::CloudConfig> {
+        if !self.cloud_enabled {
+            return None;
+        }
+        let p = self.active_cloud()?;
+        if p.base_url.trim().is_empty() {
+            return None;
+        }
+        let model = if self.cloud_model.trim().is_empty() {
+            p.models.first().cloned().unwrap_or_default()
+        } else {
+            self.cloud_model.trim().to_string()
+        };
+        Some(runtime::CloudConfig {
+            base_url: p.base_url.trim().to_string(),
+            api_key: p.api_key.clone(),
+            model,
+            max_context: p.context.max(1024),
+        })
+    }
 }
 
 fn load_app_settings() -> AppSettings {
@@ -149,6 +324,9 @@ fn load_app_settings() -> AppSettings {
         .and_then(|v| serde_json::from_value(v.clone()).ok())
         .unwrap_or_default();
     cfg.language = "zh-CN".into();
+    cfg.max_tool_rounds = permissions::normalize_max_tool_rounds(cfg.max_tool_rounds);
+    cfg.auto_compact_mode = normalize_auto_compact_mode(&cfg.auto_compact_mode);
+    cfg.normalize_cloud();
     cfg
 }
 
@@ -255,6 +433,48 @@ pub struct SessionState {
     pub session_changed_files: HashMap<String, (u64, u64)>,
 }
 
+#[derive(Debug, Clone)]
+pub struct SteerMessage {
+    pub id: String,
+    pub text: String,
+    pub display_text: String,
+    pub attachments: Vec<AttachmentPayload>,
+}
+
+#[derive(Clone)]
+pub struct CancelHandle {
+    pub id: u64,
+    pub flag: Arc<AtomicBool>,
+    pub notify: Arc<Notify>,
+    pub steer_flag: Arc<AtomicBool>,
+    pub steer_notify: Arc<Notify>,
+}
+
+impl CancelHandle {
+    pub fn is_cancelled(&self) -> bool {
+        self.flag.load(Ordering::Relaxed)
+    }
+
+    pub fn cancel(&self) {
+        self.flag.store(true, Ordering::Relaxed);
+        self.notify.notify_waiters();
+        self.steer_notify.notify_waiters();
+    }
+
+    pub fn is_steered(&self) -> bool {
+        self.steer_flag.load(Ordering::Relaxed)
+    }
+
+    pub fn request_steer(&self) {
+        self.steer_flag.store(true, Ordering::Relaxed);
+        self.steer_notify.notify_waiters();
+    }
+
+    pub fn clear_steer(&self) {
+        self.steer_flag.store(false, Ordering::Relaxed);
+    }
+}
+
 pub struct SharedState {
     pub runtime: Mutex<EngineManager>,
     pub monitor: Mutex<MonitorCollector>,
@@ -265,8 +485,11 @@ pub struct SharedState {
     pub bg_jobs: Mutex<Vec<TrackedJob>>,
     pub pending_confirms: Mutex<HashMap<String, oneshot::Sender<bool>>>,
     pub pending_questions: Mutex<HashMap<String, oneshot::Sender<String>>>,
+    pub inject_queue: Mutex<Vec<SteerMessage>>,
     pub mcp: Mutex<McpManager>,
     pub cancel_flag: AtomicBool,
+    pub next_turn_id: AtomicU64,
+    pub active_cancel: Mutex<Option<CancelHandle>>,
     pub minimize_to_tray_flag: AtomicBool,
     pub exiting_flag: AtomicBool,
 }
@@ -285,13 +508,20 @@ impl SharedState {
             .iter()
             .find(|c| !app_cfg.last_profile_id.is_empty() && c.id == app_cfg.last_profile_id)
             .or_else(|| configs.first());
-        let default_model = chosen_cfg
-            .map(|c| c.model_name.clone())
-            .unwrap_or_else(|| "qwen4-35b-a3b-ud-q4_k_xl".into());
+        let default_model = if app_cfg.cloud_enabled && !app_cfg.cloud_model.trim().is_empty() {
+            app_cfg.cloud_model.trim().to_string()
+        } else {
+            chosen_cfg
+                .map(|c| c.model_name.clone())
+                .unwrap_or_else(|| "qwen4-35b-a3b-ud-q4_k_xl".into())
+        };
         let mut rt = EngineManager::default();
         if let Some(first) = chosen_cfg {
             rt.active_config = Some(PathBuf::from(&first.path));
             rt.active_port = first.port;
+        }
+        if app_cfg.cloud_enabled && !app_cfg.cloud_base_url.trim().is_empty() {
+            rt.cloud = app_cfg.cloud_runtime();
         }
         let custom_prompt = load_custom_prompt();
         let builtin_ov = load_builtin_prompt_override();
@@ -340,10 +570,41 @@ impl SharedState {
             bg_jobs: Mutex::new(Vec::new()),
             pending_confirms: Mutex::new(HashMap::new()),
             pending_questions: Mutex::new(HashMap::new()),
+            inject_queue: Mutex::new(Vec::new()),
             mcp: Mutex::new(McpManager::default()),
             cancel_flag: AtomicBool::new(false),
+            next_turn_id: AtomicU64::new(1),
+            active_cancel: Mutex::new(None),
             minimize_to_tray_flag: AtomicBool::new(tray_on),
             exiting_flag: AtomicBool::new(false),
+        }
+    }
+
+    pub async fn begin_turn_cancel(&self) -> CancelHandle {
+        let id = self.next_turn_id.fetch_add(1, Ordering::Relaxed);
+        let handle = CancelHandle {
+            id,
+            flag: Arc::new(AtomicBool::new(false)),
+            notify: Arc::new(Notify::new()),
+            steer_flag: Arc::new(AtomicBool::new(false)),
+            steer_notify: Arc::new(Notify::new()),
+        };
+        self.cancel_flag.store(false, Ordering::Relaxed);
+        *self.active_cancel.lock().await = Some(handle.clone());
+        handle
+    }
+
+    pub async fn clear_turn_cancel(&self, id: u64) {
+        let mut slot = self.active_cancel.lock().await;
+        if slot.as_ref().map(|h| h.id) == Some(id) {
+            *slot = None;
+        }
+    }
+
+    pub async fn cancel_active_turn(&self) {
+        self.cancel_flag.store(true, Ordering::Relaxed);
+        if let Some(handle) = self.active_cancel.lock().await.as_ref() {
+            handle.cancel();
         }
     }
 }
@@ -361,6 +622,7 @@ struct AppBootstrap {
     reasoning_effort: String,
     permission_mode: String,
     model_name: String,
+    app_version: String,
     app_settings: AppSettings,
 }
 
@@ -384,6 +646,7 @@ async fn get_bootstrap(state: tauri::State<'_, Arc<SharedState>>) -> Result<AppB
         reasoning_effort: sess.reasoning_effort.clone(),
         permission_mode: sess.permission_mode.clone(),
         model_name: sess.model_name.clone(),
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
         app_settings,
     })
 }
@@ -451,9 +714,14 @@ async fn stop_engine(state: tauri::State<'_, Arc<SharedState>>) -> Result<bool, 
 
 #[tauri::command]
 async fn get_runtime_snapshot(state: tauri::State<'_, Arc<SharedState>>) -> Result<RuntimeSnapshot, String> {
-    let (pid, url) = {
+    let (pid, url, cloud_mode, cloud_model) = {
         let mut rt = state.runtime.lock().await;
-        (rt.managed_pid(), rt.base_url())
+        (
+            rt.managed_pid(),
+            rt.base_url(),
+            rt.cloud_active(),
+            rt.cloud.as_ref().map(|c| c.model.clone()).unwrap_or_default(),
+        )
     };
     let health = fetch_json(&format!("{url}/health")).await;
     let status_url = format!("{url}/status");
@@ -469,6 +737,8 @@ async fn get_runtime_snapshot(state: tauri::State<'_, Arc<SharedState>>) -> Resu
         health,
         status,
         metrics,
+        cloud_mode,
+        cloud_model,
     })
 }
 
@@ -539,6 +809,12 @@ async fn set_model_profile(
     port: Option<u16>,
 ) -> Result<String, String> {
     {
+        let rt = state.runtime.lock().await;
+        if rt.cloud_active() {
+            return Err("云端 API 模式已启用，请先在设置中关闭后再切换本地模型。".into());
+        }
+    }
+    {
         let mut rt = state.runtime.lock().await;
         if let Some(p) = config_path {
             rt.active_config = Some(PathBuf::from(p));
@@ -564,6 +840,72 @@ async fn set_reasoning_effort(state: tauri::State<'_, Arc<SharedState>>, effort:
     let mut sess = state.session.lock().await;
     sess.reasoning_effort = normalized.to_string();
     Ok(sess.reasoning_effort.clone())
+}
+
+/// Queue a user steering message while the model is working.
+/// When `interrupt` is true (default), the active LLM stream / approval wait is
+/// interrupted immediately so the model adjusts course right away instead of
+/// waiting for the whole step to finish.
+/// Returns `{ "status": "idle" | "steering" | "queued", "id": ... }`.
+#[tauri::command]
+async fn inject_message(
+    state: tauri::State<'_, Arc<SharedState>>,
+    text: String,
+    id: Option<String>,
+    display_text: Option<String>,
+    attachments: Option<Vec<AttachmentPayload>>,
+    interrupt: Option<bool>,
+) -> Result<Value, String> {
+    let trimmed = text.trim();
+    let atts = attachments.unwrap_or_default();
+    if trimmed.is_empty() && atts.is_empty() {
+        return Err("Cannot inject an empty message.".into());
+    }
+    let msg_id = id
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| {
+            let seq = state.next_turn_id.fetch_add(1, Ordering::Relaxed);
+            let ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            format!("steer_{ts}_{seq}")
+        });
+    let disp = display_text
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| trimmed.to_string());
+    let should_interrupt = interrupt.unwrap_or(true);
+
+    // Lock order everywhere: session -> inject_queue (prevents race with turn exit).
+    let is_busy = {
+        let sess = state.session.lock().await;
+        if !sess.busy {
+            false
+        } else {
+            let mut q = state.inject_queue.lock().await;
+            q.push(SteerMessage {
+                id: msg_id.clone(),
+                text: trimmed.to_string(),
+                display_text: disp,
+                attachments: atts,
+            });
+            true
+        }
+    };
+
+    if !is_busy {
+        return Ok(json!({ "status": "idle", "id": msg_id }));
+    }
+
+    if should_interrupt {
+        if let Some(handle) = state.active_cancel.lock().await.as_ref() {
+            handle.request_steer();
+        }
+        Ok(json!({ "status": "steering", "id": msg_id }))
+    } else {
+        Ok(json!({ "status": "queued", "id": msg_id }))
+    }
 }
 
 #[tauri::command]
@@ -654,6 +996,86 @@ async fn read_attachment_preview(path: String) -> Result<Value, String> {
 }
 
 #[tauri::command]
+async fn read_background_image(path: String) -> Result<Value, String> {
+    let p = PathBuf::from(path.trim());
+    if !p.is_file() {
+        return Err(format!("File not found: {}", p.display()));
+    }
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        _ => return Err(format!("Unsupported image format: .{}", ext)),
+    };
+    let bytes = std::fs::read(&p).map_err(|e| format!("Read image failed: {e}"))?;
+    if bytes.len() > 16 * 1024 * 1024 {
+        return Err("Background image larger than 16 MB".into());
+    }
+    let b64 = encode_base64(&bytes);
+    Ok(json!({
+        "name": p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "image".into()),
+        "path": p.to_string_lossy(),
+        "size": bytes.len(),
+        "data_url": format!("data:{mime};base64,{b64}"),
+    }))
+}
+
+fn load_background_bytes(path: &str) -> Result<(String, String), String> {
+    let p = PathBuf::from(path.trim());
+    if !p.is_file() {
+        return Err(format!("File not found: {}", p.display()));
+    }
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        _ => return Err(format!("Unsupported image format: .{}", ext)),
+    };
+    let bytes = std::fs::read(&p).map_err(|e| format!("Read image failed: {e}"))?;
+    if bytes.len() > 16 * 1024 * 1024 {
+        return Err("Background image larger than 16 MB".into());
+    }
+    let b64 = encode_base64(&bytes);
+    let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "image".into());
+    Ok((format!("data:{mime};base64,{b64}"), name))
+}
+
+#[tauri::command]
+async fn load_background_persisted() -> Result<Value, String> {
+    let settings = load_app_settings();
+    if settings.background_path.trim().is_empty() {
+        return Ok(json!({ "ok": true }));
+    }
+    match load_background_bytes(&settings.background_path) {
+        Ok((data_url, name)) => Ok(json!({
+            "ok": true,
+            "data_url": data_url,
+            "name": name,
+            "opacity": settings.background_opacity,
+            "blur": settings.background_blur,
+            "fit": if settings.background_fit.is_empty() { "cover" } else { &settings.background_fit },
+        })),
+        Err(e) => Ok(json!({ "ok": false, "error": e })),
+    }
+}
+
+#[tauri::command]
 async fn sync_conversation(
     state: tauri::State<'_, Arc<SharedState>>,
     turns: Vec<Value>,
@@ -692,6 +1114,7 @@ async fn sync_conversation(
     sess.step_count = step_count.unwrap_or(0);
     sess.session_tokens = session_tokens.unwrap_or(0);
     sess.session_changed_files.clear();
+    state.inject_queue.lock().await.clear();
     Ok(())
 }
 
@@ -1107,7 +1530,11 @@ async fn set_serving_config(
 
 #[tauri::command]
 async fn clear_chat(state: tauri::State<'_, Arc<SharedState>>) -> Result<usize, String> {
-    state.cancel_flag.store(true, Ordering::Relaxed);
+    state.cancel_active_turn().await;
+    let active_pid = proc_registry::take_active_foreground();
+    if active_pid != 0 {
+        crate::tools::kill_pid_tree(active_pid);
+    }
     let mut jobs = state.bg_jobs.lock().await;
     let stopped = jobs.len();
     for mut j in jobs.drain(..) {
@@ -1125,6 +1552,7 @@ async fn clear_chat(state: tauri::State<'_, Arc<SharedState>>) -> Result<usize, 
     sess.session_tokens = 0;
     sess.last_metrics = json!({});
     sess.session_changed_files.clear();
+    state.inject_queue.lock().await.clear();
     Ok(stopped)
 }
 
@@ -1158,18 +1586,48 @@ async fn send_chat(
         }
     }
     let raw_rounds = state.settings.lock().await.max_tool_rounds;
-    let max_rounds = if raw_rounds == 0 || raw_rounds <= 50 { 500 } else { raw_rounds.min(500) };
+    let max_rounds = permissions::normalize_max_tool_rounds(raw_rounds);
+    // Reject duplicate concurrent sends and allocate the per-turn cancel token
+    // BEFORE spawning so stop_chat immediately after send_chat can never race.
+    {
+        let sess = state.session.lock().await;
+        if sess.busy {
+            return Err("Generation already in progress.".into());
+        }
+    }
+    let cancel_handle = state.begin_turn_cancel().await;
     tokio::spawn(async move {
-        if let Err(err) = run_chat_turn(app.clone(), &shared, message, att, max_rounds).await {
+        let turn_id = cancel_handle.id;
+        if let Err(err) = run_chat_turn(app.clone(), &shared, message, att, max_rounds, cancel_handle).await {
             let _ = app.emit("chat:error", json!({ "message": err }));
         }
+        shared.clear_turn_cancel(turn_id).await;
     });
     Ok(())
 }
 
 #[tauri::command]
-async fn stop_chat(state: tauri::State<'_, Arc<SharedState>>) -> Result<(), String> {
-    state.cancel_flag.store(true, Ordering::Relaxed);
+async fn stop_chat(
+    app: AppHandle,
+    state: tauri::State<'_, Arc<SharedState>>,
+) -> Result<(), String> {
+    state.cancel_active_turn().await;
+    // Drain any undelivered steering messages so they cannot leak into the next turn.
+    let undelivered: Vec<Value> = {
+        let mut q = state.inject_queue.lock().await;
+        q.drain(..)
+            .map(|m| json!({ "id": m.id, "text": m.display_text }))
+            .collect()
+    };
+    if !undelivered.is_empty() {
+        let _ = app.emit("chat:steer_cancelled", json!({ "items": undelivered }));
+    }
+    // Kill a foreground tool child that is still running so "stop" is
+    // immediate instead of waiting for the tool to finish or time out.
+    let active_pid = proc_registry::take_active_foreground();
+    if active_pid != 0 {
+        crate::tools::kill_pid_tree(active_pid);
+    }
     let mut pending = state.pending_confirms.lock().await;
     for (_, tx) in pending.drain() {
         let _ = tx.send(false);
@@ -1263,16 +1721,7 @@ async fn save_system_prompt_config(
     }))
 }
 
-#[tauri::command]
-async fn read_preview_file(
-    state: tauri::State<'_, Arc<SharedState>>,
-    rel_path: String,
-) -> Result<Value, String> {
-    let (workdir, allow_outside) = {
-        let sess = state.session.lock().await;
-        (sess.workdir.clone(), sess.allow_outside)
-    };
-    let resolved = crate::tools::resolve_safe_path(&workdir, &rel_path, allow_outside)?;
+fn read_preview_at(resolved: std::path::PathBuf) -> Result<Value, String> {
     let size = std::fs::metadata(&resolved).map(|m| m.len()).unwrap_or(0);
     let ext = resolved
         .extension()
@@ -1319,6 +1768,136 @@ async fn read_preview_file(
 }
 
 #[tauri::command]
+async fn read_preview_file(
+    state: tauri::State<'_, Arc<SharedState>>,
+    rel_path: String,
+) -> Result<Value, String> {
+    let (workdir, allow_outside) = {
+        let sess = state.session.lock().await;
+        (sess.workdir.clone(), sess.allow_outside)
+    };
+    let resolved = crate::tools::resolve_safe_path(&workdir, &rel_path, allow_outside)?;
+    read_preview_at(resolved)
+}
+
+// Read-only preview for files outside the workspace (referenced by absolute
+// path from chat:preview events). No writes; user explicitly opened the file.
+#[tauri::command]
+async fn read_preview_file_abs(path: String) -> Result<Value, String> {
+    let resolved = std::path::PathBuf::from(path.trim());
+    if !resolved.is_file() {
+        return Err(format!("File not found: {}", resolved.display()));
+    }
+    read_preview_at(resolved)
+}
+
+#[tauri::command]
+async fn browser_ui_action(
+    app: AppHandle,
+    state: tauri::State<'_, Arc<SharedState>>,
+    tool: String,
+    args: Value,
+) -> Result<Value, String> {
+    let allowed = matches!(
+        tool.as_str(),
+        "browser_open"
+            | "browser_snapshot"
+            | "browser_click"
+            | "browser_hover"
+            | "browser_type"
+            | "browser_press"
+            | "browser_scroll"
+            | "browser_set_viewport"
+            | "browser_set_mode"
+            | "browser_demo"
+    );
+    if !allowed {
+        return Err(format!("Unsupported browser UI action: {tool}"));
+    }
+    if tool == "browser_open" {
+        if let Some(u) = args.get("url").and_then(|v| v.as_str()).map(|s| s.trim()) {
+            if u.contains("://") {
+                match crate::permissions::classify_url(u) {
+                    crate::permissions::UrlClass::InvalidScheme => {
+                        return Err("仅允许 http://、https:// 或工作区相对 .html 路径".into());
+                    }
+                    crate::permissions::UrlClass::MetadataBlocked => {
+                        return Err("已拦截云元数据或链路本地地址访问".into());
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    let workdir = {
+        let sess = state.session.lock().await;
+        sess.workdir.clone()
+    };
+    let app_ev = app.clone();
+    let tool_c = tool.clone();
+    let mut br = state.browser.lock().await;
+    let mut res = tokio::task::block_in_place(|| {
+        br.call_with_events(&tool_c, &args, &workdir, |ev| {
+            if let Some(frame) = ev.get("frame").and_then(|v| v.as_str()) {
+                let _ = app_ev.emit("chat:browser_frame", json!({
+                    "tool": ev.get("tool").and_then(|v| v.as_str()).unwrap_or(&tool_c),
+                    "url": ev.get("url").and_then(|v| v.as_str()).unwrap_or(""),
+                    "title": ev.get("title").and_then(|v| v.as_str()).unwrap_or(""),
+                    "action": ev.get("action").and_then(|v| v.as_str()).unwrap_or(""),
+                    "cursor": ev.get("cursor").cloned().unwrap_or(Value::Null),
+                    "viewport": ev.get("viewport").cloned().unwrap_or(Value::Null),
+                    "headed": ev.get("headed").and_then(|v| v.as_bool()).unwrap_or(false),
+                    "frame": frame,
+                    "is_browser": true,
+                }));
+            }
+        })
+    });
+    if let Some(frame) = res.get("frame").and_then(|v| v.as_str()).map(|s| s.to_string()) {
+        let url = res.pointer("/snapshot/url").or_else(|| res.pointer("/audit/url")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let title = res.pointer("/snapshot/title").or_else(|| res.pointer("/audit/title")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let _ = app.emit("chat:browser_frame", json!({
+            "tool": tool,
+            "url": url,
+            "title": title,
+            "action": res.get("action").and_then(|v| v.as_str()).unwrap_or(""),
+            "cursor": res.get("cursor").cloned().unwrap_or(Value::Null),
+            "viewport": res.get("viewport").or_else(|| res.pointer("/snapshot/viewport")).cloned().unwrap_or(Value::Null),
+            "headed": res.get("headed").and_then(|v| v.as_bool()).unwrap_or(false),
+            "frame": frame,
+            "is_browser": true,
+        }));
+    }
+    if let Some(obj) = res.as_object_mut() {
+        obj.remove("frame");
+    }
+    Ok(res)
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::read_preview_at;
+
+    #[test]
+    fn read_preview_text_file() {
+        let dir = std::env::temp_dir().join("strata_preview_test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("sample.txt");
+        std::fs::write(&f, "hello outside workspace").unwrap();
+        let v = read_preview_at(f.clone()).unwrap();
+        assert_eq!(v["kind"], "text");
+        assert_eq!(v["content"], "hello outside workspace");
+        std::fs::remove_file(&f).ok();
+    }
+
+    #[test]
+    fn read_preview_missing_file_errors() {
+        let v = read_preview_at(std::path::PathBuf::from("Z:\\nope\\missing.txt"));
+        assert!(v.is_err());
+    }
+}
+
+#[tauri::command]
 async fn get_monitor_snapshot(
     state: tauri::State<'_, Arc<SharedState>>,
     all_requests: Option<bool>,
@@ -1337,13 +1916,78 @@ async fn get_app_settings(state: tauri::State<'_, Arc<SharedState>>) -> Result<A
 }
 
 #[tauri::command]
+async fn set_context_conv(conv_id: String) -> Result<(), String> {
+    crate::context::set_current_conv(conv_id);
+    Ok(())
+}
+
+#[tauri::command]
+async fn get_context_dashboard(state: tauri::State<'_, Arc<SharedState>>) -> Result<Value, String> {
+    Ok(crate::context::build_dashboard(&state).await)
+}
+
+#[tauri::command]
+async fn get_context_insights(days: Option<u32>) -> Result<Value, String> {
+    Ok(crate::context::build_insights(days.unwrap_or(7)))
+}
+
+#[tauri::command]
+async fn check_app_update(
+    app: AppHandle,
+    state: tauri::State<'_, Arc<SharedState>>,
+) -> Result<updater::UpdateInfo, String> {
+    let endpoint = state.settings.lock().await.update_channel_url.clone();
+    updater::check_update(&app, Some(endpoint.as_str())).await
+}
+
+#[tauri::command]
+async fn install_app_update(
+    app: AppHandle,
+    state: tauri::State<'_, Arc<SharedState>>,
+) -> Result<(), String> {
+    let endpoint = state.settings.lock().await.update_channel_url.clone();
+    updater::download_and_install_update(&app, state.inner(), Some(endpoint.as_str())).await
+}
+
+pub async fn cleanup_before_exit(state: &SharedState) {
+    {
+        let mut rt = state.runtime.lock().await;
+        rt.stop_server();
+    }
+    {
+        let mut br = state.browser.lock().await;
+        br.stop();
+    }
+    {
+        let mut jobs = state.bg_jobs.lock().await;
+        for mut j in jobs.drain(..) {
+            crate::tools::kill_pid_tree(j.pid);
+            let _ = j.child.kill();
+            let _ = j.child.wait();
+        }
+    }
+    {
+        let mut mgr = state.mcp.lock().await;
+        mgr.shutdown_all().await;
+    }
+    {
+        let srv = state.serving.lock().await;
+        srv.shutdown_notify.notify_waiters();
+    }
+    proc_registry::clear_all();
+}
+
+#[tauri::command]
 async fn save_app_settings(
     app: AppHandle,
     state: tauri::State<'_, Arc<SharedState>>,
     mut settings: AppSettings,
 ) -> Result<AppSettings, String> {
     settings.language = "zh-CN".into();
-    settings.max_tool_rounds = 0;
+    settings.max_tool_rounds = permissions::normalize_max_tool_rounds(settings.max_tool_rounds);
+    settings.auto_compact_mode = normalize_auto_compact_mode(&settings.auto_compact_mode);
+    settings.normalize_cloud();
+    settings.compact_threshold_pct = settings.compact_threshold_pct.clamp(50, 95);
     settings.reading_font_size = settings.reading_font_size.clamp(12, 22);
     settings.ui_scale = settings.ui_scale.clamp(85, 140);
     if settings.workspace_layout != "knowledge" {
@@ -1356,6 +2000,16 @@ async fn save_app_settings(
         .minimize_to_tray_flag
         .store(settings.minimize_to_tray, Ordering::Relaxed);
     *state.settings.lock().await = settings.clone();
+    {
+        let mut rt = state.runtime.lock().await;
+        rt.cloud = settings.cloud_runtime();
+    }
+    {
+        let mut sess = state.session.lock().await;
+        if settings.cloud_enabled && !settings.cloud_model.trim().is_empty() {
+            sess.model_name = settings.cloud_model.trim().to_string();
+        }
+    }
     {
         let mut sess = state.session.lock().await;
         let full = build_system_prompt(
@@ -1370,6 +2024,51 @@ async fn save_app_settings(
         }
     }
     Ok(settings)
+}
+
+#[tauri::command]
+async fn test_cloud_connection(base_url: String, api_key: String) -> Result<Value, String> {
+    let base = base_url.trim().trim_end_matches('/');
+    if base.is_empty() {
+        return Err("API 地址不能为空".into());
+    }
+    if !(base.starts_with("http://") || base.starts_with("https://")) {
+        return Err("API 地址必须以 http:// 或 https:// 开头".into());
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|e| format!("HTTP 客户端错误: {e}"))?;
+    let mut req = client.get(crate::runtime::api_url(base, "/v1/models"));
+    let key = api_key.trim();
+    if !key.is_empty() {
+        req = req.header("Authorization", format!("Bearer {key}"));
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("连接失败: {e}（请检查地址、网络或防火墙）"))?;
+    let status = resp.status();
+    if !status.is_success() {
+        let text = resp.text().await.unwrap_or_default();
+        let snippet: String = text.chars().take(200).collect();
+        return Err(format!("服务返回 HTTP {status}: {snippet}"));
+    }
+    let parsed: Value = resp.json().await.map_err(|e| format!("响应解析失败: {e}"))?;
+    let models: Vec<String> = parsed
+        .get("data")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|m| m.get("id").and_then(|v| v.as_str()).map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(json!({
+        "ok": true,
+        "count": models.len(),
+        "models": models.into_iter().take(20).collect::<Vec<_>>(),
+    }))
 }
 
 #[tauri::command]
@@ -1520,7 +2219,7 @@ async fn save_conversations(list: Value) -> Result<(), String> {
         std::fs::create_dir_all(parent).map_err(|e| format!("Create data dir failed: {e}"))?;
     }
     let pretty = serde_json::to_string_pretty(&list).map_err(|e| format!("Serialize conversations failed: {e}"))?;
-    std::fs::write(&path, pretty).map_err(|e| format!("Write conversations failed: {e}"))?;
+    crate::tools::atomic_write_string(&path, &pretty).map_err(|e| format!("Write conversations failed: {e}"))?;
     Ok(())
 }
 
@@ -1666,8 +2365,17 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(shared)
         .setup(|app| {
+            // Sweep orphans from a previous session that crashed or was
+            // force-killed (RunEvent::Exit cleanup never ran for those).
+            {
+                let killed = proc_registry::sweep_stale();
+                if killed > 0 {
+                    eprintln!("proc_registry: swept {killed} orphaned process(es) from a previous session");
+                }
+            }
             let state = app.state::<Arc<SharedState>>();
             let init_theme = load_app_settings().theme;
             apply_window_theme(app.handle(), &init_theme);
@@ -1745,8 +2453,11 @@ pub fn run() {
             set_confirm_mutations,
             set_model_profile,
             set_reasoning_effort,
+            inject_message,
             set_permission_mode,
             read_attachment_preview,
+            read_background_image,
+            load_background_persisted,
             sync_conversation,
             list_workspace_files,
             list_workspace_entries,
@@ -1772,9 +2483,15 @@ pub fn run() {
             save_system_prompt_config,
             save_builtin_prompt_config,
             read_preview_file,
+            read_preview_file_abs,
+            browser_ui_action,
             get_monitor_snapshot,
+            set_context_conv,
+            get_context_dashboard,
+            get_context_insights,
             get_app_settings,
             save_app_settings,
+            test_cloud_connection,
             set_window_theme,
             open_in_explorer,
             open_file_external,
@@ -1792,38 +2509,15 @@ pub fn run() {
             create_plugin_template,
             import_plugin_archive,
             get_log_tail,
+            check_app_update,
+            install_app_update,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Strata Desktop Lite");
 
     app.run(move |_handle, event| {
         if let RunEvent::Exit = event {
-            tauri::async_runtime::block_on(async {
-                {
-                    let mut rt = app_state.runtime.lock().await;
-                    rt.stop_server();
-                }
-                {
-                    let mut br = app_state.browser.lock().await;
-                    br.stop();
-                }
-                {
-                    let mut jobs = app_state.bg_jobs.lock().await;
-                    for mut j in jobs.drain(..) {
-                        crate::tools::kill_pid_tree(j.pid);
-                        let _ = j.child.kill();
-                        let _ = j.child.wait();
-                    }
-                }
-                {
-                    let mut mgr = app_state.mcp.lock().await;
-                    mgr.shutdown_all().await;
-                }
-                {
-                    let srv = app_state.serving.lock().await;
-                    srv.shutdown_notify.notify_waiters();
-                }
-            });
+            tauri::async_runtime::block_on(cleanup_before_exit(&app_state));
         }
     });
 }

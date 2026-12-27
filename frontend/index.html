@@ -16,6 +16,7 @@
 </script>
 </head>
 <body>
+<div class="bg-layer" id="bg-layer" hidden></div>
 <div class="app-shell" id="app-shell">
   <!-- Left Sidebar -->
   <aside class="st-sidebar" id="st-sidebar">
@@ -130,6 +131,13 @@
           </svg>
           <span>监控与日志</span>
         </button>
+        <button class="sb-nav-item" data-tab="context" type="button">
+          <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6">
+            <circle cx="10" cy="10" r="7.5"/>
+            <path d="M10 2.5V10l5.3 5.3"/>
+          </svg>
+          <span>上下文</span>
+        </button>
         <button class="sb-nav-item eng-only" data-tab="serving" type="button">
           <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6">
             <path d="M8.5 11.5a3.5 3.5 0 0 0 5 0l2.3-2.3a3.5 3.5 0 0 0-5-5L9.5 5.5"/>
@@ -143,6 +151,7 @@
             <path d="M10 2.5v2M10 15.5v2M3.6 6.2l1.7 1M14.7 12.8l1.7 1M3.6 13.8l1.7-1M14.7 7.2l1.7-1"/>
           </svg>
           <span>设置</span>
+          <span class="nav-dot" id="settings-update-dot" hidden title="发现新版本"></span>
         </button>
       </nav>
     </div>
@@ -166,7 +175,6 @@
       </div>
 
       <div class="st-topbar__right">
-        <button class="layout-pill-btn" id="layout-mode-btn" type="button" title="切换工作模式：软件工程 / 知识工作">🛠 软件工程</button>
         <div class="topbar-perf" id="topbar-perf" title="生成速度 · Prefill 速度 | 上下文占用 / 总上限">
           <span id="top-perf-speed">0.0 tok/s · 0 ppts</span>
           <span class="topbar-perf__sep">|</span>
@@ -370,6 +378,7 @@
                   <button class="icon-btn icon-btn--xs" id="quote-clear-btn" type="button" title="取消引用">×</button>
                 </div>
                 <div class="approval-dock" id="approval-dock" hidden></div>
+                <div class="staging-dock" id="staging-dock" hidden></div>
                 <form class="composer" id="composer">
                   <div class="attachments-row" id="attachments-row" hidden></div>
                   <textarea id="prompt-input" rows="1" placeholder="输入指令或问题（/ 呼出命令，Ctrl+Shift+A 添加文件，Enter 发送）…"></textarea>
@@ -507,6 +516,12 @@
 
             <!-- Fig 8: Browser / Live Preview -->
             <div class="dock-pane dock-pane--preview" id="dock-pane-preview" hidden>
+              <form class="browser-toolbar" id="browser-toolbar" hidden>
+                <input class="browser-toolbar__url" id="browser-url-input" type="text" placeholder="输入 http(s) URL 或工作区 .html 路径回车打开…" autocomplete="off">
+                <button class="st-btn st-btn--xs" id="browser-go-btn" type="submit" title="打开网址">前往</button>
+                <button class="st-btn st-btn--xs" id="browser-demo-btn" type="button" title="打开鼠标演示页并演示真实光标点击">演示</button>
+                <button class="st-btn st-btn--xs" id="browser-headed-btn" type="button" title="切换独立可视化窗口 / 内嵌实时镜像">独立窗口</button>
+              </form>
               <div class="preview-drawer__url" id="preview-drawer-url">-</div>
               <div class="preview-drawer__body" id="preview-drawer-body"></div>
             </div>
@@ -581,6 +596,10 @@
             </div>
 
             <div id="cfg-form" class="cfg-groups">
+              <div class="engine-mode-banner" id="cfg-engine-banner">
+                <span>当前引擎：<strong id="cfg-engine-label">Strata</strong> <em class="mode-tag mode-tag--mtp" id="cfg-engine-tag">原生 Strata</em></span>
+                <span class="muted" id="cfg-engine-hint">下方参数表单已自动匹配当前配置文件所属引擎。</span>
+              </div>
               <!-- Group 1: Context, VRAM & Expert Cache -->
               <details class="cfg-group" open>
                 <summary class="cfg-group__summary">
@@ -588,7 +607,7 @@
                   <span class="muted">控制 KV 精度、最大上下文窗口、GPU 专家槽位及显存留白</span>
                 </summary>
                 <div class="form-grid cfg-group__body">
-                  <label class="form-field" data-psearch="kv 缓存量化 q4_0 k8v4 int8 显存">
+                  <label class="form-field" data-engine-group="strata" data-psearch="kv 缓存量化 q4_0 k8v4 int8 显存">
                     <span>KV 缓存量化 <code>--kv</code></span>
                     <select class="st-input" id="k-kv">
                       <option value="q4_0">q4_0（最省显存，256K 长上下文更稳定）</option>
@@ -599,13 +618,25 @@
                     <small class="field-hint">控制上下文 Key/Value 缓存的数据精度；显存 ≤12GB 跑长对话推荐 q4_0。</small>
                   </label>
 
-                  <label class="form-field" data-psearch="max-context 最大上下文 长度 262144">
-                    <span>最大上下文长度 <code>--max-context</code></span>
-                    <input class="st-input" id="k-max-context" type="text" placeholder="262144">
-                    <small class="field-hint">模型单会话最大可容纳的总词元数（如 131072 或 262144）；调低可省显存。</small>
+                  <label class="form-field" data-engine-group="polystrata" hidden data-psearch="kv 缓存量化 q8_0 f16 int8 fp8 polystrata kvmem">
+                    <span>KV 缓存量化 <em class="mode-tag mode-tag--poly">PolyStrata</em> <code>--kv</code></span>
+                    <select class="st-input" id="p-kv">
+                      <option value="q8_0">q8_0（KVMem 推荐，精度与显存均衡）</option>
+                      <option value="f16">f16（无损精度，显存占用翻倍）</option>
+                      <option value="int8">int8</option>
+                      <option value="int8k">int8k</option>
+                      <option value="fp8">fp8</option>
+                    </select>
+                    <small class="field-hint">KVMem 不支持 q4_0；8GB 显存 384K 上下文实测推荐 <code>q8_0</code>。</small>
                   </label>
 
-                  <label class="form-field" data-psearch="expert-cache gpu 专家缓存槽位 moe vram">
+                  <label class="form-field" data-psearch="max-context 最大上下文 长度 262144 393216">
+                    <span>最大上下文长度 <code>--max-context</code></span>
+                    <input class="st-input" id="k-max-context" type="text" placeholder="262144">
+                    <small class="field-hint">模型单会话最大可容纳的总词元数（如 262144 或 393216=384K）；Qwen4 原生支持 1M 无需 YaRN。</small>
+                  </label>
+
+                  <label class="form-field" data-engine-group="strata" data-psearch="expert-cache gpu 专家缓存槽位 moe vram">
                     <span>GPU 专家缓存槽位 <code>--expert-cache</code></span>
                     <input class="st-input" id="k-expert-cache" type="text" placeholder="960">
                     <small class="field-hint">常驻显存中的 MoE 专家槽位数；越大命中率越高但越占显存。</small>
@@ -613,29 +644,80 @@
 
                   <label class="form-field" data-psearch="vram-reserve-mib 显存保留 其他程序 溢出口">
                     <span>为其他程序预留显存 MiB <code>--vram-reserve-mib</code></span>
-                    <input class="st-input" id="k-vram-reserve-mib" type="text" placeholder="引擎默认 700，如 128 / 960">
-                    <small class="field-hint">强制给系统桌面/浏览器留出的显存余量；若显存爆满掉速可调高到 700~1024。</small>
+                    <input class="st-input" id="k-vram-reserve-mib" type="text" placeholder="PolyStrata 默认 256 / Strata 默认 700">
+                    <small class="field-hint">强制给系统桌面/浏览器留出的显存余量；接显示器如卡顿可调到 384~700。</small>
                   </label>
 
-                  <label class="form-field" data-psearch="conversation-cache-mib 多轮对话缓存 复用 检查点">
+                  <label class="form-field" data-engine-group="polystrata" hidden data-psearch="kvmem-budget 预算 16384 32768 kvmem">
+                    <span>KVMem 活跃预算 <em class="mode-tag mode-tag--poly">PolyStrata</em> <code>--kvmem-budget</code></span>
+                    <input class="st-input" id="p-kvmem-budget" type="text" placeholder="16384">
+                    <small class="field-hint">显存中活跃 KV 预算（token）；实测 <code>16384</code> 均衡最佳，降到 <code>8192</code> 会让 32K Prefill 腰斩。</small>
+                  </label>
+
+                  <label class="form-field" data-engine-group="polystrata" hidden data-psearch="kvmem-gen-reserve 生成预留 2048 kvmem">
+                    <span>KVMem 生成预留 <em class="mode-tag mode-tag--poly">PolyStrata</em> <code>--kvmem-gen-reserve</code></span>
+                    <input class="st-input" id="p-kvmem-reserve" type="text" placeholder="2048">
+                    <small class="field-hint">留给 decode 阶段增长的 KV 预留 token；搭配 Budget 16384 推荐 <code>2048</code>。</small>
+                  </label>
+
+                  <label class="form-field" data-engine-group="polystrata" hidden data-psearch="kvmem-host-mib 主机内存 缓存 12288 kvmem">
+                    <span>KVMem 主机内存池 MiB <em class="mode-tag mode-tag--poly">PolyStrata</em> <code>--kvmem-host-mib</code></span>
+                    <input class="st-input" id="p-kvmem-host-mib" type="text" placeholder="12288">
+                    <small class="field-hint">CPU 侧存放被换出 KV 页的内存额度（32GB 机器默认 <code>12288</code>）。</small>
+                  </label>
+
+                  <label class="form-field" data-engine-group="polystrata" hidden data-psearch="kvmem-block-tokens 分块 32 64 kvmem">
+                    <span>KVMem 分块大小 <em class="mode-tag mode-tag--poly">PolyStrata</em> <code>--kvmem-block-tokens</code></span>
+                    <select class="st-input" id="p-kvmem-block">
+                      <option value="32">32（默认，实测更稳更快）</option>
+                      <option value="64">64（实测略慢于 32）</option>
+                    </select>
+                    <small class="field-hint">KVMem 换页粒度 token 数；推荐保持默认 <code>32</code>。</small>
+                  </label>
+
+                  <label class="form-field" data-engine-group="polystrata" hidden data-psearch="ram-experts-mib 内存专家池 -1">
+                    <span>RAM 专家上限 MiB <em class="mode-tag mode-tag--poly">PolyStrata</em> <code>--ram-experts-mib</code></span>
+                    <input class="st-input" id="p-ram-experts-mib" type="text" placeholder="-1（自动全部）">
+                    <small class="field-hint">保持 <code>-1</code> 交由系统自动管理。</small>
+                  </label>
+
+                  <label class="form-field" data-engine-group="polystrata" hidden data-psearch="kvmem-sessions 会话复用 4">
+                    <span>保留会话槽位数 <em class="mode-tag mode-tag--poly">PolyStrata</em> <code>--kvmem-sessions</code></span>
+                    <input class="st-input" id="p-kvmem-sessions" type="text" placeholder="4">
+                    <small class="field-hint">允许保留历史复用状态的最大会话数（1~16）。</small>
+                  </label>
+
+                  <div class="form-field form-field--toggles" data-engine-group="polystrata" hidden data-psearch="kvmem-history-reuse kvmem-sample-thinking 复用 思考采样">
+                    <span>KVMem 内存行为开关 <em class="mode-tag mode-tag--poly">PolyStrata</em></span>
+                    <label class="toggle-row">
+                      <input type="checkbox" id="p-kvmem-reuse">
+                      <span>复用多轮相同前缀 <code>--kvmem-history-reuse</code></span>
+                    </label>
+                    <label class="toggle-row">
+                      <input type="checkbox" id="p-kvmem-sample-think">
+                      <span>思考期内采样注意力反馈 <code>--kvmem-sample-thinking</code></span>
+                    </label>
+                  </div>
+
+                  <label class="form-field" data-engine-group="strata" data-psearch="conversation-cache-mib 多轮对话缓存 复用 检查点">
                     <span>多轮对话缓存 MiB <code>--conversation-cache-mib</code></span>
                     <input class="st-input" id="k-conv-cache" type="text" placeholder="4096">
                     <small class="field-hint">保留多轮历史对话检查点的内存/磁盘额度，避免回溯时重复预填充。</small>
                   </label>
 
-                  <label class="form-field" data-psearch="conversation-cache-min-tokens 最小保存长度 1024">
+                  <label class="form-field" data-engine-group="strata" data-psearch="conversation-cache-min-tokens 最小保存长度 1024">
                     <span>对话缓存最小起始词元 <code>--conversation-cache-min-tokens</code></span>
                     <input class="st-input" id="k-conv-min-tokens" type="text" placeholder="默认 1024，0 为全部保留">
                     <small class="field-hint">达到多少 token 以上才存入对话缓存槽位（默认 1024），减少极短问答占槽。</small>
                   </label>
 
-                  <label class="form-field" data-psearch="kv-resident 常驻 kv 长度 弹性">
+                  <label class="form-field" data-engine-group="strata" data-psearch="kv-resident 常驻 kv 长度 弹性">
                     <span>常驻 KV 长度 <code>--kv-resident</code></span>
                     <input class="st-input" id="k-kv-resident" type="text" placeholder="留空表示由弹性 KV 自动分配">
                     <small class="field-hint">长期锁定在显存里的 KV 长度（如 16384）；留空则完全交由弹性策略调配。</small>
                   </label>
 
-                  <div class="form-field form-field--toggles" data-psearch="kv-grow expert-cache-per-layer prompt-cache-spread vram_elastic 弹性">
+                  <div class="form-field form-field--toggles" data-engine-group="strata" data-psearch="kv-grow expert-cache-per-layer prompt-cache-spread vram_elastic 弹性">
                     <span>内存与缓存行为开关</span>
                     <label class="toggle-row">
                       <input type="checkbox" id="k-kv-grow">
@@ -661,10 +743,110 @@
               <details class="cfg-group" open>
                 <summary class="cfg-group__summary">
                   <span>二、性能加速、草稿投机与 CPU 线程</span>
-                  <span class="muted">管理 MTP/DFlash2 投机解码、预填充批大小与核心绑定</span>
+                  <span class="muted" id="cfg-grp2-sub">管理 MTP/DFlash2 投机解码、预填充批大小与核心绑定</span>
                 </summary>
                 <div class="form-grid cfg-group__body">
-                  <label class="form-field" data-psearch="drafting mtp dflash2 草稿 投机加速">
+                  <!-- PolyStrata-specific Group 2 controls -->
+                  <div class="poly-preset-bar" data-engine-group="polystrata" hidden>
+                    <span><strong>一键实测预设：</strong></span>
+                    <button class="st-btn st-btn--xs" type="button" data-poly-preset="mtp1">MTP-1 无损 384K 推荐</button>
+                    <button class="st-btn st-btn--xs" type="button" data-poly-preset="dmtp7">DMTP w=7 无损（短对话）</button>
+                    <button class="st-btn st-btn--xs" type="button" data-poly-preset="ts6">轻度近似 --tail-skip 6</button>
+                    <button class="st-btn st-btn--xs" type="button" data-poly-preset="def0">极限近似 --defer-rank 0</button>
+                    <span class="muted">（仅填表单，点右上“保存配置”生效）</span>
+                  </div>
+
+                  <label class="form-field" data-engine-group="polystrata" hidden data-psearch="polystrata draft mtp dmtp 草稿投机">
+                    <span>PolyStrata 草稿模式 <em class="mode-tag mode-tag--poly">PolyStrata</em></span>
+                    <select class="st-input" id="p-draft-mode">
+                      <option value="mtp">mtp（内置 MTP，32K 长上下文实测最快 64.06 tok/s）</option>
+                      <option value="dmtp">dmtp（Piggy12 DMTP，短对话实测 57.07 tok/s，占 ~530 MiB 显存）</option>
+                      <option value="off">off（关闭草稿投机）</option>
+                    </select>
+                    <small class="field-hint">8GB 显存长对话优先 <code>mtp + window=2</code>；短文本/强推理可选 <code>dmtp + window=7</code>。</small>
+                  </label>
+
+                  <label class="form-field" data-engine-group="polystrata" hidden data-psearch="window 投机窗口 mtp dmtp 2 7">
+                    <span>投机窗口长度 <em class="mode-tag mode-tag--poly">PolyStrata</em> <code>--window</code></span>
+                    <input class="st-input" id="p-window" type="number" min="1" max="8" placeholder="2">
+                    <small class="field-hint">窗口 = 草稿数 + 1：MTP-1 填 <code>2</code>（推荐），MTP-3 填 <code>4</code>，DMTP-6 填 <code>7</code>。</small>
+                  </label>
+
+                  <label class="form-field" data-engine-group="polystrata" hidden data-psearch="prompt-batch prefill 批处理 512">
+                    <span>Prefill 批大小 <em class="mode-tag mode-tag--poly">PolyStrata</em> <code>--prompt-batch</code></span>
+                    <input class="st-input" id="p-prompt-batch" type="text" placeholder="512">
+                    <small class="field-hint">提示词分块大小，Speed 16K/2K 搭配推荐 <code>512</code>。</small>
+                  </label>
+
+                  <label class="form-field" data-engine-group="polystrata" hidden data-psearch="threads cpu 线程 14">
+                    <span>CPU 计算线程数 <em class="mode-tag mode-tag--poly">PolyStrata</em> <code>--threads</code></span>
+                    <input class="st-input" id="p-threads" type="number" min="1" max="128" placeholder="14">
+                    <small class="field-hint">i5-13600KF 实测物理核数 <code>14</code> 最优（默认 9 明显偏慢，16 会回落）。</small>
+                  </label>
+
+                  <label class="form-field" data-engine-group="polystrata" hidden data-psearch="expert-swaps 专家换入 128">
+                    <span>专家动态换入上限 <em class="mode-tag mode-tag--poly">PolyStrata</em> <code>--expert-swaps</code></span>
+                    <input class="st-input" id="p-expert-swaps" type="number" min="0" max="512" placeholder="128">
+                    <small class="field-hint">实测 <code>128</code>（默认自动约 31）明显提升命中率。</small>
+                  </label>
+
+                  <label class="form-field form-field--wide" data-engine-group="polystrata" hidden data-psearch="expert-profile 专家热力画像 bin">
+                    <span>专家热点画像路径 <em class="mode-tag mode-tag--poly">PolyStrata</em> <code>--expert-profile</code></span>
+                    <input class="st-input" id="p-expert-profile" type="text" placeholder="E:\Strata\Models\qwen4-35b-a3b\expert-profile-learned.bin">
+                    <small class="field-hint">实测 <code>expert-profile-learned.bin</code> 命中率优于 <code>40x256.bin</code>。</small>
+                  </label>
+
+                  <div class="form-field form-field--toggles" data-engine-group="polystrata" hidden data-psearch="elastic-experts 弹性专家">
+                    <span>专家池开关 <em class="mode-tag mode-tag--poly">PolyStrata</em></span>
+                    <label class="toggle-row">
+                      <input type="checkbox" id="p-elastic-experts">
+                      <span>借用空闲 prompt 工作区存热专家 <code>--elastic-experts</code></span>
+                    </label>
+                  </div>
+
+                  <label class="form-field" data-engine-group="polystrata" data-poly-draft="dmtp" hidden data-psearch="dmtp 目录 safetensors">
+                    <span>DMTP 目录 <em class="mode-tag mode-tag--poly">DMTP</em> <code>--dmtp</code></span>
+                    <input class="st-input" id="p-dmtp-dir" type="text" placeholder="E:\Strata\Models\qwen4-35b-a3b\dmtp">
+                    <small class="field-hint">需包含 <code>config.json</code> 和 <code>model.safetensors</code>。</small>
+                  </label>
+
+                  <label class="form-field" data-engine-group="polystrata" data-poly-draft="dmtp" hidden data-psearch="dmtp-weights q8 bf16 nvfp4 auto">
+                    <span>DMTP 权重精度 <em class="mode-tag mode-tag--poly">DMTP</em> <code>--dmtp-weights</code></span>
+                    <select class="st-input" id="p-dmtp-weights">
+                      <option value="q8">q8（3070 Ti 实测最快，约 530 MiB 显存）</option>
+                      <option value="auto">auto</option>
+                      <option value="bf16">bf16（更占显存，实测较慢）</option>
+                      <option value="nvfp4">nvfp4（仅 sm_120+）</option>
+                    </select>
+                    <small class="field-hint">Ampere（RTX 30 系）请用 <code>q8</code>。</small>
+                  </label>
+
+                  <label class="form-field" data-engine-group="polystrata" data-poly-draft="dmtp" hidden data-psearch="dmtp-full-window 512">
+                    <span>DMTP 全注意力窗口 <em class="mode-tag mode-tag--poly">DMTP</em> <code>--dmtp-full-window</code></span>
+                    <input class="st-input" id="p-dmtp-full-window" type="text" placeholder="512（切勿填 0）">
+                    <small class="field-hint">推荐 <code>512</code>；实测填 <code>0</code> 会崩至 ~34 tok/s。</small>
+                  </label>
+
+                  <label class="form-field" data-engine-group="polystrata" data-poly-draft="dmtp" hidden data-psearch="dmtp-conf-cut 置信度 0.5">
+                    <span>DMTP 置信度截断（可选） <em class="mode-tag mode-tag--poly">DMTP</em> <code>--dmtp-conf-cut</code></span>
+                    <input class="st-input" id="p-dmtp-conf-cut" type="text" placeholder="留空默认（如 0.5）">
+                    <small class="field-hint">留空配合 <code>window=7, fw=512</code> 实测最优。</small>
+                  </label>
+
+                  <label class="form-field" data-engine-group="polystrata" hidden data-psearch="tail-skip 近似 跳过冷门专家 6">
+                    <span>尾部专家跳过（近似） <em class="mode-tag mode-tag--df2">可选提速</em> <code>--tail-skip</code></span>
+                    <input class="st-input" id="p-tail-skip" type="number" min="0" max="16" placeholder="0 或留空 = 无损">
+                    <small class="field-hint">留空/0 为无损；填 <code>6</code> 实测短文本 ~62.8 / 32K ~75.9 tok/s（轻微近似）。</small>
+                  </label>
+
+                  <label class="form-field" data-engine-group="polystrata" hidden data-psearch="defer-rank 近似 异步延后 0 4">
+                    <span>冷门专家延后（近似） <em class="mode-tag mode-tag--df2">可选提速</em> <code>--defer-rank</code></span>
+                    <input class="st-input" id="p-defer-rank" type="text" placeholder="留空 = 无损（如 4 / 0）">
+                    <small class="field-hint">留空为无损；填 <code>0</code> 最快（~69.7–83.1 tok/s），严格 JSON / 工具调用慎用。</small>
+                  </label>
+
+                  <!-- Original Strata-specific Group 2 controls -->
+                  <label class="form-field" data-engine-group="strata" data-psearch="drafting mtp dflash2 草稿 投机加速">
                     <span>草稿投机模式 <code>drafting / mtp</code></span>
                     <select class="st-input" id="k-drafting">
                       <option value="mtp">mtp（启用 MTP 草稿层加速，约占 0.4~1GB 显存）</option>
@@ -675,45 +857,45 @@
                     <small class="field-hint">提前并行猜测后续词元以提升 tok/s；显存严重不足时可改为 off。</small>
                   </label>
 
-                  <label class="form-field" data-psearch="prefill 批处理分块 2048 1024">
+                  <label class="form-field" data-engine-group="strata" data-psearch="prefill 批处理分块 2048 1024">
                     <span>Prefill 批处理分块 <code>--prefill</code></span>
                     <input class="st-input" id="k-prefill" type="text" placeholder="2048">
                     <small class="field-hint">单步读入提示词的分块大小（如 1024/2048）；较大值吞吐高但借用槽位更多。</small>
                   </label>
 
-                  <div class="draft-mode-banner" id="draft-mode-banner"></div>
+                  <div class="draft-mode-banner" data-engine-group="strata" id="draft-mode-banner"></div>
 
-                  <label class="form-field" data-draft-group="mtp" data-psearch="qwen4_mtp_spec spec mtp 草稿步数 预测">
+                  <label class="form-field" data-engine-group="strata" data-draft-group="mtp" data-psearch="qwen4_mtp_spec spec mtp 草稿步数 预测">
                     <span>MTP 预测步数 <em class="mode-tag mode-tag--mtp">MTP 专属</em> <code>--spec / qwen4_mtp_spec</code></span>
                     <input class="st-input" id="k-mtp-spec" type="text" placeholder="默认 3（常用 2~4）">
                     <small class="field-hint">仅在 MTP 模式下生效；每次草稿前瞻生成的候选长度，步数越高理论提速越大但校验开销增加。</small>
                   </label>
 
-                  <label class="form-field" data-draft-group="mtp" data-psearch="spec-min-p mtp 置信度 阈值 0.5">
+                  <label class="form-field" data-engine-group="strata" data-draft-group="mtp" data-psearch="spec-min-p mtp 置信度 阈值 0.5">
                     <span>MTP 置信度阈值 <em class="mode-tag mode-tag--mtp">MTP 专属</em> <code>--spec-min-p</code></span>
                     <input class="st-input" id="k-spec-min-p" type="text" placeholder="默认 0.50">
                     <small class="field-hint">仅对 MTP 生效；仅当分支概率高于此阈值时继续延伸（0~1），减少低命中率浪费。</small>
                   </label>
 
-                  <label class="form-field form-field--wide" data-draft-group="mtp" data-psearch="qwen4_mtp mtp 路径 目录">
+                  <label class="form-field form-field--wide" data-engine-group="strata" data-draft-group="mtp" data-psearch="qwen4_mtp mtp 路径 目录">
                     <span>MTP 草稿层路径 <em class="mode-tag mode-tag--mtp">MTP 专属</em> <code>qwen4_mtp</code></span>
                     <input class="st-input" id="k-qwen4-mtp" type="text" placeholder="例如 E:\Strata\Models\qwen4-35b-a3b\mtp-rt">
                     <small class="field-hint">指向准备好的 MTP 运行时目录；切换为 DFlash2 时会自动忽略该目录但保留此配置。</small>
                   </label>
 
-                  <label class="form-field" data-draft-group="dflash2" data-psearch="dflash2 spec 预测步数 窗口 6">
+                  <label class="form-field" data-engine-group="strata" data-draft-group="dflash2" data-psearch="dflash2 spec 预测步数 窗口 6">
                     <span>DFlash2 预测窗口步数 <em class="mode-tag mode-tag--df2">DFlash2 专属</em> <code>--spec</code></span>
                     <input class="st-input" id="k-df2-spec" type="text" placeholder="留空默认 6（Qwen4 GGUF 推荐 6；.strata 为 5）">
                     <small class="field-hint">DFlash2 每次块级并行草稿的候选长度；不填由引擎按架构自动选最优值（Qwen4 GGUF 默认 6）。</small>
                   </label>
 
-                  <label class="form-field" data-draft-group="dflash2" data-psearch="dflash2 draft-conf 置信度 阈值 0.35">
+                  <label class="form-field" data-engine-group="strata" data-draft-group="dflash2" data-psearch="dflash2 draft-conf 置信度 阈值 0.35">
                     <span>DFlash2 置信度阈值 <em class="mode-tag mode-tag--df2">DFlash2 专属</em> <code>--draft-conf</code></span>
                     <input class="st-input" id="k-df2-conf" type="text" placeholder="留空默认 0.35（0~1，越高越保守）">
                     <small class="field-hint">低于该阈值即截断后续草稿 token；8GB 显卡若因猜错导致读取过多专家，可适当调高到 0.5~0.7。</small>
                   </label>
 
-                  <label class="form-field" data-draft-group="dflash2" data-psearch="dflash2 draft-tap block-input output 采样点">
+                  <label class="form-field" data-engine-group="strata" data-draft-group="dflash2" data-psearch="dflash2 draft-tap block-input output 采样点">
                     <span>DFlash2 特征采样位置 <em class="mode-tag mode-tag--df2">DFlash2 专属</em> <code>--draft-tap</code></span>
                     <select class="st-input" id="k-df2-tap">
                       <option value="">自动（Qwen4 默认 block-input，无需手动指定）</option>
@@ -723,19 +905,19 @@
                     <small class="field-hint">决定草稿模型从主干网络哪一层读取隐状态；Qwen4 系列默认自动使用 block-input。</small>
                   </label>
 
-                  <label class="form-field" data-draft-group="dflash2" data-psearch="dflash2 draft-model 草稿模型 路径 pack">
+                  <label class="form-field" data-engine-group="strata" data-draft-group="dflash2" data-psearch="dflash2 draft-model 草稿模型 路径 pack">
                     <span>DFlash2 草稿包路径（可选） <em class="mode-tag mode-tag--df2">DFlash2 专属</em> <code>--draft-model</code></span>
                     <input class="st-input" id="k-df2-model" type="text" placeholder="留空自动加载 E:\Strata\dflash2\...">
                     <small class="field-hint">一般留空即可，Strata 会自动匹配数据目录下的 qwen4-35b-a3b-dflash2.q4_0-selq4.pack。</small>
                   </label>
 
-                  <label class="form-field" data-psearch="pool-affinity cpu 核心亲和 p-cores">
+                  <label class="form-field" data-engine-group="strata" data-psearch="pool-affinity cpu 核心亲和 p-cores">
                     <span>CPU 核心亲和 <code>--pool-affinity</code></span>
                     <input class="st-input" id="k-affinity" type="text" placeholder="p-cores">
                     <small class="field-hint">CPU 专家计算线程池绑定策略（推荐 p-cores 仅用性能核，或填 all / e-cores）。</small>
                   </label>
 
-                  <label class="form-field" data-psearch="host-core 主机控制线程 绑核 last">
+                  <label class="form-field" data-engine-group="strata" data-psearch="host-core 主机控制线程 绑核 last">
                     <span>主机控制线程位置 <code>--host-core</code></span>
                     <select class="st-input" id="k-host-core">
                       <option value="last">last（放在末尾逻辑核，减少与工人线程抢占）</option>
@@ -745,7 +927,7 @@
                     <small class="field-hint">控制请求调度/显卡提交主线程的核心分配位置。</small>
                   </label>
 
-                  <label class="form-field" data-psearch="q4_loop 循环双步推理">
+                  <label class="form-field" data-engine-group="strata" data-psearch="q4_loop 循环双步推理">
                     <span>Qwen4 循环双步推理 <code>q4_loop</code></span>
                     <select class="st-input" id="k-q4-loop">
                       <option value="off">off（标准单遍前向，速度更快）</option>
@@ -754,7 +936,7 @@
                     <small class="field-hint">仅部分支持 Loop 的 Qwen4 权重生效；开启会降速并自动停用 MTP/DFlash2。</small>
                   </label>
 
-                  <div class="form-field form-field--toggles" data-draft-group="mtp" data-psearch="batchMtp 并发 mtp">
+                  <div class="form-field form-field--toggles" data-engine-group="strata" data-draft-group="mtp" data-psearch="batchMtp 并发 mtp">
                     <span>高并发草稿选项 <em class="mode-tag mode-tag--mtp">MTP 专属</em></span>
                     <label class="toggle-row">
                       <input type="checkbox" id="k-batch-mtp">
@@ -959,7 +1141,7 @@
                 </summary>
                 <div class="cfg-group__body">
                   <p class="muted" style="margin-bottom:10px;line-height:1.55;">
-                    常见变量说明：<code>STRATA_ARENA_PIN_GIB</code> 锁页专家池上限 (GiB)；<code>STRATA_RESIDENT_HEADROOM_GIB</code> 为系统留出的空闲内存安全边界；<code>STRATA_KV_GROW_FLOOR</code> 弹性 KV 最低保留；<code>STRATA_GRAPH_PRIO</code> GPU 流优先级 (1/0)；<code>STRATA_EXPDEC</code> 快速解压内核 (1/0)；<code>STRATA_PREFILL_WARM</code> 预填充预热 (1/0)；<code>STRATA_ROUTE_TAIL_SKIP</code> 尾部路由跳过阈值；<code>STRATA_KVA</code> 长提示词加速 (1/0)。
+                    常见变量说明：<code>STRATA_ARENA_PIN_GIB</code> 锁页专家池上限 (GiB)；<code>STRATA_RESIDENT_HEADROOM_GIB</code> 系统空闲内存安全边界；<code>STRATA_GRAPH_PRIO</code> GPU 流优先级 (1/0)；<code>STRATA_EXPDEC</code> 快速解压内核 (1/0)；<code>STRATA_ROUTE_TAIL_SKIP</code> 尾部路由跳过阈值；PolyStrata 专用：<code>STRATA_POLY_MIRROR</code>（32GB 内存保持 0）、<code>STRATA_FATTN</code> (1)、<code>STRATA_FDEC</code> (1)。
                   </p>
                   <div class="cfg-env-list" id="k-env-list"></div>
                   <div class="row-gap" style="margin-top:8px;">
@@ -1167,6 +1349,7 @@
             <div class="mon-strip__item"><span>启动以来的费用</span><strong id="ms-cost">¥0.00</strong></div>
             <div class="mon-strip__item"><span>GPU 风扇</span><strong id="ms-fan">-</strong></div>
             <div class="mon-strip__item"><span>GPU 频率</span><strong id="ms-clock">-</strong></div>
+            <div class="mon-strip__item"><span>启动以来的磁盘写入</span><strong id="ms-disk-write">0.0 MB</strong></div>
             <div class="mon-strip__item"><span>引擎实时状态</span><strong id="ms-state">未连接</strong></div>
           </div>
 
@@ -1232,6 +1415,41 @@
       </section>
 
       <!-- 6. Serving API Service (Fig 11) -->
+      <section class="view" id="view-context">
+        <header class="view-head">
+          <div>
+            <h2>上下文</h2>
+            <p class="muted" id="ctx-sub">理解 Agent 此刻携带什么，以及它如何走到这一步</p>
+          </div>
+          <div class="view-head__actions">
+            <button class="st-btn" id="ctx-refresh-btn" type="button">刷新</button>
+            <button class="st-btn" data-close-view="chat" type="button">关闭</button>
+          </div>
+        </header>
+        <div class="ctx-tabs" id="ctx-tabs">
+          <button data-ctxtab="overview" class="is-active" type="button">概览 · 洞察</button>
+          <button data-ctxtab="timeline" type="button">时间线</button>
+          <button data-ctxtab="browser" type="button">浏览器</button>
+          <button data-ctxtab="events" type="button">事件</button>
+          <button data-ctxtab="files" type="button">文件活动</button>
+          <button data-ctxtab="commands" type="button">命令执行</button>
+        </div>
+        <div class="ctx-body" id="ctx-body"></div>
+        <div class="ctx-modal" id="ctx-cmd-modal" hidden>
+          <div class="ctx-modal__backdrop" data-ctx-close></div>
+          <div class="ctx-modal__panel">
+            <header>
+              <strong>上下文</strong>
+              <button type="button" data-ctx-close aria-label="关闭">×</button>
+            </header>
+            <div id="ctx-cmd-body"></div>
+            <footer>
+              <button class="st-btn" id="ctx-cmd-open-full" type="button">打开完整面板</button>
+            </footer>
+          </div>
+        </div>
+      </section>
+
       <section class="view" id="view-serving">
         <div class="mon-shell">
           <div class="mon-header">
@@ -1364,6 +1582,7 @@
         </button>
         <button class="settings-nav__item" data-stab="about" type="button">
           <span class="settings-nav__icon">ⓘ</span><span>关于</span>
+          <span class="nav-dot" id="about-update-dot" hidden title="发现新版本"></span>
         </button>
       </nav>
 
@@ -1396,16 +1615,16 @@
                 </div>
               </div>
 
-              <div class="setting-row" data-skeywords="回答生成期间 发送 排队 等待 实时 enter">
+              <div class="setting-row" data-skeywords="回答生成期间 发送 排队 等待 实时 插话 enter">
                 <div class="setting-row__info">
                   <div class="setting-row__title">回答生成期间</div>
-                  <div class="setting-row__hint">助手仍在回答时，你发送消息后按回车会发生什么。</div>
+                  <div class="setting-row__hint">助手仍在工作时，你在输入框按回车发送消息的行为（排队框内均可随时点击“立即发送”打断并调整方向）。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <select class="st-input st-input--ctrl" id="set-while-busy">
-                    <option value="wait">等回答完成</option>
-                    <option value="queue">回答完成后再发送</option>
-                    <option value="interject">发送实时消息</option>
+                    <option value="queue">加入排队框，回答完成后自动发送</option>
+                    <option value="wait">暂存到排队框，等待手动发送</option>
+                    <option value="interject">立即插话并调整当前工作</option>
                   </select>
                 </div>
               </div>
@@ -1545,6 +1764,49 @@
                 </div>
               </div>
 
+              <div class="setting-row" data-skeywords="背景 图片 壁纸 background wallpaper image">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">背景图片</div>
+                  <div class="setting-row__hint">选择本地图片作为软件背景，支持透明度、模糊和填充模式调节。</div>
+                </div>
+                <div class="setting-row__ctrl bg-ctrl">
+                  <div class="bg-preview" id="bg-preview" hidden>
+                    <img id="bg-preview-img" alt="背景预览">
+                    <button class="bg-preview__clear" id="bg-clear-btn" type="button" title="清除背景">✕</button>
+                  </div>
+                  <button class="st-btn st-btn--sm" id="bg-pick-btn" type="button">选择图片…</button>
+                  <input type="file" id="bg-file-input" accept="image/*" hidden>
+                </div>
+              </div>
+
+              <div class="setting-row" data-skeywords="背景 透明度 模糊 填充 opacity blur fit" id="bg-adjust-row" hidden>
+                <div class="setting-row__info">
+                  <div class="setting-row__title">背景调节</div>
+                  <div class="setting-row__hint">调整背景图片的显示效果。</div>
+                </div>
+                <div class="setting-row__ctrl bg-adjust">
+                  <label class="bg-adj-label">
+                    <span>透明度</span>
+                    <input type="range" id="bg-opacity" min="10" max="100" step="5" value="100">
+                    <span id="bg-opacity-val" class="muted">100%</span>
+                  </label>
+                  <label class="bg-adj-label">
+                    <span>模糊</span>
+                    <input type="range" id="bg-blur" min="0" max="20" step="1" value="0">
+                    <span id="bg-blur-val" class="muted">0 px</span>
+                  </label>
+                  <label class="bg-adj-label">
+                    <span>填充模式</span>
+                    <select class="st-input st-input--ctrl" id="bg-fit">
+                      <option value="cover">覆盖</option>
+                      <option value="contain">包含</option>
+                      <option value="stretch">拉伸</option>
+                      <option value="tile">平铺</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+
               <div class="setting-row" data-skeywords="字体 侧栏 font">
                 <div class="setting-row__info">
                   <div class="setting-row__title">界面与数字字体</div>
@@ -1675,12 +1937,121 @@
                 </div>
               </div>
             </div>
+
+            <h3 class="settings-sec-title" style="margin-top:20px;">云端 API（OpenAI 兼容）</h3>
+            <div class="settings-card">
+              <div class="setting-row" data-skeywords="云端 API 启用 远程 DeepSeek 千问 密钥 cloud">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">启用云端 API 模式</div>
+                  <div class="setting-row__hint">开启后对话直连下方云端模型服务（无需启动本地引擎）；关闭则恢复本地模型。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <label class="st-switch"><input type="checkbox" id="set-cloud-enabled"><span></span></label>
+                </div>
+              </div>
+              <div class="setting-row" data-skeywords="服务商 配置 多个 profile 添加 删除 切换">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">服务商配置</div>
+                  <div class="setting-row__hint">可保存多个云端服务商（DeepSeek、千问、中转站等），各自独立地址与密钥，随时切换。</div>
+                </div>
+                <div class="setting-row__ctrl row-gap">
+                  <select class="st-input st-input--ctrl" id="set-cloud-profile-select" style="width:190px;"></select>
+                  <button class="st-btn st-btn--sm" id="set-cloud-profile-add" type="button">新增</button>
+                  <button class="st-btn st-btn--sm" id="set-cloud-profile-del" type="button">删除</button>
+                </div>
+              </div>
+              <div class="setting-row" data-skeywords="服务商名称 备注 name">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">服务商名称</div>
+                  <div class="setting-row__hint">仅用于界面识别，例如「DeepSeek 官方」「千问百炼」。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <input class="st-input" id="set-cloud-name" type="text" placeholder="DeepSeek 官方" style="width:320px;">
+                </div>
+              </div>
+              <div class="setting-row" data-skeywords="API 地址 base url 接口">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">API 地址</div>
+                  <div class="setting-row__hint">示例：DeepSeek https://api.deepseek.com/v1 · 千问 https://dashscope.aliyuncs.com/compatible-mode/v1</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <input class="st-input" id="set-cloud-base-url" type="text" placeholder="https://api.deepseek.com/v1" style="width:320px;">
+                </div>
+              </div>
+              <div class="setting-row" data-skeywords="API 密钥 key 鉴权">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">API 密钥</div>
+                  <div class="setting-row__hint">仅保存在本机配置文件中；建议在服务商后台设置消费限额。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <input class="st-input" id="set-cloud-api-key" type="password" placeholder="sk-..." style="width:320px;">
+                </div>
+              </div>
+              <div class="setting-row" data-skeywords="上下文长度 1M 窗口 context tokens">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">上下文长度</div>
+                  <div class="setting-row__hint">该服务商模型的上下文窗口；用于上下文预算与自动压缩计算，支持 1M 级。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <select class="st-input st-input--ctrl" id="set-cloud-context">
+                    <option value="32768">32K</option>
+                    <option value="131072">128K</option>
+                    <option value="262144">256K</option>
+                    <option value="1000000">1M</option>
+                  </select>
+                </div>
+              </div>
+              <div class="setting-row" data-skeywords="模型列表 多选 models 添加 删除">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">可用模型</div>
+                  <div class="setting-row__hint">勾选该服务商下保留的模型（可多选）；「测试连接」会自动拉取完整列表。</div>
+                </div>
+                <div class="setting-row__ctrl" style="flex-direction:column;align-items:flex-end;gap:8px;">
+                  <div class="cloud-model-list" id="set-cloud-model-list"></div>
+                  <div class="row-gap">
+                    <input class="st-input" id="set-cloud-model-add" type="text" placeholder="手动填写模型 ID" style="width:220px;">
+                    <button class="st-btn st-btn--sm" id="set-cloud-model-add-btn" type="button">添加</button>
+                  </div>
+                </div>
+              </div>
+              <div class="setting-row" data-skeywords="当前模型 选择 model 切换">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">当前使用模型</div>
+                  <div class="setting-row__hint">从上方已勾选的模型中选一个用于对话；切换后立即生效。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <select class="st-input st-input--ctrl" id="set-cloud-model" style="width:260px;"></select>
+                </div>
+              </div>
+              <div class="setting-row" data-skeywords="测试连接 模型列表 test">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">测试连接</div>
+                  <div class="setting-row__hint" id="set-cloud-test-hint">使用当前服务商的地址与密钥请求 /models 接口验证。</div>
+                </div>
+                <div class="setting-row__ctrl row-gap">
+                  <button class="st-btn st-btn--sm" id="set-cloud-test-btn" type="button">测试连接</button>
+                </div>
+              </div>
+            </div>
           </div>
 
           <!-- Tab 3: 上下文与内存 -->
           <div class="settings-tabpanel" data-spanel="context">
             <h3 class="settings-sec-title">对话上下文与压缩</h3>
             <div class="settings-card">
+              <div class="setting-row" data-skeywords="自动压缩 手动压缩 模式 compact auto">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">上下文压缩模式</div>
+                  <div class="setting-row__hint">自动模式会在每轮请求模型前检查预算，达到阈值后自动压缩较早历史并保留最近对话。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <select class="st-input st-input--ctrl" id="set-auto-compact-mode">
+                    <option value="auto">自动压缩</option>
+                    <option value="manual">仅手动 (/compact)</option>
+                    <option value="off">关闭自动压缩</option>
+                  </select>
+                </div>
+              </div>
               <div class="setting-row" data-skeywords="压缩 上下文 阈值 记忆 compact context">
                 <div class="setting-row__info">
                   <div class="setting-row__title">旧消息上下文提醒 / 压缩阈值</div>
@@ -1695,6 +2066,22 @@
                     <option value="85">85%</option>
                     <option value="90">90%</option>
                     <option value="95">95%</option>
+                  </select>
+                </div>
+              </div>
+              <div class="setting-row" data-skeywords="最大轮数 工具调用 循环 上限 rounds">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">单次任务最大执行轮数</div>
+                  <div class="setting-row__hint">限制 Agent 连续调用工具的轮数（默认 25 轮，上限 100 轮），同时自动启用单次调用总量保护。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <select class="st-input st-input--ctrl" id="set-max-tool-rounds">
+                    <option value="10">10 轮</option>
+                    <option value="15">15 轮</option>
+                    <option value="25">25 轮（默认）</option>
+                    <option value="40">40 轮</option>
+                    <option value="60">60 轮</option>
+                    <option value="100">100 轮</option>
                   </select>
                 </div>
               </div>
@@ -1736,22 +2123,63 @@
           <div class="settings-tabpanel" data-spanel="about">
             <h3 class="settings-sec-title">关于 Strata Desktop Lite</h3>
             <div class="settings-card">
-              <div class="setting-row">
+              <div class="setting-row" data-skeywords="关于 版本 监控 日志">
                 <div class="setting-row__info">
-                  <div class="setting-row__title">Strata Desktop Lite v0.1.0</div>
+                  <div class="setting-row__title" id="about-version-title">Strata Desktop Lite</div>
                   <div class="setting-row__hint">轻量独立桌面端 · 只读加载本地 Strata 引擎配置、零遥测上报、全本地持久化对话与插件扩展。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <button class="st-btn st-btn--sm" id="set-goto-monitor-btn" type="button">打开监控与日志</button>
                 </div>
               </div>
-              <div class="setting-row">
+              <div class="setting-row" data-skeywords="隐私 数据 本地">
                 <div class="setting-row__info">
                   <div class="setting-row__title">隐私与数据说明</div>
                   <div class="setting-row__hint">对话记录保存在本地应用存储，工具操作严格受所选权限模式（请求 / 默认 / 自动 / 极速）约束。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <span class="badge-ro">纯本地运行</span>
+                </div>
+              </div>
+            </div>
+
+            <h3 class="settings-sec-title" style="margin-top:18px;">软件更新</h3>
+            <div class="settings-card">
+              <div class="setting-row" data-skeywords="更新 版本 升级 检查 update release github">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">检查与安装更新</div>
+                  <div class="setting-row__hint" id="update-status-hint">点击右侧按钮检查 GitHub Releases 是否有新版本。</div>
+                </div>
+                <div class="setting-row__ctrl row-gap">
+                  <button class="st-btn st-btn--sm" id="update-skip-btn" type="button" hidden>忽略此版本</button>
+                  <button class="st-btn st-btn--sm st-btn--primary" id="update-install-btn" type="button" hidden>下载并安装</button>
+                  <button class="st-btn st-btn--sm" id="update-check-btn" type="button">检查更新</button>
+                </div>
+              </div>
+              <div class="update-notes" id="update-notes-box" hidden></div>
+              <div class="update-progress" id="update-progress-wrap" hidden>
+                <div class="update-progress__track"><div class="update-progress__bar" id="update-progress-bar"></div></div>
+                <div class="update-progress__text" id="update-progress-text">准备中…</div>
+              </div>
+              <div class="setting-row" data-skeywords="自动 检查 更新 启动 auto update">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">启动时自动检查更新</div>
+                  <div class="setting-row__hint">每次打开软件时向 GitHub Releases 发起一次只读检查，不上报任何对话或配置数据。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <label class="st-switch">
+                    <input id="set-auto-check-update" type="checkbox" checked>
+                    <span></span>
+                  </label>
+                </div>
+              </div>
+              <div class="setting-row" data-skeywords="更新源 镜像 自定义 endpoint url">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">自定义更新源（可选）</div>
+                  <div class="setting-row__hint">留空默认使用 GitHub Releases（<code>latest.json</code>）；如需加速可填写 <code>https://</code> 镜像地址。</div>
+                </div>
+                <div class="setting-row__ctrl" style="min-width:240px;">
+                  <input class="st-input" id="set-update-url" type="url" placeholder="https://.../latest.json" style="width:100%;">
                 </div>
               </div>
             </div>

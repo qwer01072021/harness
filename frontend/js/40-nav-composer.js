@@ -6,6 +6,7 @@ import { closePreviewDrawer, openPreviewDrawer, openRightDock } from "./20-previ
 import { createNewConversation, dispatchPromptSubmission, refreshServingView, scrollBottom } from "./90-chat-serving.js";
 import { loadWorkspaceFiles } from "./70-workspace.js";
 import { refreshMonitorDashboard, updateTelemetryDisplays } from "./80-monitor.js";
+import { openContextModal, refreshContextView } from "./95-context.js";
 import { renderMarkdown } from "./10-highlight.js";
 import { updateWorkdirUI } from "./50-configs-prompt.js";
 
@@ -30,6 +31,9 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
       refreshMonitorDashboard().catch(() => {});
       patchState({ monTimer: setInterval(() => refreshMonitorDashboard().catch(() => {}), 1000) });
     }
+    if (tabName === "context") {
+      refreshContextView().catch(() => {});
+    }
     if (tabName === "serving") {
       refreshServingView().catch(() => {});
       patchState({ srvTimer: setInterval(() => refreshServingView().catch(() => {}), 2500) });
@@ -47,6 +51,14 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
   $("topbar-conv-title").addEventListener("click", () => switchTab("chat"));
   $("topbar-model-chip").addEventListener("click", () => switchTab("models"));
   $("cs-ready-btn").addEventListener("click", () => switchTab("models"));
+  // 底边栏状态项点击跳转到上下文面板
+  ["cs-turns-steps", "cs-ctx-cache", "cs-ctx-ring", "cs-usage-daily"].forEach((id) => {
+    const el = $(id);
+    if (!el) return;
+    el.classList.add("cs-item--clickable");
+    el.title = "点击查看上下文面板";
+    el.addEventListener("click", () => switchTab("context"));
+  });
   $("ws-open-btn").addEventListener("click", () => {
     switchTab(appState.activeTab === "workspace" ? "chat" : "workspace");
   });
@@ -238,22 +250,47 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
   export const composerEl = $("composer");
   composerEl.addEventListener("dragover", (e) => { e.preventDefault(); composerEl.classList.add("is-dragover"); });
   composerEl.addEventListener("dragleave", () => composerEl.classList.remove("is-dragover"));
-  composerEl.addEventListener("drop", async (e) => {
-    e.preventDefault();
-    composerEl.classList.remove("is-dragover");
-    for (const f of Array.from(e.dataTransfer?.files || [])) {
+
+  async function attachFilesFromDataTransfer(files) {
+    let added = 0;
+    for (const f of Array.from(files || [])) {
       if (f.type.startsWith("image/") && f.size <= 4 * 1024 * 1024) {
         const dataUrl = await new Promise((res) => {
           const r = new FileReader();
           r.onload = () => res(String(r.result || ""));
           r.readAsDataURL(f);
         });
-        appState.attachments.push({ kind: "image", name: f.name, data_url: dataUrl });
+        const rawName = String(f.name || "").trim();
+        const name = rawName && rawName !== "image.png"
+          ? rawName
+          : `剪贴板图片_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.png`;
+        appState.attachments.push({ kind: "image", name, data_url: dataUrl });
+        added++;
       } else if (f.size <= 128 * 1024) {
-        appState.attachments.push({ kind: "text", name: f.name, text: (await f.text()).slice(0, 40000) });
+        appState.attachments.push({ kind: "text", name: f.name || "剪贴板文本", text: (await f.text()).slice(0, 40000) });
+        added++;
+      } else {
+        toast(`文件「${f.name || "未命名"}」暂不支持作为附件（图片需 ≤4MB，其他文件需 ≤128KB）`);
       }
     }
-    renderAttachments();
+    if (added) renderAttachments();
+    return added;
+  }
+
+  composerEl.addEventListener("drop", async (e) => {
+    e.preventDefault();
+    composerEl.classList.remove("is-dragover");
+    await attachFilesFromDataTransfer(e.dataTransfer?.files);
+  });
+
+  // 粘贴附件：支持粘贴截图/复制的图片，以及从资源管理器复制的文件
+  $("prompt-input").addEventListener("paste", async (e) => {
+    const dt = e.clipboardData;
+    if (!dt) return;
+    const files = Array.from(dt.files || []);
+    if (!files.length) return; // 纯文本粘贴保持默认行为
+    e.preventDefault();
+    await attachFilesFromDataTransfer(files);
   });
 
   export async function attachPaths(paths) {
@@ -291,6 +328,25 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
 
   export let slashCursor = 0;
   export let activeLoop = null;
+
+  export function moveSlashCursor(delta) {
+    const menu = $("slash-menu");
+    if (!menu || menu.hidden) return;
+    const opts = Array.from(menu.querySelectorAll(".popover-option"));
+    if (!opts.length) return;
+    slashCursor = (slashCursor + delta + opts.length) % opts.length;
+    renderSlashHighlight(menu);
+  }
+
+  export function selectSlashAtCursor() {
+    const menu = $("slash-menu");
+    if (!menu || menu.hidden) return false;
+    const opts = Array.from(menu.querySelectorAll(".popover-option"));
+    const picked = opts[slashCursor];
+    if (!picked) return false;
+    picked.click();
+    return true;
+  }
 
   export function stopLoopCommand(silent = false) {
     if (activeLoop?.timer) {
@@ -494,6 +550,7 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
         invoke("save_app_settings", { settings: appState.settings }).catch(() => {});
       } },
       { cmd: "/settings", desc: "打开设置窗口 (外观 / 模型 / 上下文 / 工具 / 存储)", immediate: true, action: () => openSettingsModal("appearance") },
+      { cmd: "/context", desc: "查看当前上下文组成、占用率与预估成本", immediate: true, action: () => openContextModal() },
       { cmd: "/help", desc: "列出所有可用斜杠命令说明", immediate: true, action: () => showSlashHelpCard() },
     ];
     for (const p of appState.plugins) {

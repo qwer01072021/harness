@@ -160,6 +160,7 @@ impl McpConn {
         drop(self.stdin.take());
         drop(self.reader.take());
         if let Some(mut child) = self.child.take() {
+            crate::proc_registry::unregister(child.id().unwrap_or(0));
             #[cfg(windows)]
             {
                 if let Some(pid) = child.id() {
@@ -330,6 +331,7 @@ impl McpConn {
             let stdin = child.stdin.take().ok_or("MCP server stdin unavailable.")?;
             let stdout = child.stdout.take().ok_or("MCP server stdout unavailable.")?;
             self.child = Some(child);
+            crate::proc_registry::register(self.child.as_ref().unwrap().id().unwrap_or(0), cfg.command.trim(), "mcp");
             self.stdin = Some(stdin);
             self.reader = Some(BufReader::new(stdout));
         }
@@ -445,7 +447,7 @@ impl McpManager {
             let _ = std::fs::create_dir_all(parent);
         }
         let pretty = serde_json::to_string_pretty(configs).map_err(|e| format!("Serialize error: {e}"))?;
-        std::fs::write(&path, format!("{pretty}\n")).map_err(|e| format!("Write error: {e}"))
+        crate::tools::atomic_write_string(&path, &format!("{pretty}\n")).map_err(|e| format!("Write error: {e}"))
     }
 
     // ---------- lifecycle ----------
@@ -572,6 +574,24 @@ impl McpManager {
             return String::new();
         }
         format!("# MCP Server Instructions\n\n{}", lines.join("\n\n"))
+    }
+
+    /// Return `(readOnlyHint, destructiveHint)` from MCP tool annotations when advertised.
+    pub fn tool_annotations(&self, exposed_name: &str) -> (Option<bool>, Option<bool>) {
+        for conn in self.conns.values() {
+            if let Some((_, real_name)) = conn.name_map.get(exposed_name) {
+                if let Some(t) = conn
+                    .tools
+                    .iter()
+                    .find(|t| t.get("name").and_then(|v| v.as_str()) == Some(real_name.as_str()))
+                {
+                    let ro = t.pointer("/annotations/readOnlyHint").and_then(|v| v.as_bool());
+                    let desc = t.pointer("/annotations/destructiveHint").and_then(|v| v.as_bool());
+                    return (ro, desc);
+                }
+            }
+        }
+        (None, None)
     }
 
     // ---------- tool calls ----------
