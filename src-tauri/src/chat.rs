@@ -56,9 +56,9 @@ fn encode_image_data_url(path: &Path) -> Option<String> {
     Some(format!("data:{mime};base64,{b64}"))
 }
 
-/// Claude Code-style core prompt, adapted to Strata Desktop Lite's tool set and local-model runtime.
-pub const STRATA_AGENT_PROMPT: &str = "\
-You are Strata, an expert AI assistant that works on this computer through tools. You run inside Strata Desktop Lite as {{model}} on Windows.
+/// Core system prompt for the assistant tool loop and local/cloud model runtime.
+pub const AGENT_SYSTEM_PROMPT: &str = "\
+You are Personal Harness, an expert AI assistant that works on this computer through tools. You run inside Personal Harness as {{model}} on Windows.
 
 # Shell
 Prefer file tools (glob_files, search_text, read_file) over shell commands whenever they fit. When a shell is genuinely needed, run_command already uses PowerShell 7 (pwsh) when installed, falling back to Windows PowerShell 5.1 — in 5.1 use Get-ChildItem, Get-Content, Select-String (uname, wc and grep do not exist). For file processing, JSON manipulation or cross-platform logic prefer Node.js scripts (node script.mjs); for Unix-style commands prefer Git Bash (bash -c). Avoid Windows PowerShell 5.1 unless nothing else fits.
@@ -94,7 +94,7 @@ To show an HTML, SVG, image or PDF from the workspace, use present_preview (brow
 Never run destructive commands (Remove-Item -Recurse, format, diskpart, registry deletion, git reset --hard) or irreversible outward-facing actions without explicit user approval. Keep changes inside the active workspace unless the user approved otherwise.";
 
 /// Marker for the per-turn dynamic context message (skills catalog + MCP server instructions).
-pub const DYN_CONTEXT_MARKER: &str = "<!--strata-dyn-context-->";
+pub const DYN_CONTEXT_MARKER: &str = "<!--dyn-context-->";
 
 /// One line per skill, discovered from all supported harness directories.
 pub fn skills_catalog_text(workdir: &Path) -> String {
@@ -156,7 +156,7 @@ fn sync_dynamic_context(sess_messages: &mut Vec<Value>, dyn_ctx: &str) {
 
 /// Default built-in prompt with the model name substituted in.
 pub fn default_builtin_prompt(model_name: &str) -> String {
-    STRATA_AGENT_PROMPT.replace("{{model}}", model_name)
+    AGENT_SYSTEM_PROMPT.replace("{{model}}", model_name)
 }
 
 pub fn build_system_prompt(
@@ -167,7 +167,7 @@ pub fn build_system_prompt(
     workspace_layout: &str,
 ) -> String {
     let base = if builtin_override.trim().is_empty() {
-        STRATA_AGENT_PROMPT
+        AGENT_SYSTEM_PROMPT
     } else {
         builtin_override
     };
@@ -725,31 +725,31 @@ mod think_stripper_tests {
 
 pub fn build_active_tool_list(mcp: &McpManager) -> Vec<Value> {
     let mut tools = Vec::new();
-    if is_pack_enabled("strata-core-fs") {
+    if is_pack_enabled("ph-core-fs") {
         tools.extend(fs_tool_schemas());
     }
-    if is_pack_enabled("strata-shell-jobs") {
+    if is_pack_enabled("ph-shell-jobs") {
         tools.extend(shell_tool_schemas());
     }
-    if is_pack_enabled("strata-visual-browser") {
+    if is_pack_enabled("ph-visual-browser") {
         tools.extend(visual_browser_tool_schemas());
     }
-    if is_pack_enabled("strata-todo") {
+    if is_pack_enabled("ph-todo") {
         tools.push(todo_tool_schema());
     }
-    if is_pack_enabled("strata-present") {
+    if is_pack_enabled("ph-present") {
         tools.push(present_tool_schema());
     }
-    if is_pack_enabled("strata-ask-user") {
+    if is_pack_enabled("ph-ask-user") {
         tools.push(ask_user_tool_schema());
     }
-    if is_pack_enabled("strata-skills") {
+    if is_pack_enabled("ph-skills") {
         tools.push(skills_tool_schema());
     }
-    if is_pack_enabled("strata-web-search") {
+    if is_pack_enabled("ph-web-search") {
         tools.push(web_search_tool_schema());
     }
-    if is_pack_enabled("strata-subagent") {
+    if is_pack_enabled("ph-subagent") {
         tools.push(subagent_tool_schema());
     }
     let plugins = load_plugins();
@@ -870,7 +870,7 @@ async fn stream_one_completion(
         } else {
             json!({ "enable_thinking": false })
         },
-        // Explicit Strata-style sampling so serve/server.py uses non-greedy coding/reasoning defaults instead of greedy MTP fallback
+        // Explicit sampling parameters so the local server uses non-greedy coding/reasoning defaults.
         "temperature": if thinking_on { 0.75 } else { 0.7 },
         "top_p": if thinking_on { 0.95 } else { 0.8 },
         "top_k": 20,
@@ -899,7 +899,7 @@ async fn stream_one_completion(
         body["tool_choice"] = json!("auto");
     }
     if cloud_mode {
-        // Cloud OpenAI-compatible endpoints may reject Strata-specific fields
+        // Cloud OpenAI-compatible endpoints may reject local engine-specific fields
         if let Some(obj) = body.as_object_mut() {
             for k in ["reasoning_effort", "chat_template_kwargs", "top_k", "presence_penalty", "strata_prefix"] {
                 obj.remove(k);
@@ -1446,7 +1446,7 @@ fn execute_use_skill(args: &Value, workdir: &Path) -> Value {
                 "path": skill.path,
                 "content": content,
             }),
-            None => json!({ "ok": false, "error": format!("Skill '{name}' not found in Strata, OpenCode, Claude, Codex or Gemini skill folders.") }),
+            None => json!({ "ok": false, "error": format!("Skill '{name}' not found in configured skill folders.") }),
         };
     }
     let skills: Vec<Value> = harness::load_skills(workdir)
@@ -2069,7 +2069,7 @@ pub async fn run_side_chat_turn(state: &SharedState, messages: Vec<Value>) -> Re
     };
     let mut full_msgs = vec![json!({
         "role": "system",
-        "content": format!("你是 Strata Desktop Lite 侧边栏快速问答助手（独立临时对话，不影响主对话）。当前工作区：{}。请用简洁清晰的简体中文直接回答。", workdir.display())
+        "content": format!("你是 Personal Harness 侧边栏快速问答助手（独立临时对话，不影响主对话）。当前工作区：{}。请用简洁清晰的简体中文直接回答。", workdir.display())
     })];
     for m in messages.into_iter().take(24) {
         full_msgs.push(m);
@@ -2164,7 +2164,7 @@ pub async fn run_chat_turn(
         return Err("Cancelled by user".into());
     }
 
-    // Per-turn dynamic context (skills catalog, MCP server instructions), Claude Code style.
+    // Per-turn dynamic context (skills catalog, named agents, MCP server instructions).
     let dyn_ctx = {
         let mcp = state.mcp.lock().await;
         build_dynamic_context(&workdir, &mcp)
@@ -2179,7 +2179,7 @@ pub async fn run_chat_turn(
         sess.busy = true;
         sess.turn_count += 1;
         let len = sess.messages.len();
-        let effective_text = if trimmed_input.starts_with("/goal ") && is_pack_enabled("strata-goal") {
+        let effective_text = if trimmed_input.starts_with("/goal ") && is_pack_enabled("ph-goal") {
             let g = trimmed_input.trim_start_matches("/goal ").trim();
             format!(
                 "[GOAL MODE ENABLED: Work persistently step by step using todo_write and verification tools until the following goal is completely achieved and verified:]\n{g}"

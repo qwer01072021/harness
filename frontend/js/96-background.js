@@ -1,4 +1,4 @@
-// Strata Desktop Lite — background image theme
+// Personal Harness — background image theme
 import { $, appState, invoke, patchState, tauriDialog, toast } from "./00-core.js";
 
 const BG_LAYER = () => $("bg-layer");

@@ -1,4 +1,4 @@
-// Strata Desktop Lite — 上下文洞察与管理（dsh-context 风格）
+// Personal Harness — 上下文洞察与管理
 // 概览 · 洞察（首页合并） / 时间线 / 浏览器 / 事件 / 文件活动 / 命令执行 + /context 命令
 import { $, appState, esc, fmtTokens, invoke, toast } from "./00-core.js";
 import { activeConv, switchConversation } from "./30-conversations.js";
@@ -19,7 +19,7 @@ const DEFAULT_PRICING = { inMiss: 1, inHit: 0.1, out: 2 }; // ¥ / 百万词元�
 
 function ctxPricing() {
   try {
-    const p = JSON.parse(localStorage.getItem("strata.ctx.pricing") || "null");
+    const p = JSON.parse(localStorage.getItem("personal.harness.ctx.pricing") || "null");
     return p && typeof p.inMiss === "number" ? p : { ...DEFAULT_PRICING };
   } catch {
     return { ...DEFAULT_PRICING };
@@ -581,7 +581,7 @@ function renderInsightsSection(sec) {
   sec.querySelectorAll("[data-price]").forEach((inp) => inp.addEventListener("change", () => {
     const p = ctxPricing();
     p[inp.dataset.price] = Number(inp.value) || 0;
-    localStorage.setItem("strata.ctx.pricing", JSON.stringify(p));
+    localStorage.setItem("personal.harness.ctx.pricing", JSON.stringify(p));
     renderCtxTab();
   }));
   sec.querySelectorAll("[data-sess]").forEach((card) => card.addEventListener("click", async () => {

@@ -1,4 +1,4 @@
-// Strata Desktop Lite — new conversation, serving view, assistant card, chat dispatch
+// Personal Harness — new conversation, serving view, assistant card, chat dispatch
 import { activeConv, appendCompactNoticeCard, buildMessageFooter, clearApprovalDock, clearPendingQuote, makeConv, renderConversations, renderEmptyState, saveConversations } from "./30-conversations.js";
 import { $, appPrompt, appState, esc, fmtSecs, fmtTokens, invoke, patchState, runRefresh, stripWinPrefix, tauriDialog, toast } from "./00-core.js";
 import { applyAppearanceSettings, openSettingsModal, renderSettingsTools } from "./100-settings.js";
@@ -350,7 +350,7 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     sc.scrollTop = sc.scrollHeight;
   }
 
-  // ---- Fig 11 API Serving View ----
+  // ---- API Serving View ----
   export function renderServingRequests() {
     const d = appState.servingState;
     if (!d) return;
@@ -461,7 +461,7 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     const k = await appPrompt({
       title: "设置 API 访问密钥",
       msg: "请输入新的 Strata API 访问密钥（留空取消）：",
-      defaultValue: "sk-strata-" + Math.random().toString(36).slice(2, 12),
+      defaultValue: "sk-ph-" + Math.random().toString(36).slice(2, 12),
       okText: "保存密钥",
     });
     if (!k || !k.trim()) return;
@@ -1246,7 +1246,7 @@ import { renderPlugins } from "./60-plugins-mcp.js";
 
     if (syncTools && appState.settings.layout_sync_tools && Array.isArray(appState.plugins)) {
       const targetEnabled = mode === "engineering";
-      for (const id of ["strata-shell-jobs", "strata-visual-browser"]) {
+      for (const id of ["ph-shell-jobs", "ph-visual-browser"]) {
         const p = appState.plugins.find((x) => x.manifest.id === id);
         if (p && p.manifest.enabled !== targetEnabled) {
           try {

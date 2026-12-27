@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    strata_desktop_lite_lib::run();
+    personal_harness_lib::run();
 }

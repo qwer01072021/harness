@@ -1,4 +1,4 @@
-// Strata Desktop Lite — model configs, workdir UI, explorer, harness, prompt panel
+// Personal Harness — model configs, workdir UI, explorer, harness, prompt panel
 import { activeConv, saveConversations } from "./30-conversations.js";
 import { $, appState, esc, invoke, patchState, stripWinPrefix, toast } from "./00-core.js";
 import { loadRawJsonFromDisk, renderEnvRows, updateDraftingModeUI, updateEngineModeUI, updatePolyDraftModeUI } from "./85-model-config.js";
@@ -31,7 +31,7 @@ import { updateTelemetryDisplays } from "./80-monitor.js";
     }
   }
 
-  // ---- Harness compatibility layer (OpenCode / Claude / Codex / Gemini) ----
+  // ---- Local instruction / skill / command / agent discovery layer ----
   export async function loadHarness(force = false) {
     const wd = appState.workdir || "";
     if (!force && appState.harness && appState.harnessWorkdir === wd) return appState.harness;

@@ -1,4 +1,4 @@
-// Strata Desktop Lite — settings modal
+// Personal Harness — settings modal
 import { $, STORAGE_CONVS, appConfirm, appState, applyThemeChoice, esc, fmtTokens, invoke, patchState, playDoneChime, toast } from "./00-core.js";
 import { applyWorkspaceLayout, createNewConversation } from "./90-chat-serving.js";
 import { closeAllPopovers, moveSlashCursor, selectSlashAtCursor, switchTab } from "./40-nav-composer.js";
@@ -127,7 +127,7 @@ function initCloudState(s) {
   cloudModel = s.cloud_model || cloudProfiles[0].models[0] || "";
 }
 
-  // ---- Strata-Style Settings Modal ----
+  // ---- Settings Modal ----
   export function applyAppearanceSettings(cfg) {
     patchState({ settings: { ...appState.settings, ...cfg } });
     document.documentElement.style.setProperty("--st-reading-size", `${cfg.reading_font_size || 14}px`);
@@ -246,8 +246,8 @@ function initCloudState(s) {
     const titleEl = $("about-version-title");
     if (titleEl) {
       titleEl.textContent = appState.appVersion
-        ? `Strata Desktop Lite v${appState.appVersion}`
-        : "Strata Desktop Lite";
+        ? `Personal Harness v${appState.appVersion}`
+        : "Personal Harness";
     }
 
     const us = appState.updateState || { status: "idle", info: null, progress: null, error: "" };
@@ -367,20 +367,20 @@ function initCloudState(s) {
     if (!baseCard || !largeCard) return;
 
     const LARGE_TASK_IDS = new Set([
-      "strata-subagent",
-      "strata-goal",
-      "strata-ask-user",
-      "strata-todo",
-      "strata-skills",
-      "strata-present",
+      "ph-subagent",
+      "ph-goal",
+      "ph-ask-user",
+      "ph-todo",
+      "ph-skills",
+      "ph-present",
     ]);
     const LARGE_LABELS = {
-      "strata-subagent": { title: "辅助助手", desc: "允许助手启动多个帮手，同时处理任务的不同部分。" },
-      "strata-goal": { title: "目标", desc: "允许你用 /goal 设定目标。助手会一直工作直到完成。" },
-      "strata-ask-user": { title: "向你提问", desc: "当助手需要你做决定时，可以暂停并向你提问，并给出可选的答案。" },
-      "strata-todo": { title: "待办清单", desc: "允许助手在处理大任务时维护一份清单。" },
-      "strata-skills": { title: "技能", desc: "当技能适合任务时，允许助手使用你保存的技能。" },
-      "strata-present": { title: "显示结果", desc: "允许助手在聊天旁的预览中显示页面或文件。" },
+      "ph-subagent": { title: "辅助助手", desc: "允许助手启动多个帮手，同时处理任务的不同部分。" },
+      "ph-goal": { title: "目标", desc: "允许你用 /goal 设定目标。助手会一直工作直到完成。" },
+      "ph-ask-user": { title: "向你提问", desc: "当助手需要你做决定时，可以暂停并向你提问，并给出可选的答案。" },
+      "ph-todo": { title: "待办清单", desc: "允许助手在处理大任务时维护一份清单。" },
+      "ph-skills": { title: "技能", desc: "当技能适合任务时，允许助手使用你保存的技能。" },
+      "ph-present": { title: "显示结果", desc: "允许助手在聊天旁的预览中显示页面或文件。" },
     };
 
     const renderRow = (p, override = null) => {
@@ -407,7 +407,7 @@ function initCloudState(s) {
       .map((p) => renderRow(p))
       .join("");
 
-    const orderedLarge = ["strata-subagent", "strata-goal", "strata-ask-user", "strata-todo", "strata-skills", "strata-present"]
+    const orderedLarge = ["ph-subagent", "ph-goal", "ph-ask-user", "ph-todo", "ph-skills", "ph-present"]
       .map((id) => appState.plugins.find((p) => p.manifest.id === id))
       .filter(Boolean);
     largeCard.innerHTML = orderedLarge.map((p) => renderRow(p, LARGE_LABELS[p.manifest.id])).join("");
@@ -434,7 +434,7 @@ function initCloudState(s) {
       $("set-harness-refresh-btn")?.addEventListener("click", () => loadHarness(true).then(renderSettingsHarness));
       return;
     }
-    const badge = (src) => `<span class="muted" style="font-size:11px;">· ${esc(src || "Strata")}</span>`;
+    const badge = (src) => `<span class="muted" style="font-size:11px;">· ${esc(src || "Personal Harness")}</span>`;
     const fileRows = (h.instruction_files || []).map((p) => `
       <div class="setting-row">
         <div class="setting-row__info">
@@ -511,7 +511,7 @@ function initCloudState(s) {
     if (!box) return;
     const convBytes = new Blob([localStorage.getItem(STORAGE_CONVS) || "[]"]).size;
     const paths = [
-      { label: "Strata 本地模型配置目录", val: appState.dirs.install_dir },
+      { label: "本地模型配置目录", val: appState.dirs.install_dir },
       { label: "应用设置与数据目录", val: appState.dirs.data_dir },
       { label: "插件目录", val: appState.dirs.plugins_dir },
       { label: "当前工作区目录", val: appState.workdir },

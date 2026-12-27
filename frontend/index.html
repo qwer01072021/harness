@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Strata Desktop Lite</title>
+<title>Personal Harness</title>
 <link rel="stylesheet" href="style.css">
 <script>
   try {
-    const raw = localStorage.getItem("strata.lite.theme") || "light";
+    const raw = localStorage.getItem("personal.harness.theme") || "light";
     const resolved = raw === "system"
       ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
       : raw;
@@ -23,8 +23,8 @@
     <div class="sb-top">
       <div class="st-brand">
         <span class="st-brand__logo" aria-hidden="true"><span></span><span></span></span>
-        <span class="st-brand__name">strata</span>
-        <span class="st-brand__tag">Lite</span>
+        <span class="st-brand__name">personal</span>
+        <span class="st-brand__tag">Harness</span>
       </div>
       <div class="row-gap-xs">
         <button class="icon-btn" id="theme-btn" type="button" title="切换浅色 / 深色">◐</button>
@@ -457,7 +457,7 @@
           </div>
 
           <div class="resizer-v" id="preview-resizer" hidden title="拖动调整右侧面板宽度"></div>
-          <!-- Unified Right Utility Dock (Fig 6-9: Context / Terminal / Changes / Browser / Files / Side Chat) -->
+          <!-- Unified Right Utility Dock (Context / Terminal / Changes / Browser / Files / Side Chat) -->
           <aside class="preview-drawer" id="preview-drawer" hidden>
             <div class="preview-drawer__head">
               <div class="preview-drawer__title" id="preview-drawer-title">环境与上下文</div>
@@ -470,7 +470,7 @@
               </div>
             </div>
 
-            <!-- Fig 6: Context & Environment -->
+            <!-- Context & Environment -->
             <div class="dock-pane" id="dock-pane-context" hidden>
               <div class="ctx-sec">
                 <div class="ctx-sec__label">环境</div>
@@ -494,7 +494,7 @@
               </div>
             </div>
 
-            <!-- Fig 7: Built-in PowerShell Terminal -->
+            <!-- Built-in PowerShell Terminal -->
             <div class="dock-pane dock-pane--term" id="dock-pane-terminal" hidden>
               <div class="term-toolbar">
                 <span class="term-cwd" id="dock-term-cwd">PS -</span>
@@ -508,13 +508,13 @@
               </form>
             </div>
 
-            <!-- Fig 8: Workspace Changes -->
+            <!-- Workspace Changes -->
             <div class="dock-pane" id="dock-pane-changes" hidden>
               <div class="muted" id="dock-changes-summary" style="margin-bottom:8px;">正在检测工作区更改…</div>
               <div class="dock-changes-list" id="dock-changes-list"></div>
             </div>
 
-            <!-- Fig 8: Browser / Live Preview -->
+            <!-- Browser / Live Preview -->
             <div class="dock-pane dock-pane--preview" id="dock-pane-preview" hidden>
               <form class="browser-toolbar" id="browser-toolbar" hidden>
                 <input class="browser-toolbar__url" id="browser-url-input" type="text" placeholder="输入 http(s) URL 或工作区 .html 路径回车打开…" autocomplete="off">
@@ -536,7 +536,7 @@
               <div class="dock-files-list" id="dock-files-list"></div>
             </div>
 
-            <!-- Fig 9: Independent Side Chat (Ctrl+;) -->
+            <!-- Independent Side Chat (Ctrl+;) -->
             <div class="dock-pane dock-pane--sidechat" id="dock-pane-sidechat" hidden>
               <div class="row-gap" style="justify-content:space-between;margin-bottom:6px;">
                 <span class="muted">独立侧聊（不占用主对话上下文）</span>
@@ -554,7 +554,7 @@
         </div>
       </section>
 
-      <!-- 2. Local Models & Config (Full Strata Parameters + Fig 2 Settings File) -->
+      <!-- 2. Local Models & Config -->
       <section class="view" id="view-models">
         <div class="stack-container">
           <div class="panel-card">
@@ -1005,7 +1005,7 @@
                       <option value="model">model（跟随模型默认思考）</option>
                       <option value="on_request">on_request（仅请求要求时思考）</option>
                     </select>
-                    <small class="field-hint">用于兼容 Claude Code 等 Anthropic 协议客户端的默认思考行为。</small>
+                    <small class="field-hint">用于兼容 Anthropic 协议客户端的默认思考行为。</small>
                   </label>
 
                   <div class="form-field form-field--wide form-field--toggles" data-psearch="fit_max_tokens 截断 输出上限">
@@ -1152,7 +1152,7 @@
             </div>
           </div>
 
-          <!-- Fig 2 Style Settings File Card -->
+          <!-- Settings File Card -->
           <div class="panel-card cfg-file-card">
             <div class="setting-row" style="padding:0;border:none;">
               <div class="setting-row__info">
@@ -1171,7 +1171,7 @@
             <div class="panel-head">
               <div>
                 <h3>系统提示词与自定义规则</h3>
-                <p class="muted">内置 Strata 工作流指令；可在下方补充个人规则，立即生效。</p>
+                <p class="muted">内置工作流指令；可在下方补充个人规则，立即生效。</p>
               </div>
               <button class="st-btn st-btn--sm st-btn--primary" id="prompt-save-btn" type="button">保存规则</button>
             </div>
@@ -1196,7 +1196,7 @@
         </div>
       </section>
 
-      <!-- 3. Plugin & Tool Center (Fig 1 Collapsible Builtin Badge + Clear Descriptions) -->
+      <!-- 3. Plugin & Tool Center -->
       <section class="view" id="view-plugins">
         <div class="stack-container">
           <div class="panel-card">
@@ -1243,7 +1243,7 @@
           <div class="panel-card">
             <div class="panel-head">
               <div>
-                <h3>MCP 服务器（Claude Code 工具扩展）</h3>
+                <h3>MCP 服务器（工具扩展）</h3>
                 <p class="muted">连接 Model Context Protocol 服务器，其工具将以 mcp__&lt;服务器&gt;__&lt;工具&gt; 形式提供给助手；服务器的 instructions 会自动注入系统上下文。</p>
               </div>
               <div class="row-gap">
@@ -1285,7 +1285,7 @@
         </div>
       </section>
 
-      <!-- 4. Workspace Explorer (Fig 3 Real Folder Explorer with Create/Rename/Move/Delete & Drag-Drop) -->
+      <!-- 4. Workspace Explorer -->
       <section class="view" id="view-workspace">
         <div class="stack-container">
           <div class="panel-card">
@@ -1327,12 +1327,12 @@
         </div>
       </section>
 
-      <!-- 5. Monitor & Logs (Fig 2 Strata Monitor Dashboard) -->
+      <!-- 5. Monitor & Logs -->
       <section class="view" id="view-monitor">
         <div class="mon-shell">
           <div class="mon-header">
             <div>
-              <div class="mon-header__title" id="mon-model-heading">Strata Desktop Lite · 实时硬件与推理监控</div>
+              <div class="mon-header__title" id="mon-model-heading">Personal Harness · 实时硬件与推理监控</div>
               <div class="mon-header__sub" id="mon-model-sub">-</div>
             </div>
             <div class="row-gap">
@@ -1414,7 +1414,7 @@
         </div>
       </section>
 
-      <!-- 6. Serving API Service (Fig 11) -->
+      <!-- 6. Serving API Service -->
       <section class="view" id="view-context">
         <header class="view-head">
           <div>
@@ -1537,15 +1537,15 @@
   </div>
 </div>
 
-<!-- Connect App Modal for Serving (Fig 11) -->
+<!-- Connect App Modal for Serving -->
 <div class="modal-backdrop" id="connect-app-modal" hidden>
   <div class="panel-card" style="width:min(680px,92vw);max-height:85vh;overflow-y:auto;">
     <div class="panel-head">
-      <h3 style="margin:0;">将 Strata 连接到其他应用</h3>
+      <h3 style="margin:0;">将 API 服务连接到其他应用</h3>
       <button class="icon-btn" id="connect-app-close" type="button">✕</button>
     </div>
     <ol style="font-size:13px;line-height:1.8;padding-left:20px;margin:0 0 12px;">
-      <li>在外部客户端（如 Claude Code、Cursor、Continue、cc-switch 或自写脚本）中选择 OpenAI 兼容接口。</li>
+      <li>在外部客户端或自写脚本中选择 OpenAI 兼容接口。</li>
       <li>将接口地址 (Base URL) 设为 <code id="ca-url">http://127.0.0.1:47831/v1</code>。</li>
       <li>模型名称填写 <code id="ca-model">-</code>。</li>
     </ol>
@@ -1556,7 +1556,7 @@
   </div>
 </div>
 
-<!-- Strata-Style Settings Modal (Fig 1) -->
+<!-- Settings Modal -->
 <div class="modal-backdrop" id="settings-modal" hidden>
   <div class="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
     <div class="settings-modal__head">
@@ -1606,7 +1606,7 @@
               <div class="setting-row" data-skeywords="语言 简体中文 language">
                 <div class="setting-row__info">
                   <div class="setting-row__title">语言</div>
-                  <div class="setting-row__hint">选择 Strata Desktop Lite 使用的界面语言（仅保留简体中文）。</div>
+                  <div class="setting-row__hint">选择 Personal Harness 使用的界面语言（仅保留简体中文）。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <select class="st-input st-input--ctrl" id="set-language">
@@ -1663,7 +1663,7 @@
               <div class="setting-row" data-skeywords="开机 自启动 自动运行 autostart startup">
                 <div class="setting-row__info">
                   <div class="setting-row__title">开机时自动运行 Strata</div>
-                  <div class="setting-row__hint">登录 Windows 计算机时自动启动 Strata Desktop Lite。</div>
+                  <div class="setting-row__hint">登录 Windows 计算机时自动启动 Personal Harness。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <label class="st-switch"><input type="checkbox" id="set-autostart"><span></span></label>
@@ -2121,12 +2121,12 @@
 
           <!-- Tab 6: 关于 -->
           <div class="settings-tabpanel" data-spanel="about">
-            <h3 class="settings-sec-title">关于 Strata Desktop Lite</h3>
+            <h3 class="settings-sec-title">关于 Personal Harness</h3>
             <div class="settings-card">
               <div class="setting-row" data-skeywords="关于 版本 监控 日志">
                 <div class="setting-row__info">
-                  <div class="setting-row__title" id="about-version-title">Strata Desktop Lite</div>
-                  <div class="setting-row__hint">轻量独立桌面端 · 只读加载本地 Strata 引擎配置、零遥测上报、全本地持久化对话与插件扩展。</div>
+                  <div class="setting-row__title" id="about-version-title">Personal Harness</div>
+                  <div class="setting-row__hint">轻量独立桌面端 · 只读加载本地模型引擎配置、全本地持久化对话与插件扩展。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <button class="st-btn st-btn--sm" id="set-goto-monitor-btn" type="button">打开监控与日志</button>

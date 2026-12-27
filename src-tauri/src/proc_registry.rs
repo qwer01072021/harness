@@ -1,4 +1,4 @@
-//! Central registry for long-lived child processes spawned by Strata.
+//! Central registry for long-lived child processes spawned by Personal Harness.
 //!
 //! Every durable spawn (browser sidecar, MCP stdio server, background job,
 //! inference server) registers its PID here. The registry is persisted to a
@@ -43,7 +43,7 @@ struct Entry {
 
 fn registry_path() -> Option<PathBuf> {
     std::env::var("APPDATA")
-        .map(|d| PathBuf::from(d).join("StrataDesktopLite").join("pids.json"))
+        .map(|d| PathBuf::from(d).join("PersonalHarness").join("pids.json"))
         .ok()
 }
 

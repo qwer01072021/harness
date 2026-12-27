@@ -1,4 +1,4 @@
-// Strata Desktop Lite — 上下文洞察与管理（dsh-context 风格的事件记录与聚合）
+// Personal Harness — 上下文洞察与管理
 // 追加式 JSONL 事件日志：request / tool / compact / inject，按会话聚合出仪表板与跨会话洞察。
 use serde_json::{json, Value};
 use std::fs::OpenOptions;
@@ -36,7 +36,7 @@ fn log_path() -> PathBuf {
     let base = std::env::var("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."));
-    base.join("StrataDesktopLite").join("context_logs")
+    base.join("PersonalHarness").join("context_logs")
 }
 
 /// 追加一条事件（自动补 ts / kind / conv 字段）。
@@ -68,7 +68,7 @@ pub fn read_events(limit: usize) -> Vec<Value> {
     out
 }
 
-// ---- 消息分类（与 dsh-context 的类别对应） ----
+// ---- 消息分类 ----
 
 pub const CAT_LABELS: [(&str, &str); 8] = [
     ("system_prompt", "系统提示词"),

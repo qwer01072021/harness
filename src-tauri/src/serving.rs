@@ -314,7 +314,7 @@ async fn handle_http_conn(mut stream: TcpStream, state: Arc<SharedState>) -> Res
                 401,
                 "Unauthorized",
                 "application/json",
-                br#"{"error":{"message":"Invalid or missing Strata API key","type":"auth_error"}}"#,
+                br#"{"error":{"message":"Invalid or missing API key","type":"auth_error"}}"#,
             )
             .await;
         }
@@ -325,7 +325,7 @@ async fn handle_http_conn(mut stream: TcpStream, state: Arc<SharedState>) -> Res
             503,
             "Service Unavailable",
             "application/json",
-            br#"{"error":{"message":"Strata serving is paused","type":"paused"}}"#,
+            br#"{"error":{"message":"Serving gateway is paused","type":"paused"}}"#,
         )
         .await;
     }
@@ -347,7 +347,7 @@ async fn handle_http_conn(mut stream: TcpStream, state: Arc<SharedState>) -> Res
         }
         let fallback = json!({
             "object": "list",
-            "data": [{ "id": active_model, "object": "model", "owned_by": "strata-desktop-lite" }]
+            "data": [{ "id": active_model, "object": "model", "owned_by": "personal-harness" }]
         });
         return write_simple_http(&mut stream, 200, "OK", "application/json", fallback.to_string().as_bytes()).await;
     }

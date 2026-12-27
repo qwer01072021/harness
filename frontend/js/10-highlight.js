@@ -1,4 +1,4 @@
-// Strata Desktop Lite — syntax highlighter, markdown render, sparkline
+// Personal Harness — syntax highlighter, markdown render, sparkline
 import { esc } from "./00-core.js";
 
   // ---- VS Code Dark+ Multi-Language Syntax Highlighter ----
@@ -539,7 +539,7 @@ import { esc } from "./00-core.js";
     el.innerHTML = pairs.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v ?? "-")}</dd>`).join("");
   }
 
-  // ---- Sparkline SVG helper for Fig 2 Monitor ----
+  // ---- Sparkline SVG helper for Monitor ----
   // opts: { unit, decimals, label } — embedded as data attributes so the monitor can show
   // a hover tooltip with the value at each point of the history series.
   export function makeSparkline(values, strokeColor, fillColor, fixedMax = null, opts = {}) {

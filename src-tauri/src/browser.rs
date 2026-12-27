@@ -51,19 +51,19 @@ const SNAPSHOT_JS = `(() => {
   const clean = (s, max = 120) => String(s ?? '').replace(/\\s+/g, ' ').trim().slice(0, max);
   const vw = window.innerWidth || 1280;
   const vh = window.innerHeight || 800;
-  for (const old of document.querySelectorAll('[data-strata-ref]')) old.removeAttribute('data-strata-ref');
+  for (const old of document.querySelectorAll('[data-ph-ref]')) old.removeAttribute('data-ph-ref');
   const sel = 'a[href],button,input:not([type="hidden"]),textarea,select,summary,[role="button"],[role="link"],[role="tab"],[onclick]';
   const elements = [];
   let seq = 0;
   for (const el of document.querySelectorAll(sel)) {
-    if (el.id === '__strata_cursor_host' || el.closest?.('#__strata_cursor_host')) continue;
+    if (el.id === '__ph_cursor_host' || el.closest?.('#__ph_cursor_host')) continue;
     if (elements.length >= 65) break;
     const st = getComputedStyle(el);
     if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity || '1') < 0.03) continue;
     const r = el.getBoundingClientRect();
     if (r.width < 4 || r.height < 4) continue;
     const ref = 'e' + (++seq);
-    el.setAttribute('data-strata-ref', ref);
+    el.setAttribute('data-ph-ref', ref);
     const label = clean(el.getAttribute('aria-label') || el.innerText || el.placeholder || el.value || el.getAttribute('title') || el.tagName);
     elements.push({
       ref,
@@ -174,11 +174,11 @@ const DEMO_PAGE_HTML = `<!doctype html>
 </html>`;
 
 const INSTALL_CURSOR_JS = `(() => {
-  if (window.__strataCursor && document.getElementById('__strata_cursor_host')) return true;
-  const old = document.getElementById('__strata_cursor_host');
+  if (window.__phCursor && document.getElementById('__ph_cursor_host')) return true;
+  const old = document.getElementById('__ph_cursor_host');
   if (old) old.remove();
   const host = document.createElement('div');
-  host.id = '__strata_cursor_host';
+  host.id = '__ph_cursor_host';
   host.style.cssText = 'position:fixed;inset:0;width:0;height:0;overflow:visible;pointer-events:none;z-index:2147483647;';
   const shadow = host.attachShadow({ mode: 'closed' });
   shadow.innerHTML = \`
@@ -249,7 +249,7 @@ const INSTALL_CURSOR_JS = `(() => {
   const ripple = shadow.getElementById('ripple');
   const label = shadow.getElementById('label');
   const cursor = shadow.getElementById('cursor');
-  window.__strataCursor = {
+  window.__phCursor = {
     set(opts) {
       const vw = window.innerWidth || 1280;
       const vh = window.innerHeight || 800;
@@ -344,7 +344,7 @@ const pageErrors = [];
 let stageServer = null;
 let stagePort = 0;
 let currentWorkdir = process.cwd();
-let stagedHtml = '<!doctype html><html><body><h2>Strata Visual Stage</h2></body></html>';
+let stagedHtml = '<!doctype html><html><body><h2>Personal Harness Visual Stage</h2></body></html>';
 let viewport = { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false };
 let browserHeaded = false;
 let lastUrl = '';
@@ -415,7 +415,7 @@ async function ensureBrowser() {
   if (ws && ws.readyState === 1) return;
   const exe = findBrowserExe();
   if (!exe) throw new Error('No Edge or Chrome browser found for visual inspection.');
-  profileDir = mkdtempSync(join(tmpdir(), 'strata-lite-browser-'));
+  profileDir = mkdtempSync(join(tmpdir(), 'personal-harness-browser-'));
   const launchArgs = browserHeaded
     ? [
         `--app=about:blank`,
@@ -524,7 +524,7 @@ async function ensureCursorOverlay() {
 async function setCursorVisual(opts) {
   try {
     const jsonOpts = JSON.stringify(opts);
-    await evalJson(`window.__strataCursor && window.__strataCursor.set(${jsonOpts})`);
+    await evalJson(`window.__phCursor && window.__phCursor.set(${jsonOpts})`);
   } catch {}
 }
 
@@ -588,7 +588,7 @@ async function resolveTarget(args) {
   if (args.ref) {
     const cleanRef = String(args.ref).replace(/^@/, '');
     const info = await evalJson(`(() => {
-      const el = document.querySelector('[data-strata-ref="${cleanRef}"]');
+      const el = document.querySelector('[data-ph-ref="${cleanRef}"]');
       if (!el) return null;
       el.scrollIntoView({ block: 'center', inline: 'nearest' });
       const r = el.getBoundingClientRect();
@@ -609,10 +609,10 @@ async function resolveTarget(args) {
   if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('Provide element ref or valid (x, y) coordinates.');
   const info = await evalJson(`(() => {
     const el = document.elementFromPoint(${x}, ${y});
-    if (!el || el.id === '__strata_cursor_host') return { x: ${x}, y: ${y}, rect: null, name: '', ref: '' };
+    if (!el || el.id === '__ph_cursor_host') return { x: ${x}, y: ${y}, rect: null, name: '', ref: '' };
     const hit = el.closest('a,button,input,textarea,select,[role="button"],[role="link"]') || el;
     const r = hit.getBoundingClientRect();
-    const ref = hit.getAttribute('data-strata-ref') || '';
+    const ref = hit.getAttribute('data-ph-ref') || '';
     const name = String(hit.getAttribute('aria-label') || hit.innerText || hit.placeholder || hit.value || hit.getAttribute('title') || hit.tagName || '').replace(/\\s+/g, ' ').trim().slice(0, 48);
     return {
       x: ${x},
@@ -740,7 +740,7 @@ async function handleAction(req) {
       const targetRel = filePathArg ? filePathArg.replace(/^[/\\]+/, '').replace(/\\/g, '/') : '';
       if (targetRel) {
         targetUrl = `http://127.0.0.1:${port}/${targetRel}`;
-      } else if (stagedHtml.includes('<h2>Strata Visual Stage</h2>')) {
+      } else if (stagedHtml.includes('<h2>Personal Harness Visual Stage</h2>')) {
         const latest = findLatestWorkspaceHtml(currentWorkdir);
         if (latest) {
           try { stagedHtml = readFileSync(join(currentWorkdir, latest), 'utf8'); } catch {}
@@ -923,7 +923,7 @@ async function handleAction(req) {
     const preview = fullText.length > 22 ? fullText.slice(0, 22) + '…' : fullText;
     const actionLabel = formatActionLabel(`Typing "${preview}"`, { ...target, name: '' });
     await performAnimatedClick('browser_type', target);
-    await evalJson(`(() => { const el = document.querySelector('[data-strata-ref="${target.ref || ''}"]'); if (el && el.focus) el.focus(); })()`);
+    await evalJson(`(() => { const el = document.querySelector('[data-ph-ref="${target.ref || ''}"]'); if (el && el.focus) el.focus(); })()`);
     await setCursorVisual({ x: target.x, y: target.y, visible: true, pressed: false, label: actionLabel, rect: target.rect, rippleScale: 0 });
     if (fullText.length > 0 && fullText.length <= 28) {
       const chars = Array.from(fullText);
@@ -1133,7 +1133,7 @@ impl BrowserManager {
         let base = std::env::var("APPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from("."));
-        base.join("StrataDesktopLite")
+        base.join("PersonalHarness")
             .join("runtime")
             .join("visual-browser-runner.mjs")
     }

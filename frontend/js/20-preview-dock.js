@@ -1,4 +1,4 @@
-// Strata Desktop Lite — preview drawer, right utility dock, side chat
+// Personal Harness — preview drawer, right utility dock, side chat
 import { $, appPrompt, appState, esc, fmtTokens, invoke, patchState, runRefresh, stripWinPrefix, toast } from "./00-core.js";
 import { buildCodePreviewEl } from "./10-highlight.js";
 import { clampPaneWidths } from "./110-init.js";
@@ -211,7 +211,7 @@ import { runCompactCommand } from "./40-nav-composer.js";
     }
   }
 
-  // ---- Unified Right Utility Dock (Fig 6-9) ----
+  // ---- Unified Right Utility Dock ----
   export const DOCK_TITLES = {
     context: "环境与上下文",
     terminal: "PowerShell 终端",

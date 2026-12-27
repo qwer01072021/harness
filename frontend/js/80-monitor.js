@@ -1,4 +1,4 @@
-// Strata Desktop Lite — telemetry, runtime refresh, monitor dashboard, log tail
+// Personal Harness — telemetry, runtime refresh, monitor dashboard, log tail
 import { activeConv } from "./30-conversations.js";
 import { $, appState, esc, fmtTokens, invoke, loadDailyTokens, patchState, runRefresh } from "./00-core.js";
 import { loadWorkspaceFiles } from "./70-workspace.js";
@@ -148,7 +148,7 @@ import { revealPath } from "./50-configs-prompt.js";
     } catch (e) {}
   }
 
-  // ---- Fig 2 Strata-Grade Monitor Dashboard ----
+  // ---- Monitor Dashboard ----
   export let monitorRefreshInFlight = null;
   export function refreshMonitorDashboard() {
     if (monitorRefreshInFlight) return monitorRefreshInFlight;
@@ -169,7 +169,7 @@ import { revealPath } from "./50-configs-prompt.js";
 
       const modelId = eng.model || appState.selectedConfig?.model_name || "未加载模型";
       const ctxMax = eng.max_context || appState.maxContext || 262144;
-      $("mon-model-heading").textContent = `${appState.selectedConfig?.shape_title || "Strata"} · ${modelId}`;
+      $("mon-model-heading").textContent = `${appState.selectedConfig?.shape_title || "本地模型"} · ${modelId}`;
       $("mon-model-sub").textContent = `${fmtTokens(ctxMax)} 上下文 · ${new Date().toLocaleString("zh-CN")}`;
 
       const lastReq = reqs[0] || {};
@@ -279,7 +279,7 @@ import { revealPath } from "./50-configs-prompt.js";
 
       if (!reqs.length) {
         $("mon-req-tbody").innerHTML = `<tr><td colspan="8" class="muted" style="text-align:center;padding:18px;">暂无引擎请求记录</td></tr>`;
-        $("mon-req-foot").textContent = "等待本机 Strata 引擎收到 API 请求…";
+        $("mon-req-foot").textContent = "等待本机推理引擎收到 API 请求…";
       } else {
         $("mon-req-tbody").innerHTML = reqs.map((r) => {
           const ts = r.time ? new Date(r.time * 1000).toLocaleTimeString("zh-CN", { hour12: false }) : "-";

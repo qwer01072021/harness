@@ -1,10 +1,9 @@
-//! Lightweight, read-only compatibility layer for the coding-agent harnesses
-//! already installed on this machine (OpenCode, Claude Code, Codex, Gemini /
-//! Antigravity and Strata itself).
+//! Read-only discovery layer for local instruction files, skills, commands, and
+//! named agents under the workspace and user configuration directories.
 //!
 //! Nothing in this module executes project files or third-party plugin code.
 //! It only discovers Markdown instructions, skills, commands and named agents,
-//! then exposes them to the existing Strata prompt/tool loop.
+//! then exposes them to the prompt/tool loop.
 
 use serde::Serialize;
 use serde_json::Value;
@@ -82,8 +81,8 @@ fn gemini_dir() -> PathBuf {
     home_dir().join(".gemini").join("config")
 }
 
-fn strata_data_dir() -> PathBuf {
-    appdata_dir().join("StrataDesktopLite")
+fn app_data_dir() -> PathBuf {
+    appdata_dir().join("PersonalHarness")
 }
 
 fn clean_path(path: &Path) -> String {
@@ -102,7 +101,7 @@ fn source_label(path: &Path) -> &'static str {
     } else if low.contains(".gemini") || low.contains("antigravity") || low.contains("\\gemini\\") {
         "Gemini"
     } else {
-        "Strata"
+        "Personal Harness"
     }
 }
 
@@ -236,7 +235,7 @@ fn skill_dirs(workdir: &Path) -> Vec<PathBuf> {
         workdir.join(".agents").join("skills"),
         workdir.join(".codex").join("skills"),
         workdir.join(".gemini").join("skills"),
-        strata_data_dir().join("skills"),
+        app_data_dir().join("skills"),
         opencode_dir().join("skills"),
         claude_dir().join("skills"),
         codex_dir().join("skills"),
@@ -670,7 +669,7 @@ impl InstructionAccumulator {
     fn add_global_files(&mut self) {
         for path in [
             opencode_dir().join("AGENTS.md"),
-            strata_data_dir().join("AGENTS.md"),
+            app_data_dir().join("AGENTS.md"),
             claude_dir().join("CLAUDE.md"),
             codex_dir().join("AGENTS.md"),
             gemini_dir().join("AGENTS.md"),
@@ -680,7 +679,7 @@ impl InstructionAccumulator {
     }
 
     fn add_project_files(&mut self, workdir: &Path) {
-        // Closest directory first, matching OpenCode's precedence.
+        // Closest directory first.
         for ancestor in workdir.ancestors() {
             for name in ["AGENTS.md", "CLAUDE.md", "STRATA.md", "GEMINI.md"] {
                 let path = ancestor.join(name);
