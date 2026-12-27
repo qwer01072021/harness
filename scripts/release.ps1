@@ -66,7 +66,9 @@ if (-not $sigFile) {
 $assetPath = $sigFile.FullName.Substring(0, $sigFile.FullName.Length - 4)
 $assetName = [System.IO.Path]::GetFileName($assetPath)
 $sigText = (Get-Content -Raw $sigFile.FullName).Trim()
-$encodedAsset = [System.Uri]::EscapeDataString($assetName)
+# GitHub Releases normalizes spaces in uploaded asset filenames to dots.
+$ghAssetName = $assetName -replace ' ', '.'
+$encodedAsset = [System.Uri]::EscapeDataString($ghAssetName)
 
 $manifest = [ordered]@{
   version  = $Version
