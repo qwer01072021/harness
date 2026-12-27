@@ -22,9 +22,34 @@ pub struct ModelProfileSummary {
     pub model_name: String,
     pub shape_title: String,
     pub arch: String,
+    pub engine_kind: String,
     pub port: u16,
     pub log_path: String,
     pub knobs: EditableKnobs,
+}
+
+/// Detect whether a launch JSON targets PolyStrata (KVMem) or original Strata.
+pub fn detect_engine_kind(root: &Value) -> &'static str {
+    if let Some(kind) = root.get("engine_kind").and_then(|v| v.as_str()) {
+        if kind.trim().eq_ignore_ascii_case("polystrata") {
+            return "polystrata";
+        }
+        if kind.trim().eq_ignore_ascii_case("strata") {
+            return "strata";
+        }
+    }
+    if let Some(exe) = root.get("exe").and_then(|v| v.as_str()) {
+        let lower = exe.to_ascii_lowercase();
+        if lower.contains("strata-poly") || lower.contains("polystrata") {
+            return "polystrata";
+        }
+    }
+    if let Some(args) = root.get("args").and_then(|v| v.as_array()) {
+        if has_flag(args, "--kvmem-budget") || has_flag(args, "--kvmem-gen-reserve") {
+            return "polystrata";
+        }
+    }
+    "strata"
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -88,8 +113,32 @@ pub struct EditableKnobs {
     pub mcp_max_rounds: Option<u32>,
     pub mcp_max_result_chars: Option<u64>,
 
-    // 5. Env Switches (STRATA_*)
+    // 5. Env Switches (STRATA_* / KVMEM_*)
     pub env: BTreeMap<String, String>,
+
+    // 6. PolyStrata (KVMem) Engine Fields
+    pub engine_kind: String,
+    pub kvmem_budget: String,
+    pub kvmem_gen_reserve: String,
+    pub kvmem_host_mib: String,
+    pub kvmem_block_tokens: String,
+    pub prompt_batch: String,
+    pub poly_threads: String,
+    pub expert_swaps: String,
+    pub elastic_experts: bool,
+    pub expert_profile: String,
+    pub ram_experts_mib: String,
+    pub poly_draft_mode: String,
+    pub poly_window: String,
+    pub dmtp_dir: String,
+    pub dmtp_weights: String,
+    pub dmtp_full_window: String,
+    pub dmtp_conf_cut: String,
+    pub tail_skip: String,
+    pub defer_rank: String,
+    pub kvmem_sessions: String,
+    pub kvmem_history_reuse: bool,
+    pub kvmem_sample_thinking: bool,
 }
 
 fn read_flag_value(args: &[Value], flag: &str) -> Option<String> {
@@ -204,6 +253,8 @@ pub fn extract_knobs(root: &Value) -> EditableKnobs {
     let args = root.get("args").and_then(|v| v.as_array()).map(|v| v.as_slice()).unwrap_or(&[]);
     let user_args = root.get("user_args").and_then(|v| v.as_array()).map(|v| v.as_slice()).unwrap_or(&[]);
     let sampling = root.get("sampling").and_then(|v| v.as_object());
+    let engine_kind = detect_engine_kind(root).to_string();
+    let is_poly = engine_kind == "polystrata";
 
     let mut env_map = BTreeMap::new();
     if let Some(env_obj) = root.get("env").and_then(|v| v.as_object()) {
@@ -274,14 +325,28 @@ pub fn extract_knobs(root: &Value) -> EditableKnobs {
         .or_else(|| root.get("draft_model").and_then(|v| v.as_str()).map(|s| s.to_string()))
         .unwrap_or_default();
 
+    let dmtp_dir = read_flag_value(args, "--dmtp")
+        .or_else(|| root.get("kvmem_dmtp_dir").and_then(|v| v.as_str()).map(|s| s.to_string()))
+        .unwrap_or_default();
+    let dmtp_weights = read_flag_value(args, "--dmtp-weights")
+        .or_else(|| root.get("kvmem_dmtp_weights").and_then(|v| v.as_str()).map(|s| s.to_string()))
+        .unwrap_or_else(|| "q8".into());
+    let poly_draft_mode = if has_flag(args, "--dmtp") || root.get("kvmem_dmtp").and_then(|v| v.as_bool()) == Some(true) {
+        "dmtp".to_string()
+    } else if has_flag(args, "--kvmem-mtp") {
+        "mtp".to_string()
+    } else {
+        "off".to_string()
+    };
+
     EditableKnobs {
-        kv: read_flag_value(args, "--kv").unwrap_or_else(|| "q4_0".into()),
+        kv: read_flag_value(args, "--kv").unwrap_or_else(|| if is_poly { "q8_0".into() } else { "q4_0".into() }),
         kv_grow: has_flag(args, "--kv-grow"),
         kv_resident: read_flag_value(args, "--kv-resident"),
         expert_cache: read_flag_value(args, "--expert-cache").unwrap_or_else(|| "960".into()),
         expert_cache_per_layer: has_flag(args, "--expert-cache-per-layer"),
         prefill: read_flag_value(args, "--prefill").unwrap_or_else(|| "2048".into()),
-        max_context: read_flag_value(args, "--max-context").unwrap_or_else(|| "262144".into()),
+        max_context: read_flag_value(args, "--max-context").unwrap_or_else(|| if is_poly { "393216".into() } else { "262144".into() }),
         conversation_cache_mib: read_flag_value(args, "--conversation-cache-mib")
             .unwrap_or_else(|| "4096".into()),
         conversation_cache_min_tokens: read_flag_value(args, "--conversation-cache-min-tokens")
@@ -368,6 +433,29 @@ pub fn extract_knobs(root: &Value) -> EditableKnobs {
         mcp_max_result_chars: read_opt_u64(root, "mcp_max_result_chars"),
 
         env: env_map,
+
+        engine_kind,
+        kvmem_budget: read_flag_value(args, "--kvmem-budget").unwrap_or_else(|| "16384".into()),
+        kvmem_gen_reserve: read_flag_value(args, "--kvmem-gen-reserve").unwrap_or_else(|| "2048".into()),
+        kvmem_host_mib: read_flag_value(args, "--kvmem-host-mib").unwrap_or_else(|| "12288".into()),
+        kvmem_block_tokens: read_flag_value(args, "--kvmem-block-tokens").unwrap_or_else(|| "32".into()),
+        prompt_batch: read_flag_value(args, "--prompt-batch").unwrap_or_else(|| "512".into()),
+        poly_threads: read_flag_value(args, "--threads").unwrap_or_default(),
+        expert_swaps: read_flag_value(args, "--expert-swaps").unwrap_or_default(),
+        elastic_experts: has_flag(args, "--elastic-experts"),
+        expert_profile: read_flag_value(args, "--expert-profile").unwrap_or_default(),
+        ram_experts_mib: read_flag_value(args, "--ram-experts-mib").unwrap_or_else(|| "-1".into()),
+        poly_draft_mode,
+        poly_window: read_flag_value(args, "--window").unwrap_or_else(|| "2".into()),
+        dmtp_dir,
+        dmtp_weights,
+        dmtp_full_window: read_flag_value(args, "--dmtp-full-window").unwrap_or_default(),
+        dmtp_conf_cut: read_flag_value(args, "--dmtp-conf-cut").unwrap_or_default(),
+        tail_skip: read_flag_value(args, "--tail-skip").unwrap_or_default(),
+        defer_rank: read_flag_value(args, "--defer-rank").unwrap_or_default(),
+        kvmem_sessions: read_flag_value(args, "--kvmem-sessions").unwrap_or_else(|| "4".into()),
+        kvmem_history_reuse: if is_poly { has_flag(args, "--kvmem-history-reuse") } else { false },
+        kvmem_sample_thinking: if is_poly { has_flag(args, "--kvmem-sample-thinking") } else { false },
     }
 }
 
@@ -403,12 +491,15 @@ fn summarize_config(path: &Path, root: &Value) -> ModelProfileSummary {
         .unwrap_or("")
         .to_string();
 
+    let engine_kind = detect_engine_kind(root).to_string();
+
     ModelProfileSummary {
         id,
         path: path.to_string_lossy().to_string(),
         model_name,
         shape_title,
         arch,
+        engine_kind,
         port,
         log_path,
         knobs: extract_knobs(root),
@@ -492,7 +583,7 @@ pub fn save_raw_config_file(config_path: &Path, raw_json: &str) -> Result<ModelP
     let _ = fs::copy(config_path, &bak);
     let pretty = serde_json::to_string_pretty(&parsed)
         .map_err(|e| format!("序列化 JSON 失败: {e}"))?;
-    fs::write(config_path, format!("{pretty}\n"))
+    crate::tools::atomic_write_string(config_path, &format!("{pretty}\n"))
         .map_err(|e| format!("写入配置文件失败 {}: {e}", config_path.display()))?;
     Ok(summarize_config(config_path, &parsed))
 }
@@ -516,6 +607,7 @@ pub fn save_knobs_to_config(config_path: &Path, knobs: &EditableKnobs) -> Result
     let mut root: Value = serde_json::from_str(&raw)
         .map_err(|e| format!("Invalid JSON in {}: {e}", config_path.display()))?;
 
+    let is_poly = detect_engine_kind(&root) == "polystrata";
     let mut args = root
         .get("args")
         .and_then(|v| v.as_array())
@@ -527,30 +619,93 @@ pub fn save_knobs_to_config(config_path: &Path, knobs: &EditableKnobs) -> Result
         .cloned()
         .unwrap_or_default();
 
-    for arr in [&mut args, &mut user_args] {
-        set_flag_value(arr, "--kv", &knobs.kv);
-        set_bool_flag(arr, "--kv-grow", knobs.kv_grow);
-        set_flag_value(arr, "--expert-cache", &knobs.expert_cache);
-        set_bool_flag(arr, "--expert-cache-per-layer", knobs.expert_cache_per_layer);
-        set_flag_value(arr, "--prefill", &knobs.prefill);
-        set_flag_value(arr, "--max-context", &knobs.max_context);
-        set_flag_value(arr, "--conversation-cache-mib", &knobs.conversation_cache_mib);
-        set_optional_flag_value(arr, "--conversation-cache-min-tokens", &knobs.conversation_cache_min_tokens);
-        set_optional_flag_value(arr, "--vram-reserve-mib", &knobs.vram_reserve_mib);
-        set_flag_value(arr, "--pool-affinity", &knobs.pool_affinity);
-        set_optional_flag_value(arr, "--host-core", &knobs.host_core);
-    }
+    if is_poly {
+        let poly_kv = match knobs.kv.trim() {
+            "f16" | "q8_0" | "int8" | "int8k" | "fp8" => knobs.kv.trim(),
+            _ => "q8_0",
+        };
+        set_flag_value(&mut args, "--kv", poly_kv);
+        set_optional_flag_value(&mut args, "--max-context", &knobs.max_context);
+        set_optional_flag_value(&mut args, "--prompt-batch", &knobs.prompt_batch);
+        set_optional_flag_value(&mut args, "--kvmem-budget", &knobs.kvmem_budget);
+        set_optional_flag_value(&mut args, "--kvmem-gen-reserve", &knobs.kvmem_gen_reserve);
+        let blk = if knobs.kvmem_block_tokens.trim() == "64" { "64" } else { "32" };
+        set_flag_value(&mut args, "--kvmem-block-tokens", blk);
+        set_optional_flag_value(&mut args, "--kvmem-host-mib", &knobs.kvmem_host_mib);
+        set_optional_flag_value(&mut args, "--vram-reserve-mib", &knobs.vram_reserve_mib);
+        set_optional_flag_value(&mut args, "--ram-experts-mib", &knobs.ram_experts_mib);
+        set_optional_flag_value(&mut args, "--threads", &knobs.poly_threads);
+        set_optional_flag_value(&mut args, "--expert-swaps", &knobs.expert_swaps);
+        set_bool_flag(&mut args, "--elastic-experts", knobs.elastic_experts);
+        set_optional_flag_value(&mut args, "--expert-profile", &knobs.expert_profile);
+        set_optional_flag_value(&mut args, "--kvmem-sessions", &knobs.kvmem_sessions);
+        set_bool_flag(&mut args, "--kvmem-history-reuse", knobs.kvmem_history_reuse);
+        set_bool_flag(&mut args, "--kvmem-sample-thinking", knobs.kvmem_sample_thinking);
 
-    if let Some(res_val) = knobs.kv_resident.as_deref().filter(|s| !s.trim().is_empty()) {
-        set_flag_value(&mut args, "--kv-resident", res_val.trim());
-        set_flag_value(&mut user_args, "--kv-resident", res_val.trim());
+        let ts = knobs.tail_skip.trim();
+        if ts.is_empty() || ts == "0" {
+            remove_flag_pair(&mut args, "--tail-skip");
+        } else {
+            set_flag_value(&mut args, "--tail-skip", ts);
+        }
+        set_optional_flag_value(&mut args, "--defer-rank", &knobs.defer_rank);
+
+        let p_mode = knobs.poly_draft_mode.trim();
+        let parsed_win = knobs.poly_window.trim().parse::<u64>().unwrap_or(2);
+        match p_mode {
+            "dmtp" => {
+                let win = parsed_win.clamp(2, 8);
+                set_bool_flag(&mut args, "--kvmem-mtp", true);
+                set_flag_value(&mut args, "--window", &win.to_string());
+                set_optional_flag_value(&mut args, "--dmtp", &knobs.dmtp_dir);
+                let wt = knobs.dmtp_weights.trim();
+                let wt_eff = if wt.is_empty() { "q8" } else { wt };
+                set_flag_value(&mut args, "--dmtp-weights", wt_eff);
+                set_optional_flag_value(&mut args, "--dmtp-full-window", &knobs.dmtp_full_window);
+                set_optional_flag_value(&mut args, "--dmtp-conf-cut", &knobs.dmtp_conf_cut);
+            }
+            "off" => {
+                set_bool_flag(&mut args, "--kvmem-mtp", false);
+                set_flag_value(&mut args, "--window", "1");
+                for f in ["--dmtp", "--dmtp-weights", "--dmtp-full-window", "--dmtp-conf-cut"] {
+                    remove_flag_pair(&mut args, f);
+                }
+            }
+            _ => {
+                let win = parsed_win.clamp(2, 4);
+                set_bool_flag(&mut args, "--kvmem-mtp", true);
+                set_flag_value(&mut args, "--window", &win.to_string());
+                for f in ["--dmtp", "--dmtp-weights", "--dmtp-full-window", "--dmtp-conf-cut"] {
+                    remove_flag_pair(&mut args, f);
+                }
+            }
+        }
     } else {
-        remove_flag_pair(&mut args, "--kv-resident");
-        remove_flag_pair(&mut user_args, "--kv-resident");
-    }
+        for arr in [&mut args, &mut user_args] {
+            set_flag_value(arr, "--kv", &knobs.kv);
+            set_bool_flag(arr, "--kv-grow", knobs.kv_grow);
+            set_flag_value(arr, "--expert-cache", &knobs.expert_cache);
+            set_bool_flag(arr, "--expert-cache-per-layer", knobs.expert_cache_per_layer);
+            set_flag_value(arr, "--prefill", &knobs.prefill);
+            set_flag_value(arr, "--max-context", &knobs.max_context);
+            set_flag_value(arr, "--conversation-cache-mib", &knobs.conversation_cache_mib);
+            set_optional_flag_value(arr, "--conversation-cache-min-tokens", &knobs.conversation_cache_min_tokens);
+            set_optional_flag_value(arr, "--vram-reserve-mib", &knobs.vram_reserve_mib);
+            set_flag_value(arr, "--pool-affinity", &knobs.pool_affinity);
+            set_optional_flag_value(arr, "--host-core", &knobs.host_core);
+        }
 
-    set_bool_flag(&mut args, "--prompt-cache-spread", knobs.prompt_cache_spread);
-    set_bool_flag(&mut user_args, "--prompt-cache-spread", knobs.prompt_cache_spread);
+        if let Some(res_val) = knobs.kv_resident.as_deref().filter(|s| !s.trim().is_empty()) {
+            set_flag_value(&mut args, "--kv-resident", res_val.trim());
+            set_flag_value(&mut user_args, "--kv-resident", res_val.trim());
+        } else {
+            remove_flag_pair(&mut args, "--kv-resident");
+            remove_flag_pair(&mut user_args, "--kv-resident");
+        }
+
+        set_bool_flag(&mut args, "--prompt-cache-spread", knobs.prompt_cache_spread);
+        set_bool_flag(&mut user_args, "--prompt-cache-spread", knobs.prompt_cache_spread);
+    }
 
     let obj = root
         .as_object_mut()
@@ -560,86 +715,120 @@ pub fn save_knobs_to_config(config_path: &Path, knobs: &EditableKnobs) -> Result
         obj.insert("port".into(), json!(knobs.port));
     }
 
-    let draft_choice = knobs.drafting.trim();
-    let effective_mtp = if !draft_choice.is_empty() {
-        draft_choice != "off"
-    } else {
-        knobs.mtp_enabled
-    };
-    if effective_mtp {
-        let eff_draft = if draft_choice.is_empty() { "mtp" } else { draft_choice };
-        obj.insert("drafting".into(), json!(eff_draft));
-        obj.insert("mtp".into(), json!(true));
-        if obj.contains_key("qwen4_mtp_mode") || obj.get("arch").and_then(|v| v.as_str()).unwrap_or("").contains("qwen4") {
-            obj.insert("qwen4_mtp_mode".into(), json!("on"));
-        }
-        if let Ok(spec_num) = knobs.mtp_spec.trim().parse::<u64>() {
-            if spec_num > 0 {
-                obj.insert("qwen4_mtp_spec".into(), json!(spec_num));
+    if is_poly {
+        obj.insert("engine_kind".into(), json!("polystrata"));
+        let p_mode = knobs.poly_draft_mode.trim();
+        let parsed_win = knobs.poly_window.trim().parse::<u64>().unwrap_or(2);
+        match p_mode {
+            "dmtp" => {
+                let win = parsed_win.clamp(2, 8);
+                obj.insert("kvmem_dmtp".into(), json!(true));
+                obj.insert("kvmem_mtp_drafts_max".into(), json!(win.saturating_sub(1)));
+                if !knobs.dmtp_dir.trim().is_empty() {
+                    obj.insert("kvmem_dmtp_dir".into(), json!(knobs.dmtp_dir.trim()));
+                }
+                let wt = knobs.dmtp_weights.trim();
+                obj.insert("kvmem_dmtp_weights".into(), json!(if wt.is_empty() { "q8" } else { wt }));
+            }
+            "off" => {
+                obj.insert("kvmem_dmtp".into(), json!(false));
+                obj.insert("kvmem_mtp_drafts_max".into(), json!(0));
+                obj.remove("kvmem_dmtp_dir");
+                obj.remove("kvmem_dmtp_weights");
+            }
+            _ => {
+                let win = parsed_win.clamp(2, 4);
+                obj.insert("kvmem_dmtp".into(), json!(false));
+                obj.insert("kvmem_mtp_drafts_max".into(), json!(win.saturating_sub(1)));
+                obj.remove("kvmem_dmtp_dir");
+                obj.remove("kvmem_dmtp_weights");
             }
         }
-        if !knobs.qwen4_mtp_path.trim().is_empty() {
-            obj.insert("qwen4_mtp".into(), json!(knobs.qwen4_mtp_path.trim()));
-        } else if obj.contains_key("qwen4_mtp") {
-            obj.remove("qwen4_mtp");
+        if let Ok(vr) = knobs.vram_reserve_mib.trim().parse::<u64>() {
+            obj.insert("kvmem_vram_reserve_mib".into(), json!(vr));
         }
-        if eff_draft == "dflash2" || eff_draft == "auto" {
-            for arr in [&mut args, &mut user_args] {
-                set_optional_flag_value(arr, "--spec", &knobs.dflash2_spec);
-                set_optional_flag_value(arr, "--draft-conf", &knobs.dflash2_conf);
-                set_optional_flag_value(arr, "--draft-tap", &knobs.dflash2_tap);
-                set_optional_flag_value(arr, "--draft-model", &knobs.dflash2_model);
-                if eff_draft == "dflash2" {
-                    remove_flag_pair(arr, "--spec-min-p");
-                } else {
+    } else {
+        let draft_choice = knobs.drafting.trim();
+        let effective_mtp = if !draft_choice.is_empty() {
+            draft_choice != "off"
+        } else {
+            knobs.mtp_enabled
+        };
+        if effective_mtp {
+            let eff_draft = if draft_choice.is_empty() { "mtp" } else { draft_choice };
+            obj.insert("drafting".into(), json!(eff_draft));
+            obj.insert("mtp".into(), json!(true));
+            if obj.contains_key("qwen4_mtp_mode") || obj.get("arch").and_then(|v| v.as_str()).unwrap_or("").contains("qwen4") {
+                obj.insert("qwen4_mtp_mode".into(), json!("on"));
+            }
+            if let Ok(spec_num) = knobs.mtp_spec.trim().parse::<u64>() {
+                if spec_num > 0 {
+                    obj.insert("qwen4_mtp_spec".into(), json!(spec_num));
+                }
+            }
+            if !knobs.qwen4_mtp_path.trim().is_empty() {
+                obj.insert("qwen4_mtp".into(), json!(knobs.qwen4_mtp_path.trim()));
+            } else if obj.contains_key("qwen4_mtp") {
+                obj.remove("qwen4_mtp");
+            }
+            if eff_draft == "dflash2" || eff_draft == "auto" {
+                for arr in [&mut args, &mut user_args] {
+                    set_optional_flag_value(arr, "--spec", &knobs.dflash2_spec);
+                    set_optional_flag_value(arr, "--draft-conf", &knobs.dflash2_conf);
+                    set_optional_flag_value(arr, "--draft-tap", &knobs.dflash2_tap);
+                    set_optional_flag_value(arr, "--draft-model", &knobs.dflash2_model);
+                    if eff_draft == "dflash2" {
+                        remove_flag_pair(arr, "--spec-min-p");
+                    } else {
+                        set_optional_flag_value(arr, "--spec-min-p", &knobs.spec_min_p);
+                    }
+                }
+            } else {
+                for arr in [&mut args, &mut user_args] {
+                    remove_flag_pair(arr, "--spec");
+                    remove_flag_pair(arr, "--draft-conf");
+                    remove_flag_pair(arr, "--draft-tap");
+                    remove_flag_pair(arr, "--draft-model");
                     set_optional_flag_value(arr, "--spec-min-p", &knobs.spec_min_p);
                 }
             }
         } else {
+            obj.insert("drafting".into(), json!("off"));
+            obj.insert("mtp".into(), json!(false));
+            if obj.contains_key("qwen4_mtp_mode") {
+                obj.insert("qwen4_mtp_mode".into(), json!("off"));
+            }
             for arr in [&mut args, &mut user_args] {
                 remove_flag_pair(arr, "--spec");
+                remove_flag_pair(arr, "--spec-min-p");
                 remove_flag_pair(arr, "--draft-conf");
                 remove_flag_pair(arr, "--draft-tap");
                 remove_flag_pair(arr, "--draft-model");
-                set_optional_flag_value(arr, "--spec-min-p", &knobs.spec_min_p);
             }
         }
-    } else {
-        obj.insert("drafting".into(), json!("off"));
-        obj.insert("mtp".into(), json!(false));
-        if obj.contains_key("qwen4_mtp_mode") {
-            obj.insert("qwen4_mtp_mode".into(), json!("off"));
-        }
-        for arr in [&mut args, &mut user_args] {
-            remove_flag_pair(arr, "--spec");
-            remove_flag_pair(arr, "--spec-min-p");
-            remove_flag_pair(arr, "--draft-conf");
-            remove_flag_pair(arr, "--draft-tap");
-            remove_flag_pair(arr, "--draft-model");
-        }
-    }
 
-    if knobs.batch_mtp {
-        obj.insert("batchMtp".into(), json!(true));
-    } else {
-        obj.remove("batchMtp");
-    }
-    if knobs.q4_loop == "on" || knobs.q4_loop == "off" {
-        if obj.contains_key("q4_loop") || knobs.q4_loop == "on" {
-            obj.insert("q4_loop".into(), json!(knobs.q4_loop));
+        if knobs.batch_mtp {
+            obj.insert("batchMtp".into(), json!(true));
+        } else {
+            obj.remove("batchMtp");
         }
-    }
-
-    obj.insert("prompt_cache_spread".into(), json!(knobs.prompt_cache_spread));
-    set_optional_obj_bool(obj, "vram_elastic", knobs.vram_elastic);
-    if !knobs.vram_reserve_mib.trim().is_empty() {
-        if let Ok(vr) = knobs.vram_reserve_mib.trim().parse::<u64>() {
-            if obj.contains_key("vram_reserve_mib") {
-                obj.insert("vram_reserve_mib".into(), json!(vr));
+        if knobs.q4_loop == "on" || knobs.q4_loop == "off" {
+            if obj.contains_key("q4_loop") || knobs.q4_loop == "on" {
+                obj.insert("q4_loop".into(), json!(knobs.q4_loop));
             }
         }
-    } else {
-        obj.remove("vram_reserve_mib");
+
+        obj.insert("prompt_cache_spread".into(), json!(knobs.prompt_cache_spread));
+        set_optional_obj_bool(obj, "vram_elastic", knobs.vram_elastic);
+        if !knobs.vram_reserve_mib.trim().is_empty() {
+            if let Ok(vr) = knobs.vram_reserve_mib.trim().parse::<u64>() {
+                if obj.contains_key("vram_reserve_mib") {
+                    obj.insert("vram_reserve_mib".into(), json!(vr));
+                }
+            }
+        } else {
+            obj.remove("vram_reserve_mib");
+        }
     }
 
     set_optional_obj_string(obj, "thinking", &knobs.thinking);
@@ -712,16 +901,20 @@ pub fn save_knobs_to_config(config_path: &Path, knobs: &EditableKnobs) -> Result
     }
     obj.insert("env".into(), Value::Object(env_obj));
 
-    obj.insert("args".into(), Value::Array(args.clone()));
-    obj.insert("user_args".into(), Value::Array(user_args));
-    obj.insert("args_written".into(), Value::Array(args));
+    if is_poly {
+        obj.insert("args".into(), Value::Array(args));
+    } else {
+        obj.insert("args".into(), Value::Array(args.clone()));
+        obj.insert("user_args".into(), Value::Array(user_args));
+        obj.insert("args_written".into(), Value::Array(args));
+    }
 
     let bak = PathBuf::from(format!("{}.bak", config_path.display()));
     let _ = fs::copy(config_path, &bak);
 
     let pretty = serde_json::to_string_pretty(&root)
         .map_err(|e| format!("Failed to serialize config: {e}"))?;
-    fs::write(config_path, format!("{pretty}\n"))
+    crate::tools::atomic_write_string(config_path, &format!("{pretty}\n"))
         .map_err(|e| format!("Failed to write {}: {e}", config_path.display()))?;
 
     Ok(summarize_config(config_path, &root))

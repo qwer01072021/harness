@@ -1,7 +1,7 @@
 // Strata Desktop Lite — model configs, workdir UI, explorer, harness, prompt panel
 import { activeConv, saveConversations } from "./30-conversations.js";
 import { $, appState, esc, invoke, patchState, stripWinPrefix, toast } from "./00-core.js";
-import { loadRawJsonFromDisk, renderEnvRows, updateDraftingModeUI } from "./85-model-config.js";
+import { loadRawJsonFromDisk, renderEnvRows, updateDraftingModeUI, updateEngineModeUI, updatePolyDraftModeUI } from "./85-model-config.js";
 import { renderKV } from "./10-highlight.js";
 import { renderSettingsHarness, renderSettingsStorage } from "./100-settings.js";
 import { updateTelemetryDisplays } from "./80-monitor.js";
@@ -62,13 +62,23 @@ import { updateTelemetryDisplays } from "./80-monitor.js";
     $("topbar-model-name").textContent = cfg.id;
 
     const k = cfg.knobs || {};
-    patchState({ maxContext: Number(k.max_context || 262144) || 262144 });
+    const isPoly = (cfg.engine_kind || k.engine_kind) === "polystrata";
+    patchState({ maxContext: Number(k.max_context || (isPoly ? 393216 : 262144)) || 262144 });
 
     // 1. Context, VRAM & Expert Cache
     $("k-kv").value = k.kv || "q4_0";
-    $("k-max-context").value = k.max_context || "262144";
+    $("p-kv").value = ["f16", "q8_0", "int8", "int8k", "fp8"].includes(k.kv) ? k.kv : "q8_0";
+    $("k-max-context").value = k.max_context || (isPoly ? "393216" : "262144");
     $("k-expert-cache").value = k.expert_cache || "960";
     $("k-vram-reserve-mib").value = k.vram_reserve_mib || "";
+    $("p-kvmem-budget").value = k.kvmem_budget || "16384";
+    $("p-kvmem-reserve").value = k.kvmem_gen_reserve || "2048";
+    $("p-kvmem-host-mib").value = k.kvmem_host_mib || "12288";
+    $("p-kvmem-block").value = k.kvmem_block_tokens === "64" ? "64" : "32";
+    $("p-ram-experts-mib").value = k.ram_experts_mib || "-1";
+    $("p-kvmem-sessions").value = k.kvmem_sessions || "4";
+    $("p-kvmem-reuse").checked = Boolean(k.kvmem_history_reuse);
+    $("p-kvmem-sample-think").checked = Boolean(k.kvmem_sample_thinking);
     $("k-conv-cache").value = k.conversation_cache_mib || "4096";
     $("k-conv-min-tokens").value = k.conversation_cache_min_tokens || "";
     $("k-kv-resident").value = k.kv_resident || "";
@@ -78,6 +88,20 @@ import { updateTelemetryDisplays } from "./80-monitor.js";
     $("k-vram-elastic").checked = k.vram_elastic !== false && k.vram_elastic !== null ? Boolean(k.vram_elastic) : false;
 
     // 2. Performance, Drafting & CPU
+    $("p-draft-mode").value = k.poly_draft_mode || "mtp";
+    $("p-window").value = k.poly_window || "2";
+    $("p-prompt-batch").value = k.prompt_batch || "512";
+    $("p-threads").value = k.poly_threads || "";
+    $("p-expert-swaps").value = k.expert_swaps || "";
+    $("p-expert-profile").value = k.expert_profile || "";
+    $("p-elastic-experts").checked = Boolean(k.elastic_experts);
+    $("p-dmtp-dir").value = k.dmtp_dir || "";
+    $("p-dmtp-weights").value = k.dmtp_weights || "q8";
+    $("p-dmtp-full-window").value = k.dmtp_full_window || "";
+    $("p-dmtp-conf-cut").value = k.dmtp_conf_cut || "";
+    $("p-tail-skip").value = k.tail_skip || "";
+    $("p-defer-rank").value = k.defer_rank || "";
+
     $("k-drafting").value = k.drafting || (k.mtp_enabled ? "mtp" : "off");
     $("k-prefill").value = k.prefill || "2048";
     $("k-mtp-spec").value = k.mtp_spec || "";
@@ -91,7 +115,9 @@ import { updateTelemetryDisplays } from "./80-monitor.js";
     $("k-host-core").value = k.host_core || "last";
     $("k-q4-loop").value = k.q4_loop || "off";
     $("k-batch-mtp").checked = Boolean(k.batch_mtp);
-    updateDraftingModeUI();
+    updateEngineModeUI(isPoly);
+    if (isPoly) updatePolyDraftModeUI();
+    else updateDraftingModeUI();
 
     // 3. Responses, Thinking & Sampling
     $("k-thinking").value = k.thinking || "on";
@@ -137,10 +163,16 @@ import { updateTelemetryDisplays } from "./80-monitor.js";
 
   export function renderProfileSelect() {
     $("profile-select").innerHTML = appState.configs
-      .map((c, idx) => `<option value="${idx}">${esc(c.id)} (${esc(c.model_name)})</option>`)
+      .map((c, idx) => {
+        const badge = c.engine_kind === "polystrata" ? "[Poly] " : "";
+        return `<option value="${idx}">${badge}${esc(c.id)} (${esc(c.model_name)})</option>`;
+      })
       .join("");
     $("composer-model-select").innerHTML = appState.configs
-      .map((c, idx) => `<option value="${idx}">${esc(c.id)}</option>`)
+      .map((c, idx) => {
+        const badge = c.engine_kind === "polystrata" ? "[Poly] " : "";
+        return `<option value="${idx}">${badge}${esc(c.id)}</option>`;
+      })
       .join("");
     if (appState.configs.length) {
       const idx = Math.min(appState.selectedIdx, appState.configs.length - 1);

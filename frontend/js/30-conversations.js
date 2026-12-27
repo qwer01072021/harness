@@ -1,7 +1,7 @@
 // Strata Desktop Lite — conversation persistence, thread rendering
 import { $, STORAGE_CONVS, appConfirm, appState, esc, fmtAge, fmtSecs, invoke, patchState, stripWinPrefix, toast } from "./00-core.js";
 import { autoResizePrompt, stopLoopCommand, switchTab } from "./40-nav-composer.js";
-import { createAssistantCard, dispatchPromptSubmission, scrollBottom } from "./90-chat-serving.js";
+import { createActionGroupElement, createAssistantCard, dispatchPromptSubmission, renderQueueDock, scrollBottom, updateThinkingIndicator } from "./90-chat-serving.js";
 import { openPreviewDrawer } from "./20-preview-dock.js";
 import { renderMarkdown } from "./10-highlight.js";
 import { updateTelemetryDisplays } from "./80-monitor.js";
@@ -157,21 +157,34 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
     }
   });
 
-  export function renderTodoStages(container, stages) {
+  export function renderTodoStages(container, stages, elapsedMs = null) {
     if (!Array.isArray(stages) || !stages.length) {
       container.hidden = true;
       return;
     }
+    const wasOpen = Boolean(container.open);
     container.hidden = false;
+    container.open = wasOpen;
     const doneCnt = stages.filter((s) => s.status === "done").length;
+    const headText = doneCnt === stages.length
+      ? `已完成 ${stages.length} 个阶段`
+      : `已完成 ${doneCnt} / ${stages.length} 个阶段`;
+    const timeText = elapsedMs ? fmtSecs(elapsedMs) : "";
     container.innerHTML = `
-      <div class="todo-card__head">✓ 已完成 ${doneCnt} / ${stages.length} 个阶段</div>
-      ${stages
-        .map((s) => {
-          const icon = s.status === "done" ? "✓" : s.status === "in_progress" ? "◐" : "○";
-          return `<div class="todo-stage" data-status="${esc(s.status)}"><span>${icon}</span><span>${esc(s.title)}</span></div>`;
-        })
-        .join("")}`;
+      <summary class="todo-card__head">
+        <span class="todo-card__check">✓</span>
+        <span class="todo-card__title">${esc(headText)}</span>
+        <span class="todo-card__time">${esc(timeText)}</span>
+        <span class="todo-card__chev">›</span>
+      </summary>
+      <div class="todo-card__list">
+        ${stages
+          .map((s) => {
+            const icon = s.status === "done" ? "✓" : s.status === "in_progress" ? "◐" : "○";
+            return `<div class="todo-stage" data-status="${esc(s.status)}"><span>${icon}</span><span>${esc(s.title)}</span></div>`;
+          })
+          .join("")}
+      </div>`;
   }
 
   export function fmtBytes(bytes) {
@@ -200,75 +213,29 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
       }
     }
 
-    let card = Array.from(wrap.children).find((el) => el.dataset?.fileKey === key);
-    if (!card) {
-      card = document.createElement("div");
-      card.className = "preview-artifact";
-      card.dataset.fileKey = key;
-      wrap.append(card);
+    // Compact single-line summary bar: details live in the right sidebar tree.
+    const items = Array.isArray(storeArr) && storeArr.length ? storeArr : [info];
+    let bar = wrap.querySelector(".artifact-summary");
+    if (!bar) {
+      bar = document.createElement("button");
+      bar.type = "button";
+      bar.className = "artifact-summary";
+      wrap.append(bar);
     }
-
-    const sizeTxt = fmtBytes(info.size);
-    const addTxt = info.added_lines > 0 ? `<span class="diff-add">+${info.added_lines}</span>` : "";
-    const delTxt = info.removed_lines > 0 ? `<span class="diff-del">-${info.removed_lines}</span>` : "";
-    const metaParts = [sizeTxt ? `<span>${esc(sizeTxt)}</span>` : "", addTxt, delTxt].filter(Boolean).join(" · ");
-    const targetPath = stripWinPrefix(info.abs_path || info.rel_path || "");
-
-    card.innerHTML = `
-      <span class="preview-artifact__badge">${esc(info.ext || "file")}</span>
-      <div class="preview-artifact__info">
-        <span class="preview-artifact__name" title="${esc(targetPath)}">${esc(info.title || info.rel_path)}</span>
-        ${metaParts ? `<div class="preview-artifact__meta">${metaParts}</div>` : `<div class="preview-artifact__meta">${esc(targetPath)}</div>`}
-      </div>
-      <div class="preview-artifact__actions">
-        <button class="st-btn st-btn--sm" data-act="preview" type="button">预览</button>
-        <div class="split-btn-group">
-          <button type="button" data-act="open">打开</button>
-          <button type="button" class="split-btn-group__more" data-act="more" title="更多操作"><svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5L6 8L9.5 4.5"/></svg></button>
-        </div>
-      </div>
-      <div class="artifact-menu" hidden>
-        <button type="button" data-menu="open">在默认应用中打开</button>
-        <button type="button" data-menu="reveal">在文件管理器中显示</button>
-        <button type="button" data-menu="copy">复制文件路径</button>
-      </div>`;
-
-    const doPreview = async () => {
-      try {
-        const res = await invoke("read_preview_file", { relPath: info.abs_path || info.rel_path });
-        openPreviewDrawer({
-          title: info.title || info.rel_path,
-          url: stripWinPrefix(res.abs_path || targetPath),
-          absPath: res.abs_path || targetPath,
-          image: res.kind === "image" ? res.data_url : null,
-          html: res.kind === "html" || res.kind === "svg" ? res.content : null,
-          text: res.kind === "text" ? res.content : null,
-          binary: res.kind === "binary",
-        });
-      } catch (e) {
-        toast("预览失败: " + e);
+    const names = items
+      .map((it) => stripWinPrefix(it.rel_path || it.abs_path || it.title || "").split(/[\\/]/).pop())
+      .filter(Boolean);
+    const shown = names.slice(0, 3).join("、") + (names.length > 3 ? ` 等 ${names.length} 项` : "");
+    bar.innerHTML = `📁 本轮修改 · ${names.length} 个文件<span class="artifact-summary__names">${esc(shown)}</span><span class="artifact-summary__go">在侧栏查看 ›</span>`;
+    bar.onclick = () => {
+      // 派发所有文件路径，让树依次登记并展开
+      for (const it of items) {
+        const rel = stripWinPrefix(it.rel_path || it.abs_path || "");
+        if (rel) {
+          document.dispatchEvent(new CustomEvent("strata:reveal-file", { detail: rel }));
+        }
       }
     };
-
-    card.querySelector('[data-act="preview"]').addEventListener("click", doPreview);
-    card.querySelector('[data-act="open"]').addEventListener("click", () => {
-      invoke("open_file_external", { path: targetPath }).catch((e) => toast("打开失败: " + e));
-    });
-    const menu = card.querySelector(".artifact-menu");
-    card.querySelector('[data-act="more"]').addEventListener("click", (e) => {
-      e.stopPropagation();
-      const willOpen = menu.hidden;
-      document.querySelectorAll(".artifact-menu").forEach((m) => { m.hidden = true; });
-      menu.hidden = !willOpen;
-    });
-    menu.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const act = e.target.closest("button")?.dataset.menu;
-      menu.hidden = true;
-      if (act === "open") invoke("open_file_external", { path: targetPath }).catch((err) => toast("打开失败: " + err));
-      else if (act === "reveal") invoke("reveal_in_explorer", { path: targetPath }).catch((err) => toast("打开目录失败: " + err));
-      else if (act === "copy") navigator.clipboard?.writeText(targetPath);
-    });
   }
 
   export function appendCompactNoticeCard(info) {
@@ -403,41 +370,48 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
       } else if (ent.role === "user") {
         const userMsg = document.createElement("div");
         userMsg.className = "msg msg--user";
+        const steerHtml = ent.interjected ? `<div class="msg__steer-tag">中途插话</div>` : "";
         const attHtml = Array.isArray(ent.attachments) && ent.attachments.length
           ? `<div class="msg__atts">${ent.attachments.map((a) => `<span class="msg__att-tag">${esc(a.name)}</span>`).join("")}</div>`
           : "";
-        userMsg.innerHTML = `${attHtml}<div class="msg__bubble">${esc(ent.text || "")}</div>`;
+        userMsg.innerHTML = `${steerHtml}${attHtml}<div class="msg__bubble">${esc(ent.text || "(已附加文件)")}</div>`;
         userMsg.append(buildMessageFooter(ent, idx));
         thread.append(userMsg);
       } else {
         const card = createAssistantCard();
         if (ent.thinking) {
           card.thinkingText = ent.thinking;
-          card.thinkBody.hidden = false;
-          card.thinkBody.textContent = ent.thinking;
+          updateThinkingIndicator(card);
         }
-        if (Array.isArray(ent.tools)) {
-          for (const t of ent.tools) {
-            const tc = document.createElement("div");
-            tc.className = "tool-card" + (t.ok === false ? " is-failed" : "");
-            const argStr = JSON.stringify(t.args || {});
-            const cls = t.ok === false ? "tool-badge--err" : "tool-badge--ok";
-            const txt = t.ok === false ? "失败" : "成功";
-            tc.innerHTML = `
-              <div class="tool-card__head">
-                <span class="tool-card__name">${esc(t.name)}</span>
-                <span class="tool-card__preview">${esc(argStr)}</span>
-                <span class="tool-badge ${cls}">${txt}</span>
-              </div>
-              <div class="tool-card__body">${esc("ARGS:\n" + argStr + "\n\nRESULT:\n" + JSON.stringify(t.result || {}, null, 2))}</div>`;
-            card.toolsWrap.append(tc);
+        if (Array.isArray(ent.segments) && ent.segments.length) {
+          for (const seg of ent.segments) {
+            if (seg.type === "tools" && Array.isArray(seg.items) && seg.items.length) {
+              const group = createActionGroupElement(seg.items.map((it) => ({ ...it, status: "done" })));
+              card.timelineEl.append(group.el);
+            } else if (seg.type === "text" && seg.text) {
+              const el = document.createElement("div");
+              el.className = "md-body timeline-text";
+              el.innerHTML = renderMarkdown(seg.text);
+              card.timelineEl.append(el);
+            }
+          }
+        } else {
+          // Backward compatibility for older saved conversations without segments
+          if (Array.isArray(ent.tools) && ent.tools.length) {
+            const group = createActionGroupElement(ent.tools.map((it) => ({ ...it, status: "done" })));
+            card.timelineEl.append(group.el);
+          }
+          if (ent.text) {
+            const el = document.createElement("div");
+            el.className = "md-body timeline-text";
+            el.innerHTML = renderMarkdown(ent.text);
+            card.timelineEl.append(el);
           }
         }
-        if (Array.isArray(ent.todos) && ent.todos.length) renderTodoStages(card.todoEl, ent.todos);
-        if (Array.isArray(ent.previews)) ent.previews.forEach((p) => upsertPreviewArtifact(card.previewsWrap, p));
+        if (Array.isArray(ent.todos) && ent.todos.length) renderTodoStages(card.todoEl, ent.todos, ent.elapsedMs || null);
+        if (Array.isArray(ent.previews)) ent.previews.forEach((p) => upsertPreviewArtifact(card.previewsWrap, p, ent.previews));
         card.answerText = ent.text || "";
-        card.mdEl.innerHTML = renderMarkdown(card.answerText);
-        card.summaryLabel.textContent = ent.summaryText || `已工作 ${fmtSecs(ent.elapsedMs || 1000)}`;
+        card.summaryLabel.textContent = ent.summaryText || `已完成 · ${fmtSecs(ent.elapsedMs || 1000)}`;
         card.footEl.replaceWith(buildMessageFooter(ent, idx));
       }
     });
@@ -473,6 +447,7 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
     if (conv.workdir) updateWorkdirUI(conv.workdir);
     renderConversationThread(conv);
     renderConversations();
+    renderQueueDock();
     updateTelemetryDisplays({});
     saveConversations();
   }

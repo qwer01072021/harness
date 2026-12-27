@@ -61,19 +61,41 @@ import { revealPath } from "./50-configs-prompt.js";
     $("cs-daily-text").textContent = `今日 ${fmtTokens(daily)} · 会话 ${fmtTokens(sessionTokens)}`;
   }
 
+  // 预填充速率只应统计 GPU 真正新读取的词元：引擎的 prefill_tok_s_mean 以及
+  // prompt_tokens/prompt_ms 兜底算法都把前缀缓存已复用的词元算进去，缓存命中时
+  // 会得出几十万词元/秒的荒谬值。这里用 (prompt_tokens - reused) / prompt_s 修正。
+  export function effectivePrefillTokS(live = {}, lastReq = {}, fallback = 0) {
+    const total = Number(lastReq.prompt_tokens ?? live.prompt_tokens ?? 0) || 0;
+    const reused = Number(lastReq.reused ?? live.reused ?? 0) || 0;
+    const promptMs = Number(lastReq.prompt_ms) || 0;
+    if (promptMs > 0 && total > 0) {
+      const fresh = Math.max(0, total - reused);
+      return fresh / (promptMs / 1000);
+    }
+    const mean = live.prefill_tok_s_mean;
+    if (typeof mean === "number" && mean > 0) {
+      return total > 0 ? mean * (Math.max(0, total - reused) / total) : mean;
+    }
+    return Number(fallback) || 0;
+  }
+
   export async function refreshRuntime() {
     try {
       const [snap, sess] = await Promise.all([invoke("get_runtime_snapshot"), invoke("get_session_overview")]);
       const h = snap.health;
-      patchState({ runningEngine: Boolean(snap.managed_pid || h) });
+      patchState({ runningEngine: Boolean(snap.managed_pid || h || snap.cloud_mode) });
       if (h?.max_context) patchState({ maxContext: Number(h.max_context) });
+      if (snap.cloud_mode && snap.cloud_model) patchState({ maxContext: Number(appState.settings.cloud_context || 131072) });
 
       let state = "offline";
       let text = "引擎未启动";
       const live = snap.metrics?.live || {};
       const liveState = String(live.state || "");
       const engineActive = sess.busy || snap.status?.busy || liveState === "decoding" || liveState === "generating" || liveState === "reading";
-      if (!h) {
+      if (!h && snap.cloud_mode) {
+        state = "ready";
+        text = `云端 · ${snap.cloud_model || "API"}`;
+      } else if (!h) {
         state = snap.managed_pid ? "busy" : "offline";
         text = snap.managed_pid ? "模型加载中…" : "引擎未启动";
       } else if (engineActive) {
@@ -89,6 +111,9 @@ import { revealPath } from "./50-configs-prompt.js";
       if (h?.model) {
         $("topbar-model-name").textContent = h.model;
         $("sb-model-sub").textContent = `${text} · ${h.model}`;
+      } else if (snap.cloud_mode && snap.cloud_model) {
+        $("topbar-model-name").textContent = snap.cloud_model;
+        $("sb-model-sub").textContent = `${text} · ${snap.cloud_model}`;
       } else if (appState.selectedConfig) {
         $("sb-model-sub").textContent = `${text} · ${appState.selectedConfig.model_name}`;
       }
@@ -102,11 +127,7 @@ import { revealPath } from "./50-configs-prompt.js";
       const liveTokS = typeof live.tok_s === "number" && live.tok_s > 0
         ? live.tok_s
         : (typeof hwMetrics.tok_s === "number" && hwMetrics.tok_s > 0 ? hwMetrics.tok_s : (appState.liveMetrics?.stream_tok_s || latestReq.decode_tok_s || baseM.tok_s || 0));
-      const livePpts = typeof live.prefill_tok_s_mean === "number" && live.prefill_tok_s_mean > 0
-        ? live.prefill_tok_s_mean
-        : (latestReq.prompt_tokens && latestReq.prompt_ms
-            ? (latestReq.prompt_tokens / (latestReq.prompt_ms / 1000))
-            : (baseM.prompt_tok_s || 0));
+      const livePpts = effectivePrefillTokS(live, latestReq, baseM.prompt_tok_s || 0);
       const livePromptTok = live.prompt_tokens ?? latestReq.prompt_tokens ?? baseM.prompt_tokens ?? 0;
       const liveReused = live.reused ?? latestReq.reused ?? baseM.reused_tokens ?? 0;
 
@@ -153,7 +174,7 @@ import { revealPath } from "./50-configs-prompt.js";
 
       const lastReq = reqs[0] || {};
       const decTokS = live.tok_s ?? lastReq.decode_tok_s ?? appState.lastMetrics?.tok_s ?? 0;
-      const ppts = live.prefill_tok_s_mean ?? appState.lastMetrics?.prompt_tok_s ?? (lastReq.prompt_tokens && lastReq.prompt_ms ? (lastReq.prompt_tokens / (lastReq.prompt_ms / 1000)) : 0);
+      const ppts = effectivePrefillTokS(live, lastReq, appState.lastMetrics?.prompt_tok_s || 0);
 
       const vramUsedGb = (hw.gpu_mem_used || 0) / (1024 ** 3);
       const vramTotalGb = Math.max(0.1, (hw.gpu_mem_total || 1) / (1024 ** 3));
@@ -166,50 +187,50 @@ import { revealPath } from "./50-configs-prompt.js";
           title: "速度", badge: d.connected ? "实测" : "最近会话",
           big: `${Number(decTokS).toFixed(1)}`, unit: "词元/秒",
           rightBig: `${Math.round(ppts)}`, rightUnit: "词元/秒",
-          sub: "上次请求的解码 · 右侧为预填充",
-          spark: makeSparkline(hist.tok_s, "#10b981", "rgba(16,185,129,.16)"),
+          sub: "上次请求的解码 · 右侧为预填充（仅计新读取词元）",
+          spark: makeSparkline(hist.tok_s, "#10b981", "rgba(16,185,129,.16)", null, { unit: "词元/秒", decimals: 1, label: "解码速度" }),
         },
         {
           title: "GPU 负载", badge: "实测",
           big: `${Math.round(hw.gpu_util || 0)}`, unit: "%",
           sub: hw.gpu_name || "GPU",
-          spark: makeSparkline(hist.gpu_util, "#10b981", "rgba(16,185,129,.18)", 100),
+          spark: makeSparkline(hist.gpu_util, "#10b981", "rgba(16,185,129,.18)", 100, { unit: "%", decimals: 0, label: "GPU 利用率" }),
         },
         {
           title: "显存", badge: "实测",
           big: `${vramUsedGb.toFixed(1)}`, unit: `/ ${vramTotalGb.toFixed(0)} GB`,
           sub: expSlots !== "-" ? `已缓存 ${expSlots} 个专家` : "GPU VRAM 已分配",
-          spark: makeSparkline(hist.gpu_mem_used, "#14b8a6", "rgba(20,184,166,.18)", vramTotalGb),
+          spark: makeSparkline(hist.gpu_mem_used, "#14b8a6", "rgba(20,184,166,.18)", vramTotalGb, { unit: "GB", decimals: 2, label: "显存占用" }),
         },
         {
           title: "GPU 温度", badge: "实测",
           big: `${Math.round(hw.gpu_temp || 0)}`, unit: "°C",
           sub: hw.gpu_name || "核心温度",
-          spark: makeSparkline(hist.gpu_temp, "#f59e0b", "rgba(245,158,11,.15)", 95),
+          spark: makeSparkline(hist.gpu_temp, "#f59e0b", "rgba(245,158,11,.15)", 95, { unit: "°C", decimals: 0, label: "GPU 温度" }),
         },
         {
           title: "功率", badge: "实测",
           big: `${Math.round(hw.gpu_power || 0)}`, unit: "W",
           sub: hw.gpu_power_limit ? `/ ${Math.round(hw.gpu_power_limit)} W 上限` : "实时功耗",
-          spark: makeSparkline(hist.gpu_power, "#10b981", "rgba(16,185,129,.15)", hw.gpu_power_limit || 300),
+          spark: makeSparkline(hist.gpu_power, "#10b981", "rgba(16,185,129,.15)", hw.gpu_power_limit || 300, { unit: "W", decimals: 0, label: "功耗" }),
         },
         {
           title: "PCIe", badge: "实测",
           big: hw.gpu_pcie_gen ? `Gen${hw.gpu_pcie_gen}` : "-", unit: hw.gpu_pcie_width ? `x${hw.gpu_pcie_width}` : "",
           sub: `传输至 GPU ${Number(hw.gpu_pcie_rx_mb || 0).toFixed(1)} MB/s`,
-          spark: makeSparkline(hist.gpu_pcie_rx_mb, "#3b82f6", "rgba(59,130,246,.16)"),
+          spark: makeSparkline(hist.gpu_pcie_rx_mb, "#3b82f6", "rgba(59,130,246,.16)", null, { unit: "MB/s", decimals: 1, label: "PCIe 接收" }),
         },
         {
           title: "CPU", badge: "实测",
           big: `${Math.round(hw.cpu || 0)}`, unit: "%",
           sub: `${hw.cpu_name || "CPU"} · ${hw.cpu_threads || "-"} threads`,
-          spark: makeSparkline(hist.cpu, "#10b981", "rgba(16,185,129,.16)", 100),
+          spark: makeSparkline(hist.cpu, "#10b981", "rgba(16,185,129,.16)", 100, { unit: "%", decimals: 0, label: "CPU 利用率" }),
         },
         {
           title: "磁盘读取", badge: d.connected ? "实测" : "本地",
           big: `${Number(hw.disk_read_mb || 0).toFixed(1)}`, unit: "MB/s",
           sub: `写入 ${Number(hw.disk_write_mb || 0).toFixed(1)} MB/s`,
-          spark: makeSparkline(hist.disk_read_mb, "#3b82f6", "rgba(59,130,246,.16)"),
+          spark: makeSparkline(hist.disk_read_mb, "#3b82f6", "rgba(59,130,246,.16)", null, { unit: "MB/s", decimals: 1, label: "磁盘读取" }),
         },
       ];
 
@@ -228,6 +249,8 @@ import { revealPath } from "./50-configs-prompt.js";
       $("ms-cost").textContent = `¥${Number(hw.cost_rmb || 0).toFixed(2)}`;
       $("ms-fan").textContent = hw.gpu_fan != null ? `${Math.round(hw.gpu_fan)}%` : "-";
       $("ms-clock").textContent = hw.gpu_clock_mhz != null ? `${Math.round(hw.gpu_clock_mhz)} MHz` : "-";
+      const dwTotalMb = Number(hw.disk_write_total_mb || 0);
+      $("ms-disk-write").textContent = dwTotalMb >= 1024 ? `${(dwTotalMb / 1024).toFixed(2)} GB` : `${dwTotalMb.toFixed(1)} MB`;
       const stateMap = { idle: "空闲就绪", generating: "生成中", reading: "预填充提示词", unloaded: "模型未加载" };
       $("ms-state").textContent = d.connected ? (stateMap[live.state] || live.state || "运行中") : "引擎未连接";
 
@@ -313,6 +336,32 @@ import { revealPath } from "./50-configs-prompt.js";
     drawer.hidden = !drawer.hidden;
     if (!drawer.hidden) refreshLogTail();
   });
+
+  // 监控曲线悬停提示：显示曲线上对应时刻的数值（历史序列约每秒一个采样点）
+  const sparkTip = document.createElement("div");
+  sparkTip.className = "mon-spark-tip";
+  sparkTip.style.display = "none";
+  document.body.appendChild(sparkTip);
+  document.addEventListener("mousemove", (e) => {
+    const svg = e.target instanceof Element ? e.target.closest(".mon-spark") : null;
+    if (!svg || !svg.dataset.series) { sparkTip.style.display = "none"; return; }
+    const vals = svg.dataset.series.split(",").map(Number);
+    if (!vals.length) { sparkTip.style.display = "none"; return; }
+    const rect = svg.getBoundingClientRect();
+    const frac = rect.width > 0 ? Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)) : 0;
+    const idx = Math.round(frac * (vals.length - 1));
+    const v = vals[idx] ?? 0;
+    const dec = Number(svg.dataset.dec ?? 1);
+    const ago = vals.length - 1 - idx;
+    const label = svg.dataset.label || "";
+    sparkTip.innerHTML = `<b>${v.toFixed(dec)}${svg.dataset.unit ? " " + svg.dataset.unit : ""}</b>`
+      + (label ? ` · ${label}` : "")
+      + `<br><span class="mon-spark-tip__time">${ago === 0 ? "当前" : `约 ${ago} 秒前`}</span>`;
+    sparkTip.style.display = "block";
+    sparkTip.style.left = `${Math.min(window.innerWidth - 170, e.clientX + 14)}px`;
+    sparkTip.style.top = `${e.clientY + 16}px`;
+  });
+  document.addEventListener("mouseleave", () => { sparkTip.style.display = "none"; }, true);
   $("mon-refresh-btn").addEventListener("click", (e) => runRefresh(e.currentTarget, refreshMonitorDashboard));
   $("mon-all-req-btn").addEventListener("click", () => {
     patchState({ monAllRequests: !appState.monAllRequests });

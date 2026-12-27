@@ -27,6 +27,11 @@ import { loadWorkspaceFiles } from "./70-workspace.js";
     STRATA_ROUTE_TAIL_SKIP: "跳过极低权重尾部路由专家",
     STRATA_KVA: "Qwen 长提示词加速开关 (1/0)",
     STRATA_ROUTE_PRIOR: "小显存卡驻留优先路由偏置",
+    STRATA_POLY_MIRROR: "PolyStrata 显存镜像 (32GB 主机建议保持 0)",
+    STRATA_FATTN: "PolyStrata 融合注意力内核 (1/0)",
+    STRATA_FDEC: "PolyStrata 融合解压内核 (1/0)",
+    KVMEM_POLY_STORAGE_METRICS: "上报 KVMem 存储统计指标 (1/0)",
+    KVMEM_POLY_SESSION_METRICS: "上报 KVMem 会话统计指标 (1/0)",
   };
 
   export function addEnvRow(key = "", val = "") {
@@ -63,16 +68,75 @@ import { loadWorkspaceFiles } from "./70-workspace.js";
     return out;
   }
 
+  export function updateEngineModeUI(isPoly) {
+    const target = isPoly ? "polystrata" : "strata";
+    document.querySelectorAll("#cfg-form [data-engine-group]").forEach((el) => {
+      const match = el.dataset.engineGroup === target;
+      if (!match) {
+        el.hidden = true;
+        el.style.display = "none";
+      } else {
+        el.hidden = false;
+        el.style.display = "";
+      }
+    });
+    const lbl = $("cfg-engine-label");
+    const tag = $("cfg-engine-tag");
+    const hint = $("cfg-engine-hint");
+    const grp2Sub = $("cfg-grp2-sub");
+    if (lbl) lbl.textContent = isPoly ? "PolyStrata (KVMem)" : "Strata";
+    if (tag) {
+      tag.textContent = isPoly ? "KVMem 分页引擎" : "原生 Strata";
+      tag.className = `mode-tag ${isPoly ? "mode-tag--poly" : "mode-tag--mtp"}`;
+    }
+    if (hint) {
+      hint.textContent = isPoly
+        ? "已切换为 KVMem PolyStrata 专属参数面板（原版 Strata 参数不会被写入此配置）。"
+        : "已切换为原版 Strata 参数面板。";
+    }
+    if (grp2Sub) {
+      grp2Sub.textContent = isPoly
+        ? "管理 KVMem MTP/DMTP 投机窗口、CPU 线程、专家换入与可选近似提速"
+        : "管理 MTP/DFlash2 投机解码、预填充批大小与核心绑定";
+    }
+    const q = $("cfg-param-search")?.value || "";
+    if (q) filterModelParams(q);
+  }
+
+  export function updatePolyDraftModeUI() {
+    const isPoly = appState.selectedConfig?.engine_kind === "polystrata";
+    if (!isPoly) return;
+    const mode = $("p-draft-mode")?.value || "mtp";
+    document.querySelectorAll("#cfg-form [data-poly-draft]").forEach((el) => {
+      const show = el.dataset.polyDraft === mode;
+      el.hidden = !show;
+      el.style.display = show ? "" : "none";
+    });
+    const q = $("cfg-param-search")?.value || "";
+    if (q) filterModelParams(q);
+  }
+
   export function updateDraftingModeUI() {
+    const isPoly = appState.selectedConfig?.engine_kind === "polystrata";
+    if (isPoly) {
+      updatePolyDraftModeUI();
+      return;
+    }
     const mode = $("k-drafting")?.value || "auto";
     const items = document.querySelectorAll("#cfg-form [data-draft-group]");
     items.forEach((el) => {
+      if (el.dataset.engineGroup && el.dataset.engineGroup !== "strata") {
+        el.hidden = true;
+        el.style.display = "none";
+        return;
+      }
       const grp = el.dataset.draftGroup;
       let visible = false;
       if (mode === "dflash2") visible = grp === "dflash2";
       else if (mode === "mtp") visible = grp === "mtp";
       else if (mode === "auto") visible = grp === "mtp" || grp === "dflash2";
       el.hidden = !visible;
+      el.style.display = visible ? "" : "none";
     });
     const banner = $("draft-mode-banner");
     if (banner) {
@@ -198,13 +262,61 @@ import { loadWorkspaceFiles } from "./70-workspace.js";
   }));
 
   $("k-drafting").addEventListener("change", updateDraftingModeUI);
+  $("p-draft-mode").addEventListener("change", updatePolyDraftModeUI);
+
+  const POLY_DEFAULT_PROFILE = "E:\\Strata\\Models\\qwen4-35b-a3b\\expert-profile-learned.bin";
+  const POLY_DEFAULT_DMTP = "E:\\Strata\\Models\\qwen4-35b-a3b\\dmtp";
+  document.querySelectorAll("[data-poly-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const preset = btn.dataset.polyPreset;
+      $("p-kv").value = "q8_0";
+      $("k-max-context").value = "393216";
+      $("p-kvmem-budget").value = "16384";
+      $("p-kvmem-reserve").value = "2048";
+      $("p-kvmem-host-mib").value = "12288";
+      $("p-kvmem-block").value = "32";
+      $("p-prompt-batch").value = "512";
+      $("p-threads").value = "14";
+      $("p-expert-swaps").value = "128";
+      $("p-elastic-experts").checked = true;
+      if (!$("p-expert-profile").value.trim()) $("p-expert-profile").value = POLY_DEFAULT_PROFILE;
+      $("k-vram-reserve-mib").value = "256";
+      $("p-tail-skip").value = "";
+      $("p-defer-rank").value = "";
+      if (preset === "dmtp7") {
+        $("p-draft-mode").value = "dmtp";
+        $("p-window").value = "7";
+        if (!$("p-dmtp-dir").value.trim()) $("p-dmtp-dir").value = POLY_DEFAULT_DMTP;
+        $("p-dmtp-weights").value = "q8";
+        $("p-dmtp-full-window").value = "512";
+        $("p-dmtp-conf-cut").value = "";
+        toast("已填入 DMTP w=7 无损预设（短对话推荐），请点击“保存配置”。");
+      } else if (preset === "ts6") {
+        $("p-draft-mode").value = "mtp";
+        $("p-window").value = "2";
+        $("p-tail-skip").value = "6";
+        toast("已填入 MTP-1 + --tail-skip 6 轻度近似预设，请点击“保存配置”。");
+      } else if (preset === "def0") {
+        $("p-draft-mode").value = "mtp";
+        $("p-window").value = "2";
+        $("p-defer-rank").value = "0";
+        toast("已填入 MTP-1 + --defer-rank 0 极限近似预设（严格 JSON 慎用），请点击“保存配置”。");
+      } else {
+        $("p-draft-mode").value = "mtp";
+        $("p-window").value = "2";
+        toast("已填入 MTP-1 无损 384K 推荐预设，请点击“保存配置”。");
+      }
+      updatePolyDraftModeUI();
+    });
+  });
 
   $("cfg-save-btn").addEventListener("click", async () => {
     if (!appState.selectedConfig) return;
+    const isPoly = appState.selectedConfig.engine_kind === "polystrata";
     const draftingVal = $("k-drafting").value;
     const aliasesList = $("k-aliases").value.split(",").map((s) => s.trim()).filter(Boolean);
     const knobs = {
-      kv: $("k-kv").value,
+      kv: isPoly ? $("p-kv").value : $("k-kv").value,
       kv_grow: $("k-kv-grow").checked,
       kv_resident: $("k-kv-resident").value.trim() || null,
       expert_cache: $("k-expert-cache").value.trim(),
@@ -260,6 +372,29 @@ import { loadWorkspaceFiles } from "./70-workspace.js";
       mcp_max_result_chars: optInt("k-mcp-chars"),
 
       env: collectEnvMap(),
+
+      engine_kind: isPoly ? "polystrata" : "strata",
+      kvmem_budget: $("p-kvmem-budget").value.trim(),
+      kvmem_gen_reserve: $("p-kvmem-reserve").value.trim(),
+      kvmem_host_mib: $("p-kvmem-host-mib").value.trim(),
+      kvmem_block_tokens: $("p-kvmem-block").value,
+      prompt_batch: $("p-prompt-batch").value.trim(),
+      poly_threads: $("p-threads").value.trim(),
+      expert_swaps: $("p-expert-swaps").value.trim(),
+      elastic_experts: $("p-elastic-experts").checked,
+      expert_profile: $("p-expert-profile").value.trim(),
+      ram_experts_mib: $("p-ram-experts-mib").value.trim(),
+      poly_draft_mode: $("p-draft-mode").value,
+      poly_window: $("p-window").value.trim(),
+      dmtp_dir: $("p-dmtp-dir").value.trim(),
+      dmtp_weights: $("p-dmtp-weights").value,
+      dmtp_full_window: $("p-dmtp-full-window").value.trim(),
+      dmtp_conf_cut: $("p-dmtp-conf-cut").value.trim(),
+      tail_skip: $("p-tail-skip").value.trim(),
+      defer_rank: $("p-defer-rank").value.trim(),
+      kvmem_sessions: $("p-kvmem-sessions").value.trim(),
+      kvmem_history_reuse: $("p-kvmem-reuse").checked,
+      kvmem_sample_thinking: $("p-kvmem-sample-think").checked,
     };
     try {
       const updated = await invoke("save_config_knobs", { configPath: appState.selectedConfig.path, knobs });

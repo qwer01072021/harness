@@ -1,10 +1,131 @@
 // Strata Desktop Lite — settings modal
 import { $, STORAGE_CONVS, appConfirm, appState, applyThemeChoice, esc, fmtTokens, invoke, patchState, playDoneChime, toast } from "./00-core.js";
 import { applyWorkspaceLayout, createNewConversation } from "./90-chat-serving.js";
-import { closeAllPopovers, renderSlashHighlight, slashCursor, switchTab } from "./40-nav-composer.js";
+import { closeAllPopovers, moveSlashCursor, selectSlashAtCursor, switchTab } from "./40-nav-composer.js";
 import { fillPromptPanel, loadHarness, revealPath } from "./50-configs-prompt.js";
 import { openSelectedConfigFile } from "./85-model-config.js";
 import { renderPlugins } from "./60-plugins-mcp.js";
+
+// ---- Cloud API providers (multi-provider, multi-model) ----
+let cloudProfiles = [];
+let cloudActiveId = "";
+let cloudModel = "";
+
+function cloudActiveProfile() {
+  return cloudProfiles.find((p) => p.id === cloudActiveId) || cloudProfiles[0] || null;
+}
+
+function newCloudProfile() {
+  return {
+    id: `p${Date.now().toString(36)}`,
+    name: `服务商 ${cloudProfiles.length + 1}`,
+    base_url: "",
+    api_key: "",
+    models: [],
+    context: 131072,
+  };
+}
+
+// Pull the currently visible provider fields back into the working list.
+function syncCloudFromForm() {
+  const p = cloudActiveProfile();
+  if (!p) return;
+  const nameEl = $("set-cloud-name");
+  if (nameEl) p.name = nameEl.value.trim() || p.name;
+  const urlEl = $("set-cloud-base-url");
+  if (urlEl) p.base_url = urlEl.value.trim();
+  const keyEl = $("set-cloud-api-key");
+  if (keyEl) p.api_key = keyEl.value;
+  const ctxEl = $("set-cloud-context");
+  if (ctxEl) p.context = Number(ctxEl.value || 131072);
+}
+
+function renderCloudModels() {
+  const wrap = $("set-cloud-model-list");
+  const sel = $("set-cloud-model");
+  if (!wrap || !sel) return;
+  const p = cloudActiveProfile();
+  const models = p?.models || [];
+  wrap.innerHTML = "";
+  models.forEach((m) => {
+    const chip = document.createElement("label");
+    chip.className = "cloud-chip is-on";
+    chip.title = `点击移除 ${m}`;
+    chip.innerHTML = `<input type="checkbox" checked><span>${esc(m)}</span>`;
+    chip.querySelector("input").addEventListener("change", () => {
+      syncCloudFromForm();
+      const prof = cloudActiveProfile();
+      if (!prof) return;
+      prof.models = prof.models.filter((x) => x !== m);
+      if (cloudModel === m) cloudModel = prof.models[0] || "";
+      renderCloudModels();
+      persistSettingsFromForm();
+    });
+    wrap.appendChild(chip);
+  });
+  sel.innerHTML = "";
+  models.forEach((m) => {
+    const opt = document.createElement("option");
+    opt.value = m;
+    opt.textContent = m;
+    sel.appendChild(opt);
+  });
+  if (cloudModel && !models.includes(cloudModel)) {
+    const opt = document.createElement("option");
+    opt.value = cloudModel;
+    opt.textContent = `${cloudModel}（未在列表）`;
+    sel.appendChild(opt);
+  }
+  if (sel.options.length) sel.value = models.includes(cloudModel) ? cloudModel : models[0];
+}
+
+export function renderCloudSection() {
+  const sel = $("set-cloud-profile-select");
+  if (!sel) return;
+  sel.innerHTML = "";
+  cloudProfiles.forEach((p) => {
+    const opt = document.createElement("option");
+    opt.value = p.id;
+    opt.textContent = `${p.name || "未命名"}${p.models.length ? ` · ${p.models.length} 模型` : ""}`;
+    sel.appendChild(opt);
+  });
+  const p = cloudActiveProfile();
+  if (p) sel.value = p.id;
+  $("set-cloud-name").value = p?.name || "";
+  $("set-cloud-base-url").value = p?.base_url || "";
+  $("set-cloud-api-key").value = p?.api_key || "";
+  const ctxSel = $("set-cloud-context");
+  const cv = String(p?.context || 131072);
+  if (![...ctxSel.options].some((o) => o.value === cv)) {
+    const opt = document.createElement("option");
+    opt.value = cv;
+    opt.textContent = cv;
+    ctxSel.appendChild(opt);
+  }
+  ctxSel.value = cv;
+  renderCloudModels();
+}
+
+function initCloudState(s) {
+  cloudProfiles = Array.isArray(s.cloud_profiles)
+    ? s.cloud_profiles.map((p) => ({ ...p, models: [...(p.models || [])] }))
+    : [];
+  if (!cloudProfiles.length && (s.cloud_base_url || "").trim()) {
+    cloudProfiles = [{
+      id: "p1",
+      name: "默认服务商",
+      base_url: s.cloud_base_url.trim(),
+      api_key: s.cloud_api_key || "",
+      models: s.cloud_model ? [s.cloud_model] : [],
+      context: Number(s.cloud_context || 131072),
+    }];
+  }
+  if (!cloudProfiles.length) cloudProfiles = [newCloudProfile()];
+  cloudActiveId = cloudProfiles.some((p) => p.id === s.cloud_active_profile)
+    ? s.cloud_active_profile
+    : cloudProfiles[0].id;
+  cloudModel = s.cloud_model || cloudProfiles[0].models[0] || "";
+}
 
   // ---- Strata-Style Settings Modal ----
   export function applyAppearanceSettings(cfg) {
@@ -25,7 +146,9 @@ import { renderPlugins } from "./60-plugins-mcp.js";
       const pct = Number(cfg.compact_threshold_pct || 80);
       const limit = appState.maxContext || 262144;
       const trig = Math.round((limit * pct) / 100);
-      $("set-compact-hint").textContent = `当前上限 ${fmtTokens(limit)} 词元：达到 ${pct}%（约 ${fmtTokens(trig)} 词元）时建议压缩历史消息。`;
+      const mode = cfg.auto_compact_mode || "auto";
+      const actionText = mode === "auto" ? "将自动压缩较早历史消息" : mode === "manual" ? "建议使用 /compact 手动压缩" : "仅做空间提醒，不自动压缩";
+      $("set-compact-hint").textContent = `当前上限 ${fmtTokens(limit)} 词元：达到 ${pct}%（约 ${fmtTokens(trig)} 词元）时${actionText}。`;
     }
     if ($("set-model-summary")) {
       $("set-model-summary").textContent = appState.selectedConfig
@@ -57,7 +180,185 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     $("set-focus-mode").checked = Boolean(s.focus_mode);
     $("set-workspace-layout").value = s.workspace_layout || "engineering";
     $("set-layout-sync-tools").checked = s.layout_sync_tools !== false;
+
+    // Background settings
+    const bgPreview = $("bg-preview");
+    const bgPreviewImg = $("bg-preview-img");
+    const bgAdjustRow = $("bg-adjust-row");
+    const bgOpacity = $("bg-opacity");
+    const bgOpacityVal = $("bg-opacity-val");
+    const bgBlur = $("bg-blur");
+    const bgBlurVal = $("bg-blur-val");
+    const bgFit = $("bg-fit");
+    if (s.background_data_url) {
+      if (bgPreview) bgPreview.hidden = false;
+      if (bgPreviewImg) bgPreviewImg.src = s.background_data_url;
+      if (bgAdjustRow) bgAdjustRow.hidden = false;
+      if (bgOpacity) bgOpacity.value = String(s.background_opacity ?? 100);
+      if (bgOpacityVal) bgOpacityVal.textContent = `${s.background_opacity ?? 100}%`;
+      if (bgBlur) bgBlur.value = String(s.background_blur ?? 0);
+      if (bgBlurVal) bgBlurVal.textContent = `${s.background_blur ?? 0} px`;
+      if (bgFit) bgFit.value = s.background_fit || "cover";
+    } else {
+      if (bgPreview) bgPreview.hidden = true;
+      if (bgAdjustRow) bgAdjustRow.hidden = true;
+    }
     $("set-compact-threshold").value = String(s.compact_threshold_pct || 80);
+    if ($("set-auto-compact-mode")) $("set-auto-compact-mode").value = s.auto_compact_mode || "auto";
+    if ($("set-max-tool-rounds")) {
+      const rawR = Number(s.max_tool_rounds || 25);
+      const normR = rawR <= 0 ? 25 : Math.min(100, Math.max(1, rawR));
+      const sel = $("set-max-tool-rounds");
+      if (![...sel.options].some((o) => Number(o.value) === normR)) {
+        const opt = document.createElement("option");
+        opt.value = String(normR);
+        opt.textContent = `${normR} 轮`;
+        sel.appendChild(opt);
+      }
+      sel.value = String(normR);
+    }
+
+    // Cloud API settings
+    if ($("set-cloud-enabled")) {
+      $("set-cloud-enabled").checked = Boolean(s.cloud_enabled);
+      initCloudState(s);
+      renderCloudSection();
+      const hint = $("set-cloud-test-hint");
+      if (hint) hint.textContent = "使用当前服务商的地址与密钥请求 /models 接口验证。";
+    }
+
+    // Updater settings
+    if ($("set-auto-check-update")) {
+      $("set-auto-check-update").checked = s.auto_check_update !== false;
+    }
+    if ($("set-update-url")) {
+      $("set-update-url").value = s.update_channel_url || "";
+    }
+    renderUpdateSection();
+  }
+
+  function formatBytesMB(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) return "0 MB";
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  export function renderUpdateSection() {
+    const titleEl = $("about-version-title");
+    if (titleEl) {
+      titleEl.textContent = appState.appVersion
+        ? `Strata Desktop Lite v${appState.appVersion}`
+        : "Strata Desktop Lite";
+    }
+
+    const us = appState.updateState || { status: "idle", info: null, progress: null, error: "" };
+    const info = us.info;
+    const skipped = appState.settings.skipped_update_version || "";
+    const showDot = Boolean(us.status === "available" && info?.version && info.version !== skipped);
+    const sbDot = $("settings-update-dot");
+    const tabDot = $("about-update-dot");
+    if (sbDot) sbDot.hidden = !showDot;
+    if (tabDot) tabDot.hidden = !showDot;
+
+    const hintEl = $("update-status-hint");
+    const checkBtn = $("update-check-btn");
+    const installBtn = $("update-install-btn");
+    const skipBtn = $("update-skip-btn");
+    const notesEl = $("update-notes-box");
+    const progWrap = $("update-progress-wrap");
+    const progBar = $("update-progress-bar");
+    const progText = $("update-progress-text");
+    if (!hintEl || !checkBtn) return;
+
+    const busyUpdate = us.status === "checking" || us.status === "downloading" || us.status === "installing";
+    checkBtn.disabled = busyUpdate;
+    checkBtn.textContent = us.status === "checking" ? "检查中…" : "检查更新";
+
+    if (installBtn) {
+      installBtn.hidden = !(us.status === "available" || us.status === "downloading" || us.status === "installing");
+      installBtn.disabled = us.status === "downloading" || us.status === "installing";
+      installBtn.textContent = us.status === "downloading"
+        ? "下载中…"
+        : us.status === "installing"
+          ? "正在安装…"
+          : `下载并安装 v${info?.version || ""}`;
+    }
+    if (skipBtn) {
+      skipBtn.hidden = !(us.status === "available" && info?.version && info.version !== skipped);
+    }
+
+    if (us.status === "checking") {
+      hintEl.textContent = "正在向 GitHub Releases 检查更新…";
+    } else if (us.status === "available" && info?.version) {
+      const dateStr = info.date ? `（${info.date.slice(0, 10)}）` : "";
+      const skipNote = info.version === skipped ? " · 已设为忽略启动提醒" : "";
+      hintEl.textContent = `发现新版本 v${info.version}${dateStr}${skipNote}，当前版本 v${info.current_version || appState.appVersion || "-"}。`;
+    } else if (us.status === "latest") {
+      hintEl.textContent = `当前已是最新版本（v${info?.current_version || appState.appVersion || "-"}）。`;
+    } else if (us.status === "downloading") {
+      hintEl.textContent = `正在下载新版本 v${info?.version || ""}…`;
+    } else if (us.status === "installing") {
+      hintEl.textContent = "下载完成并已通过签名校验，正在退出并启动安装程序…";
+    } else if (us.status === "error") {
+      hintEl.textContent = us.error || "检查更新失败，请稍后重试。";
+    } else {
+      hintEl.textContent = "点击右侧按钮检查 GitHub Releases 是否有新版本。";
+    }
+
+    if (notesEl) {
+      const body = (info?.body || "").trim();
+      const showNotes = Boolean(body && (us.status === "available" || us.status === "downloading" || us.status === "installing"));
+      notesEl.hidden = !showNotes;
+      if (showNotes) notesEl.textContent = body;
+    }
+
+    if (progWrap && progBar && progText) {
+      const showProg = us.status === "downloading" || us.status === "installing";
+      progWrap.hidden = !showProg;
+      if (showProg) {
+        const p = us.progress || {};
+        const pct = us.status === "installing" ? 100 : (typeof p.percent === "number" ? p.percent : 0);
+        progBar.style.width = `${pct}%`;
+        if (us.status === "installing") {
+          progText.textContent = p.message || "正在启动安装程序…";
+        } else if (p.total) {
+          progText.textContent = `${pct}% · ${formatBytesMB(p.downloaded)} / ${formatBytesMB(p.total)}`;
+        } else if (p.downloaded > 0) {
+          progText.textContent = `已下载 ${formatBytesMB(p.downloaded)}…`;
+        } else {
+          progText.textContent = p.message || "正在连接下载服务器…";
+        }
+      }
+    }
+  }
+
+  export async function runUpdateCheck({ silent = false } = {}) {
+    const cur = appState.updateState?.status;
+    if (cur === "checking" || cur === "downloading" || cur === "installing") return;
+    patchState({ updateState: { ...(appState.updateState || {}), status: "checking", error: "" } });
+    renderUpdateSection();
+    try {
+      const info = await invoke("check_app_update");
+      if (info?.current_version && !appState.appVersion) {
+        patchState({ appVersion: info.current_version });
+      }
+      if (info?.available) {
+        patchState({ updateState: { status: "available", info, progress: null, error: "" } });
+        renderUpdateSection();
+        const skipped = appState.settings.skipped_update_version || "";
+        if (silent && info.version !== skipped) {
+          toast(`发现新版本 v${info.version}，可在「设置 → 关于」中更新`);
+        }
+      } else {
+        patchState({ updateState: { status: "latest", info, progress: null, error: "" } });
+        renderUpdateSection();
+        if (!silent) toast(`当前已是最新版本 (v${info?.current_version || appState.appVersion || "-"})`);
+      }
+    } catch (err) {
+      const msg = String(err || "未知错误");
+      patchState({ updateState: { ...(appState.updateState || {}), status: "error", progress: null, error: msg } });
+      renderUpdateSection();
+      if (!silent) toast(msg);
+    }
   }
 
   export function renderSettingsTools() {
@@ -259,6 +560,7 @@ import { renderPlugins } from "./60-plugins-mcp.js";
   }
 
   export async function persistSettingsFromForm() {
+    syncCloudFromForm();
     const prevLayout = appState.settings.workspace_layout || "engineering";
     const nextLayout = $("set-workspace-layout").value === "knowledge" ? "knowledge" : "engineering";
     const next = {
@@ -275,7 +577,7 @@ import { renderPlugins } from "./60-plugins-mcp.js";
       default_reasoning_effort: $("set-default-effort").value,
       hide_failed_tools: $("set-hide-failed").checked,
       electricity_price: Math.max(0, Number($("set-elec-price").value || 0.55)),
-      max_tool_rounds: 0,
+      max_tool_rounds: Math.min(100, Math.max(1, Number($("set-max-tool-rounds")?.value || appState.settings.max_tool_rounds || 25))),
       theme: $("set-theme").value,
       reading_font_size: Number($("set-reading-size").value || 14),
       ui_scale: Number($("set-ui-scale").value || 100),
@@ -285,15 +587,38 @@ import { renderPlugins } from "./60-plugins-mcp.js";
       workspace_layout: nextLayout,
       layout_sync_tools: $("set-layout-sync-tools").checked,
       compact_threshold_pct: Number($("set-compact-threshold").value || 80),
+      auto_compact_mode: $("set-auto-compact-mode")?.value || appState.settings.auto_compact_mode || "auto",
+      background_data_url: appState.settings.background_data_url || "",
+      background_name: appState.settings.background_name || "",
+      background_opacity: Number(appState.settings.background_opacity ?? 100),
+      background_blur: Number(appState.settings.background_blur ?? 0),
+      background_fit: appState.settings.background_fit || "cover",
+      cloud_enabled: Boolean($("set-cloud-enabled")?.checked),
+      cloud_profiles: cloudProfiles,
+      cloud_active_profile: cloudActiveId,
+      cloud_model: $("set-cloud-model")?.value ?? cloudModel,
+      cloud_context: Number($("set-cloud-context")?.value || 131072),
+      auto_check_update: $("set-auto-check-update") ? $("set-auto-check-update").checked : appState.settings.auto_check_update !== false,
+      skipped_update_version: appState.settings.skipped_update_version || "",
+      update_channel_url: $("set-update-url") ? $("set-update-url").value.trim() : (appState.settings.update_channel_url || ""),
     };
-    $("set-reading-size-val").textContent = `${next.reading_font_size} px`;
-    applyAppearanceSettings(next);
+    if (next.cloud_enabled && !String(next.cloud_model || "").trim() && $("set-cloud-test-hint")) {
+      $("set-cloud-test-hint").textContent = "尚未选择模型：请先“测试连接”或手动添加模型 ID，否则对话会失败。";
+    }
+    $("set-reading-size-val").textContent = `${next.reading_font_size} px`;    applyAppearanceSettings(next);
     if (prevLayout !== nextLayout) {
       await applyWorkspaceLayout(nextLayout, true);
     }
     await applyThemeChoice(next.theme, true);
     try {
-      patchState({ settings: await invoke("save_app_settings", { settings: next }) });
+      const saved = await invoke("save_app_settings", { settings: next });
+      patchState({ settings: saved });
+      if (saved && Array.isArray(saved.cloud_profiles)) {
+        cloudProfiles = saved.cloud_profiles.map((p) => ({ ...p, models: [...(p.models || [])] }));
+        cloudActiveId = saved.cloud_active_profile || cloudActiveId;
+        cloudModel = saved.cloud_model || cloudModel;
+        renderCloudSection();
+      }
       const pcfg = await invoke("get_system_prompt_config");
       fillPromptPanel(pcfg);
     } catch (err) {
@@ -307,6 +632,7 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     renderSettingsHarness();
     if (!appState.harness) loadHarness(true).then(() => renderSettingsHarness());
     renderSettingsStorage();
+    renderUpdateSection();
     applyAppearanceSettings(appState.settings);
     $("settings-search-input").value = "";
     $("settings-search-clear").hidden = true;
@@ -364,18 +690,156 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     filterSettingsSearch("");
   });
   $("set-play-sound-btn").addEventListener("click", playDoneChime);
+  $("set-cloud-test-btn")?.addEventListener("click", async () => {
+    const hint = $("set-cloud-test-hint");
+    syncCloudFromForm();
+    const p = cloudActiveProfile();
+    const base = (p?.base_url || "").trim();
+    const key = (p?.api_key || "").trim();
+    if (!base) {
+      hint.textContent = "请先填写 API 地址";
+      return;
+    }
+    hint.textContent = "正在测试…";
+    try {
+      const res = await invoke("test_cloud_connection", { baseUrl: base, apiKey: key });
+      const fetched = Array.isArray(res.models) ? res.models : [];
+      const prof = cloudActiveProfile();
+      let added = 0;
+      fetched.forEach((m) => {
+        if (!prof.models.includes(m)) { prof.models.push(m); added += 1; }
+      });
+      if (!cloudModel && prof.models.length) cloudModel = prof.models[0];
+      renderCloudModels();
+      const list = fetched.slice(0, 5).join("、");
+      hint.textContent = `连接成功，共 ${res.count} 个模型${added ? `（已加入 ${added} 个）` : ""}${list ? "：" + list : ""}`;
+      await persistSettingsFromForm();
+    } catch (err) {
+      hint.textContent = "连接失败：" + err;
+    }
+  });
+  $("set-cloud-profile-select")?.addEventListener("change", async (e) => {
+    syncCloudFromForm();
+    cloudActiveId = e.target.value;
+    const p = cloudActiveProfile();
+    cloudModel = p?.models[0] || "";
+    renderCloudSection();
+    await persistSettingsFromForm();
+  });
+  $("set-cloud-profile-add")?.addEventListener("click", async () => {
+    syncCloudFromForm();
+    const p = newCloudProfile();
+    cloudProfiles.push(p);
+    cloudActiveId = p.id;
+    cloudModel = "";
+    renderCloudSection();
+    $("set-cloud-test-hint").textContent = "新服务商已创建，请填写地址与密钥后测试连接。";
+    await persistSettingsFromForm();
+  });
+  $("set-cloud-profile-del")?.addEventListener("click", async () => {
+    syncCloudFromForm();
+    const p = cloudActiveProfile();
+    if (!p) return;
+    if (cloudProfiles.length <= 1) {
+      $("set-cloud-test-hint").textContent = "至少保留一个服务商配置。";
+      return;
+    }
+    const ok = await appConfirm({
+      title: "删除服务商",
+      msg: `确定删除「${p.name || "未命名"}」及其保存的密钥吗？`,
+      okText: "删除",
+      danger: true,
+    });
+    if (!ok) return;
+    cloudProfiles = cloudProfiles.filter((x) => x.id !== p.id);
+    cloudActiveId = cloudProfiles[0].id;
+    cloudModel = cloudProfiles[0].models[0] || "";
+    renderCloudSection();
+    await persistSettingsFromForm();
+  });
+  const addCloudModel = async () => {
+    const input = $("set-cloud-model-add");
+    const val = (input?.value || "").trim();
+    if (!val) return;
+    syncCloudFromForm();
+    const p = cloudActiveProfile();
+    if (!p) return;
+    if (!p.models.includes(val)) p.models.push(val);
+    if (!cloudModel) cloudModel = val;
+    input.value = "";
+    renderCloudModels();
+    await persistSettingsFromForm();
+  };
+  $("set-cloud-model-add-btn")?.addEventListener("click", addCloudModel);
+  $("set-cloud-model-add")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); addCloudModel(); }
+  });
   $("set-edit-rules-btn").addEventListener("click", () => { closeSettingsModal(); switchTab("models"); });
   $("set-goto-models-btn").addEventListener("click", () => { closeSettingsModal(); switchTab("models"); });
   $("set-open-cfg-file-btn").addEventListener("click", openSelectedConfigFile);
   $("set-ctx-goto-models-btn").addEventListener("click", () => { closeSettingsModal(); switchTab("models"); });
   $("set-goto-plugins-btn").addEventListener("click", () => { closeSettingsModal(); switchTab("plugins"); });
   $("set-goto-monitor-btn").addEventListener("click", () => { closeSettingsModal(); switchTab("monitor"); });
+  $("update-check-btn")?.addEventListener("click", () => runUpdateCheck({ silent: false }));
+  $("update-skip-btn")?.addEventListener("click", async () => {
+    const ver = appState.updateState?.info?.version;
+    if (!ver) return;
+    const next = { ...appState.settings, skipped_update_version: ver };
+    patchState({ settings: next });
+    renderUpdateSection();
+    try {
+      const saved = await invoke("save_app_settings", { settings: next });
+      patchState({ settings: saved });
+      toast(`已忽略 v${ver} 的启动提醒`);
+    } catch (err) {
+      toast("保存设置失败: " + err);
+    }
+  });
+  $("update-install-btn")?.addEventListener("click", async () => {
+    const ver = appState.updateState?.info?.version || "";
+    const extra = appState.busy || appState.runningEngine
+      ? "当前有正在运行的对话任务或本地推理引擎，安装前将自动停止并清理子进程。"
+      : "下载并校验签名完成后，将自动退出并启动安装程序。";
+    const ok = await appConfirm({
+      title: `安装更新${ver ? ` v${ver}` : ""}`,
+      msg: `${extra}\n对话历史、设置与插件均会完整保留。确定继续吗？`,
+      okText: "下载并安装",
+    });
+    if (!ok) return;
+    patchState({
+      updateState: {
+        ...(appState.updateState || {}),
+        status: "downloading",
+        progress: { stage: "downloading", downloaded: 0, total: null, percent: 0, message: "正在准备下载…" },
+        error: "",
+      },
+    });
+    renderUpdateSection();
+    try {
+      await invoke("install_app_update");
+    } catch (err) {
+      const msg = String(err || "更新安装失败");
+      patchState({
+        updateState: {
+          ...(appState.updateState || {}),
+          status: "error",
+          progress: null,
+          error: msg,
+        },
+      });
+      renderUpdateSection();
+      toast(msg);
+    }
+  });
   [
     "set-language", "set-while-busy", "set-done-sound", "set-approval-notify",
     "set-minimize-tray", "set-autostart", "set-autoload-model", "set-auto-title",
     "set-default-perm", "set-default-effort", "set-hide-failed", "set-elec-price",
     "set-theme", "set-reading-size", "set-ui-scale",
     "set-reply-width", "set-density", "set-focus-mode", "set-workspace-layout", "set-layout-sync-tools", "set-compact-threshold",
+    "set-auto-compact-mode", "set-max-tool-rounds",
+    "set-cloud-enabled", "set-cloud-name", "set-cloud-base-url", "set-cloud-api-key", "set-cloud-model", "set-cloud-context",
+    "set-auto-check-update", "set-update-url",
   ].forEach((id) => {
     const el = $(id);
     if (!el) return;
@@ -391,26 +855,25 @@ import { renderPlugins } from "./60-plugins-mcp.js";
   $("prompt-input").addEventListener("keydown", (e) => {
     const slashOpen = !$("slash-menu").hidden;
     if (slashOpen) {
-      const menu = $("slash-menu");
-      const opts = Array.from(menu.querySelectorAll(".popover-option"));
-      if (opts.length) {
-        if (e.key === "ArrowDown") {
-          e.preventDefault();
-          slashCursor = (slashCursor + 1) % opts.length;
-          renderSlashHighlight(menu);
-          return;
-        }
-        if (e.key === "ArrowUp") {
-          e.preventDefault();
-          slashCursor = (slashCursor - 1 + opts.length) % opts.length;
-          renderSlashHighlight(menu);
-          return;
-        }
-        if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) {
-          e.preventDefault();
-          opts[slashCursor]?.click();
-          return;
-        }
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        moveSlashCursor(1);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        moveSlashCursor(-1);
+        return;
+      }
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        closeAllPopovers();
+        return;
+      }
+      if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) {
+        e.preventDefault();
+        selectSlashAtCursor();
+        return;
       }
     }
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("composer").requestSubmit(); }

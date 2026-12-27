@@ -1,54 +1,113 @@
 // Strata Desktop Lite — init(), resizers, boot
-import { activeConv, loadConversations, renderConversationThread, renderConversations, renderTodoStages, switchConversation, upsertPreviewArtifact } from "./30-conversations.js";
+import { activeConv, appendCompactNoticeCard, loadConversations, renderConversationThread, renderConversations, renderTodoStages, saveConversations, switchConversation, upsertPreviewArtifact } from "./30-conversations.js";
 import { $, addDailyTokens, appState, applyThemeChoice, esc, invoke, notifyBackground, patchState, playDoneChime, stripWinPrefix, tauriEvent } from "./00-core.js";
-import { applyAppearanceSettings } from "./100-settings.js";
+import { applyAppearanceSettings, renderUpdateSection, runUpdateCheck } from "./100-settings.js";
 import { autoResizePrompt, updateEffortUI, updatePermissionUI } from "./40-nav-composer.js";
-import { commitAssistantToConv, dispatchPromptSubmission, refreshServingView, scrollBottom, setBusy } from "./90-chat-serving.js";
+import { buildToolCardElement, commitAssistantToConv, dispatchPromptSubmission, ensureTextSegment, ensureToolGroupSegment, handleInterjectedEvent, handleSteerCancelledEvent, popNextAutoQueuedMessage, refreshServingView, renderActionGroupHeader, renderQueueDock, scrollBottom, setBusy, updateThinkingIndicator } from "./90-chat-serving.js";
 import { fillPromptPanel, renderProfileSelect, updateWorkdirUI } from "./50-configs-prompt.js";
-import { openPreviewDrawer, refreshDockContext } from "./20-preview-dock.js";
+import { refreshDockContext, registerExternalFile, isAbsPath, updateBrowserFrameInPlace } from "./20-preview-dock.js";
 import { queueTelemetryDisplays, refreshRuntime, updateTelemetryDisplays } from "./80-monitor.js";
 import { renderMarkdown } from "./10-highlight.js";
 import { renderMcpServers, renderPlugins } from "./60-plugins-mcp.js";
+import { initContextModule } from "./95-context.js";
+import { applyBackground, bindBackgroundControls, restoreBackground } from "./96-background.js";
 
   export async function init() {
+    initContextModule();
     if (tauriEvent?.listen) {
       await tauriEvent.listen("chat:reasoning", ({ payload }) => {
         const a = appState.activeAssistant;
         if (!a) return;
-        a.thinkBody.hidden = false;
         a.thinkingText += payload.delta || "";
-        a.thinkBody.textContent = a.thinkingText;
-        a.thinkBody.scrollTop = a.thinkBody.scrollHeight;
+        updateThinkingIndicator(a);
       });
       await tauriEvent.listen("chat:content", ({ payload }) => {
         const a = appState.activeAssistant;
         if (!a) return;
         a.activeToolName = "";
+        const delta = payload.delta || "";
         const step = payload.step || 0;
-        if (step !== a.lastStep) {
+        const isNewStep = step !== a.lastStep;
+        if (isNewStep) {
           a.lastStep = step;
           if (a.answerText.trim()) a.answerText += "\n\n";
+          if (a.activeTextSeg && a.activeTextSeg.text.trim()) a.activeTextSeg.text += "\n\n";
         }
-        a.answerText += payload.delta || "";
-        a.mdEl.innerHTML = renderMarkdown(a.answerText);
+        a.answerText += delta;
+        if (delta.trim() || a.activeTextSeg) {
+          const seg = ensureTextSegment(a);
+          seg.text += delta;
+          seg.el.innerHTML = renderMarkdown(seg.text);
+          if (seg.text) seg.el.hidden = false;
+        }
         scrollBottom();
+      });
+      await tauriEvent.listen("chat:step_think_flush", ({ payload }) => {
+        const a = appState.activeAssistant;
+        if (!a) return;
+        const moved = String(payload.moved || "");
+        if (!moved) return;
+        const stripTailMatch = (str) => {
+          if (str.endsWith(moved)) return str.slice(0, -moved.length).replace(/\n{3,}/g, "\n\n").replace(/[ \t]+\n/g, "\n").trimEnd();
+          const idx = str.lastIndexOf(moved);
+          if (idx === -1) return str;
+          return (str.slice(0, idx) + str.slice(idx + moved.length)).replace(/\n{3,}/g, "\n\n").replace(/[ \t]+\n/g, "\n").trimEnd();
+        };
+        a.answerText = stripTailMatch(a.answerText);
+        const seg = a.activeTextSeg;
+        if (seg && seg.type === "text") {
+          seg.text = stripTailMatch(seg.text);
+          seg.el.innerHTML = renderMarkdown(seg.text);
+          seg.el.hidden = !seg.text;
+        }
+        if (a.thinkingText.trim()) a.thinkingText += "\n\n";
+        a.thinkingText += moved;
+        updateThinkingIndicator(a);
+      });
+      await tauriEvent.listen("chat:narration_reclassify", ({ payload }) => {
+        const a = appState.activeAssistant;
+        if (!a) return;
+        const paras = Array.isArray(payload.paras) ? payload.paras : [];
+        for (const p of paras) {
+          if (!p) continue;
+          a.answerText = a.answerText.split(p).join("");
+          for (const seg of a.segments) {
+            if (seg.type !== "text") continue;
+            if (seg.text.includes(p)) {
+              seg.text = seg.text.split(p).join("").replace(/\n{3,}/g, "\n\n").replace(/[ \t]+\n/g, "\n").trim();
+              seg.el.innerHTML = renderMarkdown(seg.text);
+              seg.el.hidden = !seg.text;
+            }
+          }
+        }
+        a.answerText = a.answerText.replace(/\n{3,}/g, "\n\n").replace(/[ \t]+\n/g, "\n").trim();
+        for (const p of paras) {
+          if (!p) continue;
+          if (a.thinkingText.trim()) a.thinkingText += "\n\n";
+          a.thinkingText += p;
+        }
+        updateThinkingIndicator(a);
       });
       await tauriEvent.listen("chat:tool_start", ({ payload }) => {
         const a = appState.activeAssistant;
         if (!a) return;
         a.activeToolName = payload.name || "";
-        const tc = document.createElement("div");
-        tc.className = "tool-card";
-        const argStr = JSON.stringify(payload.args || {});
-        tc.innerHTML = `
-          <div class="tool-card__head">
-            <span class="tool-card__name">${esc(payload.name)}</span>
-            <span class="tool-card__preview">${esc(argStr)}</span>
-            <span class="tool-badge tool-badge--run">运行中</span>
-          </div>
-          <div class="tool-card__body">${esc("ARGS:\n" + argStr)}</div>`;
-        a.toolsWrap.append(tc);
-        a.toolCards.set(payload.id, { el: tc, name: payload.name, args: payload.args || {}, argStr });
+        const group = ensureToolGroupSegment(a);
+        const item = {
+          id: payload.id,
+          name: payload.name || "",
+          args: payload.args || {},
+          result: null,
+          ok: true,
+          status: "running",
+        };
+        const tc = buildToolCardElement(item);
+        item._el = tc;
+        group.items.push(item);
+        group.drawer.append(tc);
+        renderActionGroupHeader(group);
+        a.toolCards.set(payload.id, { group, item, el: tc, name: item.name, args: item.args, argStr: JSON.stringify(item.args) });
+        scrollBottom();
       });
       await tauriEvent.listen("chat:tool_confirm", ({ payload }) => {
         notifyBackground("Strata 需要您的批准", `${payload.name || "工具"}: ${payload.reason || "请确认是否执行"}`);
@@ -131,21 +190,38 @@ import { renderMcpServers, renderPlugins } from "./60-plugins-mcp.js";
         scrollBottom();
       });
       await tauriEvent.listen("chat:preview", ({ payload }) => {
+        // Backend emits rel_path = absolute path for files outside the workspace.
+        if (isAbsPath(payload.rel_path)) registerExternalFile(payload);
         const a = appState.activeAssistant;
         if (!a) return;
         upsertPreviewArtifact(a.previewsWrap, payload, a.previews);
         scrollBottom();
       });
       await tauriEvent.listen("chat:browser_frame", ({ payload }) => {
-        patchState({
-          lastBrowserFrame: {
-            title: payload.title || "实时浏览器自检",
-            url: payload.url || "-",
-            frame: payload.frame,
-          },
-        });
-        if (!$("preview-drawer").hidden || payload.tool === "browser_open" || payload.tool === "browser_update_html") {
-          openPreviewDrawer(appState.lastBrowserFrame);
+        const frameObj = {
+          title: payload.title || "实时浏览器",
+          url: payload.url || "-",
+          frame: payload.frame,
+          action: payload.action || "",
+          cursor: payload.cursor || null,
+          viewport: payload.viewport || null,
+          headed: Boolean(payload.headed),
+          isBrowser: payload.is_browser !== false,
+        };
+        patchState({ lastBrowserFrame: frameObj });
+        const autoOpenTools = new Set([
+          "browser_open",
+          "browser_update_html",
+          "browser_click",
+          "browser_hover",
+          "browser_type",
+          "browser_scroll",
+          "browser_press",
+          "browser_demo",
+          "browser_set_mode",
+        ]);
+        if (!$("preview-drawer").hidden || autoOpenTools.has(payload.tool)) {
+          updateBrowserFrameInPlace(frameObj);
         }
       });
       await tauriEvent.listen("chat:tool_result", ({ payload }) => {
@@ -154,12 +230,14 @@ import { renderMcpServers, renderPlugins } from "./60-plugins-mcp.js";
         if (!entry) return;
         a.activeToolName = "";
         const resObj = payload.result || {};
-        if (!resObj.ok) entry.el.classList.add("is-failed");
-        const badge = entry.el.querySelector(".tool-badge");
-        badge.className = "tool-badge " + (resObj.ok ? "tool-badge--ok" : "tool-badge--err");
-        badge.textContent = resObj.ok ? "成功" : "失败";
-        entry.el.querySelector(".tool-card__body").textContent =
-          `ARGS:\n${entry.argStr}\n\nRESULT:\n${JSON.stringify(resObj, null, 2)}`;
+        entry.item.result = resObj;
+        entry.item.ok = Boolean(resObj.ok);
+        entry.item.status = "done";
+        const updatedEl = buildToolCardElement(entry.item);
+        entry.el.replaceWith(updatedEl);
+        entry.el = updatedEl;
+        entry.item._el = updatedEl;
+        renderActionGroupHeader(entry.group);
         a.toolHistory.push({ name: entry.name, args: entry.args, result: resObj, ok: Boolean(resObj.ok) });
       });
       await tauriEvent.listen("chat:live_stats", ({ payload }) => {
@@ -186,26 +264,90 @@ import { renderMcpServers, renderPlugins } from "./60-plugins-mcp.js";
         a.telEl.textContent = a.telemetryLine;
         if (!$("preview-drawer").hidden && appState.activeDockTab === "context") refreshDockContext();
       });
+      await tauriEvent.listen("chat:compacted", ({ payload }) => {
+        if (!payload?.ok) return;
+        const conv = activeConv();
+        conv.entries.push({
+          role: "compact",
+          ok: true,
+          auto: Boolean(payload.auto),
+          summarized_count: payload.summarized_count,
+          before_pct: payload.before_pct,
+          after_pct: payload.after_pct,
+          source: payload.source,
+          summary: payload.summary,
+        });
+        conv.sessionTokens = payload.after_tokens ?? conv.sessionTokens;
+        conv.updatedAt = Date.now();
+        saveConversations();
+        appendCompactNoticeCard(payload);
+        updateTelemetryDisplays({
+          turns: conv.turns,
+          steps: conv.steps,
+          prompt_tokens: payload.after_tokens,
+          session_tokens: conv.sessionTokens,
+        });
+      });
+      await tauriEvent.listen("chat:interjected", ({ payload }) => {
+        handleInterjectedEvent(payload);
+      });
+      await tauriEvent.listen("chat:steer_cancelled", ({ payload }) => {
+        handleSteerCancelledEvent(payload);
+      });
       await tauriEvent.listen("chat:done", async ({ payload }) => {
         commitAssistantToConv(payload?.elapsed_ms);
         patchState({ activeAssistant: null });
         setBusy(false);
         if (appState.settings.done_sound) playDoneChime();
         refreshRuntime();
-        if (appState.queuedMessages.length) {
-          const nextMsg = appState.queuedMessages.shift();
-          await dispatchPromptSubmission(nextMsg.text, nextMsg.atts);
+        const hardStop = ["max_steps", "max_tool_calls", "no_progress"].includes(payload?.finish_reason);
+        if (!hardStop) {
+          const nextMsg = popNextAutoQueuedMessage();
+          if (nextMsg) {
+            const targetConvId = nextMsg.convId;
+            setTimeout(() => {
+              if (appState.busy || appState.activeConvId !== targetConvId) {
+                patchState({ queuedMessages: [nextMsg, ...(appState.queuedMessages || [])] });
+                renderQueueDock();
+                return;
+              }
+              dispatchPromptSubmission(nextMsg.text, nextMsg.atts, nextMsg.quote || null);
+            }, 60);
+          }
         }
       });
       await tauriEvent.listen("chat:error", ({ payload }) => {
         const a = appState.activeAssistant;
         if (a) {
-          a.mdEl.innerHTML += `<p style="color:var(--st-danger)">错误：${esc(payload.message)}</p>`;
+          const seg = ensureTextSegment(a);
+          seg.text += `${seg.text.trim() ? "\n\n" : ""}错误：${payload.message}`;
+          seg.el.innerHTML = renderMarkdown(seg.text);
+          seg.el.style.color = "var(--st-danger)";
           commitAssistantToConv();
           patchState({ activeAssistant: null });
         }
         setBusy(false);
+        renderQueueDock();
         refreshRuntime();
+      });
+      await tauriEvent.listen("update:progress", ({ payload }) => {
+        if (!payload) return;
+        const nextStatus = payload.stage === "error"
+          ? "error"
+          : payload.stage === "installing"
+            ? "installing"
+            : payload.stage === "checking"
+              ? "checking"
+              : "downloading";
+        patchState({
+          updateState: {
+            ...(appState.updateState || {}),
+            status: nextStatus,
+            progress: payload,
+            error: payload.stage === "error" ? (payload.message || "更新失败") : "",
+          },
+        });
+        renderUpdateSection();
       });
     }
 
@@ -223,6 +365,8 @@ import { renderMcpServers, renderPlugins } from "./60-plugins-mcp.js";
         },
       });
       if (boot.app_settings) patchState({ settings: { ...appState.settings, ...boot.app_settings } });
+      if (boot.app_version) patchState({ appVersion: boot.app_version });
+      renderUpdateSection();
 
       const savedId = appState.settings.last_profile_id;
       if (savedId) {
@@ -232,6 +376,9 @@ import { renderMcpServers, renderPlugins } from "./60-plugins-mcp.js";
 
       await applyThemeChoice(appState.settings.theme || "light", true);
       applyAppearanceSettings(appState.settings);
+      bindBackgroundControls();
+      applyBackground();
+      restoreBackground();
       matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
         if (appState.settings.theme === "system") applyThemeChoice("system", true);
       });
@@ -271,6 +418,11 @@ import { renderMcpServers, renderPlugins } from "./60-plugins-mcp.js";
         } catch (e) {}
       }
       setInterval(refreshRuntime, 4000);
+      if (appState.settings.auto_check_update !== false) {
+        setTimeout(() => {
+          runUpdateCheck({ silent: true });
+        }, 3500);
+      }
     } catch (err) {
       $("cs-dot").dataset.state = "offline";
       $("cs-ready-text").textContent = String(err);

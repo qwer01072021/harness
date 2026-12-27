@@ -78,6 +78,8 @@
     srvTimer: null,
     liveTimer: null,
     queuedMessages: [],
+    appVersion: "",
+    updateState: { status: "idle", info: null, progress: null, error: "" },
     dirs: { install_dir: "", data_dir: "", plugins_dir: "" },
     settings: {
       language: "zh-CN",
@@ -102,9 +104,18 @@
       default_permission_mode: "default",
       default_reasoning_effort: "high",
       compact_threshold_pct: 80,
+      auto_compact_mode: "auto",
       electricity_price: 0.55,
       max_tool_rounds: 25,
       last_profile_id: "",
+      background_data_url: "",
+      background_name: "",
+      background_opacity: 100,
+      background_blur: 0,
+      background_fit: "cover",
+      auto_check_update: true,
+      skipped_update_version: "",
+      update_channel_url: "",
     },
   };
 

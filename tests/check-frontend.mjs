@@ -29,6 +29,7 @@ for (const rel of [
   "src-tauri/src/plugins.rs",
   "src-tauri/src/chat.rs",
   "src-tauri/src/serving.rs",
+  "src-tauri/src/updater.rs",
 ]) {
   assert.ok(fs.existsSync(path.join(root, rel)), `Missing required file: ${rel}`);
 }

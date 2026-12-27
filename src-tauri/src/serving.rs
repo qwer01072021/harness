@@ -110,7 +110,7 @@ pub async fn build_serving_snapshot(state: &Arc<SharedState>) -> ServingSnapshot
         .ok()
         .map(|c| c)
         .is_some()
-        && crate::runtime::fetch_json(&format!("{base_url}/v1/models"))
+        && crate::runtime::fetch_json(&crate::runtime::api_url(&base_url, "/v1/models"))
             .await
             .is_some();
 
@@ -330,16 +330,17 @@ async fn handle_http_conn(mut stream: TcpStream, state: Arc<SharedState>) -> Res
         .await;
     }
 
-    let (upstream_base, active_model) = {
+    let (upstream_base, active_model, cloud_auth) = {
         let rt = state.runtime.lock().await;
         let base = rt.base_url();
+        let auth = rt.cloud_auth_header();
         drop(rt);
         let sess = state.session.lock().await;
-        (base, sess.model_name.clone())
+        (base, sess.model_name.clone(), auth)
     };
 
     if method == "GET" && (path == "/v1/models" || path == "/models") {
-        let url = format!("{upstream_base}/v1/models");
+        let url = crate::runtime::api_url(&upstream_base, "/v1/models");
         if let Some(models_json) = crate::runtime::fetch_json(&url).await {
             let bytes = serde_json::to_vec(&models_json).unwrap_or_else(|_| b"{}".to_vec());
             return write_simple_http(&mut stream, 200, "OK", "application/json", &bytes).await;
@@ -391,7 +392,7 @@ async fn handle_http_conn(mut stream: TcpStream, state: Arc<SharedState>) -> Res
     };
     push_or_update_req(&state, rec.clone()).await;
 
-    let target_url = format!("{upstream_base}{normalized_path}");
+    let target_url = crate::runtime::api_url(&upstream_base, &normalized_path);
     let Ok(client) = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(600))
         .build()
@@ -410,6 +411,11 @@ async fn handle_http_conn(mut stream: TcpStream, state: Arc<SharedState>) -> Res
             .post(&target_url)
             .header("Content-Type", "application/json")
             .body(req_body),
+    };
+    let req_builder = if let Some(h) = cloud_auth {
+        req_builder.header("Authorization", h)
+    } else {
+        req_builder
     };
 
     let upstream_resp = match req_builder.send().await {

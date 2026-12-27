@@ -7,18 +7,164 @@ import { revealPath } from "./50-configs-prompt.js";
 import { runCompactCommand } from "./40-nav-composer.js";
 
   // ---- Preview Drawer (Visual Browser & Deliverable Preview) ----
-  export const previewState = { title: "", url: "", frame: null, html: null, image: null, text: null, binary: false, absPath: "", rawMode: false };
+  export const previewState = {
+    title: "",
+    url: "",
+    frame: null,
+    html: null,
+    image: null,
+    text: null,
+    binary: false,
+    absPath: "",
+    rawMode: false,
+    isBrowser: false,
+    headed: false,
+    action: "",
+    cursor: null,
+    viewport: { width: 1280, height: 800 },
+  };
+  let browserActionBusy = false;
+  let browserWheelTimer = null;
+  let browserWheelAccum = 0;
+
+  function syncBrowserToolbar() {
+    const bar = $("browser-toolbar");
+    const urlLine = $("preview-drawer-url");
+    const headedBtn = $("browser-headed-btn");
+    const urlInput = $("browser-url-input");
+    const showBar = Boolean(previewState.isBrowser || !previewState.absPath && !previewState.html && !previewState.text && !previewState.binary);
+    if (bar) bar.hidden = !showBar;
+    if (urlLine) urlLine.hidden = showBar;
+    if (urlInput && document.activeElement !== urlInput && previewState.url && previewState.url !== "-") {
+      urlInput.value = previewState.url;
+    }
+    if (headedBtn) {
+      headedBtn.classList.toggle("is-headed", Boolean(previewState.headed));
+      headedBtn.textContent = previewState.headed ? "窗口已开" : "独立窗口";
+      headedBtn.title = previewState.headed
+        ? "当前为真实独立浏览器窗口（同时镜像于此），点击切回内嵌实时镜像"
+        : "点击弹出真实独立的 Edge/Chrome 可视化窗口";
+    }
+  }
+
+  function updateBrowserStatusEl() {
+    const body = $("preview-drawer-body");
+    const pill = body?.querySelector(".browser-status-pill");
+    if (!pill) return;
+    const dot = pill.querySelector(".browser-status-pill__dot");
+    const txt = pill.querySelector(".browser-status-pill__text");
+    if (dot) dot.classList.toggle("is-headed", Boolean(previewState.headed));
+    if (txt) {
+      const modeTag = previewState.headed ? "独立窗口" : "实时光标";
+      const coord = previewState.cursor ? `(${previewState.cursor.x}, ${previewState.cursor.y})` : "";
+      txt.textContent = previewState.action
+        ? `${modeTag} · ${previewState.action}`
+        : `${modeTag}${coord ? " · " + coord : " · 点击画面可直接操作"}`;
+    }
+  }
+
+  export function updateBrowserFrameInPlace(opts) {
+    Object.assign(previewState, {
+      title: opts.title || "实时浏览器",
+      url: opts.url || previewState.url || "-",
+      frame: opts.frame || previewState.frame,
+      html: null,
+      image: null,
+      text: null,
+      binary: false,
+      absPath: "",
+      rawMode: false,
+      isBrowser: true,
+      headed: typeof opts.headed === "boolean" ? opts.headed : previewState.headed,
+      action: typeof opts.action === "string" ? opts.action : previewState.action,
+      cursor: opts.cursor || previewState.cursor,
+      viewport: opts.viewport?.width ? opts.viewport : previewState.viewport,
+    });
+    const drawer = $("preview-drawer");
+    if (drawer.hidden || appState.activeDockTab !== "preview") {
+      openRightDock("preview");
+    }
+    $("preview-drawer-title").textContent = previewState.title;
+    $("preview-drawer-url").textContent = stripWinPrefix(previewState.url);
+    syncBrowserToolbar();
+    const existingImg = $("preview-drawer-body")?.querySelector(".preview-browser-viewport .preview-frame-img");
+    if (existingImg && previewState.frame) {
+      existingImg.src = previewState.frame;
+      updateBrowserStatusEl();
+      return;
+    }
+    renderPreviewDrawerBody();
+  }
 
   export function renderPreviewDrawerBody() {
     const body = $("preview-drawer-body");
-    body.innerHTML = "";
     const modeBtn = $("preview-mode-btn");
     const extBtn = $("preview-ext-btn");
     const canToggleRaw = Boolean(previewState.html);
     modeBtn.hidden = !canToggleRaw;
     if (canToggleRaw) modeBtn.textContent = previewState.rawMode ? "实时渲染" : "查看源码";
     extBtn.hidden = !previewState.absPath;
+    syncBrowserToolbar();
 
+    if (previewState.isBrowser && previewState.frame) {
+      body.innerHTML = "";
+      const stage = document.createElement("div");
+      stage.className = "preview-browser-stage";
+      const vpWrap = document.createElement("div");
+      vpWrap.className = "preview-browser-viewport";
+      const img = document.createElement("img");
+      img.className = "preview-frame-img";
+      img.draggable = false;
+      img.src = previewState.frame;
+      img.title = "点击画面可直接驱动浏览器真实光标点击；滚轮可滚动页面";
+      img.addEventListener("click", async (e) => {
+        if (!previewState.isBrowser || browserActionBusy) return;
+        const rect = img.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        const vpW = Number(previewState.viewport?.width || 1280);
+        const vpH = Number(previewState.viewport?.height || 800);
+        const x = Math.round(((e.clientX - rect.left) / rect.width) * vpW);
+        const y = Math.round(((e.clientY - rect.top) / rect.height) * vpH);
+        browserActionBusy = true;
+        try {
+          await invoke("browser_ui_action", { tool: "browser_click", args: { x, y } });
+        } catch (err) {
+          toast("浏览器点击失败: " + String(err));
+        } finally {
+          browserActionBusy = false;
+        }
+      });
+      img.addEventListener("wheel", (e) => {
+        if (!previewState.isBrowser) return;
+        e.preventDefault();
+        browserWheelAccum += e.deltaY;
+        clearTimeout(browserWheelTimer);
+        browserWheelTimer = setTimeout(async () => {
+          const delta = browserWheelAccum;
+          browserWheelAccum = 0;
+          if (!delta || browserActionBusy) return;
+          browserActionBusy = true;
+          try {
+            await invoke("browser_ui_action", {
+              tool: "browser_scroll",
+              args: { direction: delta > 0 ? "down" : "up", amount: Math.min(900, Math.max(160, Math.abs(Math.round(delta)))) },
+            });
+          } catch {} finally {
+            browserActionBusy = false;
+          }
+        }, 90);
+      }, { passive: false });
+      vpWrap.append(img);
+      const pill = document.createElement("div");
+      pill.className = "browser-status-pill";
+      pill.innerHTML = `<span class="browser-status-pill__dot"></span><span class="browser-status-pill__text"></span>`;
+      stage.append(vpWrap, pill);
+      body.append(stage);
+      updateBrowserStatusEl();
+      return;
+    }
+
+    body.innerHTML = "";
     if (previewState.frame || previewState.image) {
       const img = document.createElement("img");
       img.className = "preview-frame-img";
@@ -47,6 +193,16 @@ import { runCompactCommand } from "./40-nav-composer.js";
       box.querySelector("#pd-reveal").addEventListener("click", () => {
         invoke("reveal_in_explorer", { path: previewState.absPath }).catch((e) => toast(String(e)));
       });
+      body.append(box);
+    } else if (!previewState.text && !previewState.html && !previewState.absPath) {
+      const box = document.createElement("div");
+      box.className = "empty-state";
+      box.style.margin = "32px auto";
+      box.innerHTML = `
+        <h3 style="margin:0 0 8px;">实时可视化浏览器</h3>
+        <p class="muted" style="margin-bottom:14px;">在上方输入网址或工作区 HTML 路径，或点击「演示」查看真实鼠标光标移动与点击。</p>
+        <button class="st-btn st-btn--sm st-btn--primary" type="button" id="pd-start-demo">打开鼠标演示页</button>`;
+      box.querySelector("#pd-start-demo").addEventListener("click", () => $("browser-demo-btn")?.click());
       body.append(box);
     } else {
       const codeStr = previewState.rawMode ? (previewState.html || "") : (previewState.text || "无内容");
@@ -143,27 +299,99 @@ import { runCompactCommand } from "./40-nav-composer.js";
     } catch (e) {}
   }
 
-  export async function refreshDockFiles(relPath = appState.dockFilesPath || ".") {
-    patchState({ dockFilesPath: relPath || "." });
-    $("dock-files-path").textContent = appState.dockFilesPath;
-    $("dock-files-up").hidden = appState.dockFilesPath === ".";
+  // ---- Workspace file tree (lazy-loaded, with change badges) ----
+  const wsTree = {
+    expanded: new Set(["."]),
+    children: new Map(),
+    changes: new Map(),
+    // Files touched outside the workspace this session (abs path -> info).
+    // Deliberately NOT cleared by refreshDockFiles.
+    extFiles: new Map(),
+  };
+
+  export function isAbsPath(p) {
+    return /^[A-Za-z]:[\\/]/.test(p || "") || (p || "").startsWith("/");
+  }
+
+  export function registerExternalFile(info) {
+    const abs = stripWinPrefix(info.abs_path || info.rel_path || "");
+    if (!abs || !isAbsPath(abs)) return;
+    if (!wsTree.extFiles.has(abs)) {
+      wsTree.extFiles.set(abs, {
+        abs_path: abs,
+        name: abs.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || abs,
+        ext: (info.ext || abs.split(".").pop() || "").toLowerCase(),
+        size: info.size || 0,
+      });
+    }
+  }
+
+  function normRel(p) {
+    return String(p || "").replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, "") || ".";
+  }
+
+  async function wsTreeLoadChildren(relPath) {
+    const key = normRel(relPath);
+    if (wsTree.children.has(key)) return wsTree.children.get(key);
     try {
-      const res = await invoke("list_workspace_entries", { relPath: appState.dockFilesPath });
-      const wrap = $("dock-files-list");
-      wrap.innerHTML = "";
-      for (const ent of res.entries || []) {
+      const res = await invoke("list_workspace_entries", { relPath: key });
+      const entries = (res.entries || []).map((e) => ({ ...e, rel_path: normRel(e.rel_path) }));
+      entries.sort((a, b) => (Number(b.is_dir) - Number(a.is_dir)) || String(a.name).localeCompare(String(b.name), "zh"));
+      wsTree.children.set(key, entries);
+      return entries;
+    } catch {
+      return [];
+    }
+  }
+
+  async function wsTreeLoadChanges() {
+    try {
+      const res = await invoke("get_workspace_changes");
+      const map = new Map();
+      for (const f of res.files || []) map.set(normRel(f.rel_path), f);
+      wsTree.changes = map;
+    } catch {
+      wsTree.changes = new Map();
+    }
+  }
+
+  function wsTreeExpandAncestors(rel) {
+    const parts = rel.split("/").filter(Boolean);
+    let acc = "";
+    for (let i = 0; i < parts.length - 1; i++) {
+      acc = acc ? `${acc}/${parts[i]}` : parts[i];
+      wsTree.expanded.add(acc);
+    }
+  }
+
+  function renderWsTree() {
+    const wrap = $("dock-files-list");
+    if (!wrap) return;
+    wrap.innerHTML = "";
+    // Virtual section: files touched outside the workspace this session.
+    if (wsTree.extFiles.size) {
+      const head = document.createElement("div");
+      head.className = "ws-tree-section";
+      head.innerHTML = `🌐 工作区外 <span class="ws-tree-section__count">${wsTree.extFiles.size}</span>`;
+      wrap.append(head);
+      for (const ent of wsTree.extFiles.values()) {
         const row = document.createElement("div");
-        row.className = "dock-item-row";
-        row.innerHTML = `<span class="dock-item-row__name">${ent.is_dir ? "📁 " : "📄 "}${esc(ent.name)}</span><span class="row-gap"><span class="muted">${ent.is_dir ? "文件夹" : fmtBytes(ent.size)}</span><button class="st-btn st-btn--xs" type="button" data-dock-reveal title="在资源管理器中定位">定位</button></span>`;
-        row.querySelector("[data-dock-reveal]")?.addEventListener("click", (e) => {
+        row.className = "ws-tree-row";
+        row.dataset.abs = ent.abs_path;
+        row.style.paddingLeft = "20px";
+        row.innerHTML = `
+          <span class="ws-tree-arrow ws-tree-arrow--leaf"></span>
+          <span class="ws-tree-name" title="${esc(ent.abs_path)}">📄 ${esc(ent.name)}</span>
+          <button class="st-btn st-btn--xs ws-tree-reveal" type="button" title="在资源管理器中显示">定位</button>`;
+        row.querySelector(".ws-tree-reveal").addEventListener("click", (e) => {
           e.stopPropagation();
           revealPath(ent.abs_path);
         });
         row.addEventListener("click", async () => {
-          if (ent.is_dir) {
-            await refreshDockFiles(ent.rel_path);
-          } else {
-            const p = await invoke("read_preview_file", { relPath: ent.abs_path || ent.rel_path });
+          wrap.querySelectorAll(".ws-tree-row.is-selected").forEach((r) => r.classList.remove("is-selected"));
+          row.classList.add("is-selected");
+          try {
+            const p = await invoke("read_preview_file_abs", { path: ent.abs_path });
             openPreviewDrawer({
               title: ent.name,
               url: stripWinPrefix(p.abs_path || ent.abs_path),
@@ -173,12 +401,123 @@ import { runCompactCommand } from "./40-nav-composer.js";
               text: p.kind === "text" ? p.content : null,
               binary: p.kind === "binary",
             });
+          } catch (err) {
+            toast("无法预览文件: " + err);
           }
         });
         wrap.append(row);
       }
-    } catch (e) {}
+    }
+    const renderLevel = (dirRel, depth) => {
+      const entries = wsTree.children.get(dirRel) || [];
+      for (const ent of entries) {
+        const isDir = Boolean(ent.is_dir);
+        const expanded = wsTree.expanded.has(ent.rel_path);
+        const chg = wsTree.changes.get(ent.rel_path);
+        const row = document.createElement("div");
+        row.className = "ws-tree-row";
+        row.dataset.rel = ent.rel_path;
+        row.style.paddingLeft = `${6 + depth * 14}px`;
+        const diffTxt = chg
+          ? `${chg.added ? `<span class="diff-add">+${chg.added}</span>` : ""}${chg.removed ? ` <span class="diff-del">-${chg.removed}</span>` : ""}`
+          : "";
+        row.innerHTML = `
+          ${isDir ? `<span class="ws-tree-arrow${expanded ? " is-open" : ""}">▸</span>` : `<span class="ws-tree-arrow ws-tree-arrow--leaf"></span>`}
+          <span class="ws-tree-name" title="${esc(ent.rel_path)}">${isDir ? "📁" : "📄"} ${esc(ent.name)}</span>
+          ${chg ? `<span class="ws-tree-dot" title="本会话/未提交更改"></span>` : ""}
+          ${diffTxt ? `<span class="ws-tree-badge">${diffTxt}</span>` : ""}
+          <button class="st-btn st-btn--xs ws-tree-reveal" type="button" title="在资源管理器中显示">定位</button>`;
+        row.querySelector(".ws-tree-reveal").addEventListener("click", (e) => {
+          e.stopPropagation();
+          revealPath(ent.abs_path || ent.rel_path);
+        });
+        row.addEventListener("click", async () => {
+          if (isDir) {
+            if (wsTree.expanded.has(ent.rel_path)) wsTree.expanded.delete(ent.rel_path);
+            else {
+              await wsTreeLoadChildren(ent.rel_path);
+              wsTree.expanded.add(ent.rel_path);
+            }
+            renderWsTree();
+          } else {
+            wrap.querySelectorAll(".ws-tree-row.is-selected").forEach((r) => r.classList.remove("is-selected"));
+            row.classList.add("is-selected");
+            try {
+              const p = await invoke("read_preview_file", { relPath: ent.abs_path || ent.rel_path });
+              openPreviewDrawer({
+                title: ent.name,
+                url: stripWinPrefix(p.abs_path || ent.abs_path),
+                absPath: p.abs_path || ent.abs_path,
+                image: p.kind === "image" ? p.data_url : null,
+                html: p.kind === "html" || p.kind === "svg" ? p.content : null,
+                text: p.kind === "text" ? p.content : null,
+                binary: p.kind === "binary",
+              });
+            } catch (err) {
+              toast("无法预览文件: " + err);
+            }
+          }
+        });
+        wrap.append(row);
+        if (isDir && expanded) renderLevel(ent.rel_path, depth + 1);
+      }
+    };
+    renderLevel(".", 0);
   }
+
+  export async function refreshDockFiles() {
+    patchState({ dockFilesPath: "." });
+    $("dock-files-path").textContent = ".";
+    $("dock-files-up").hidden = true;
+    wsTree.children.clear();
+    wsTree.expanded = new Set(["."]);
+    try {
+      await Promise.all([wsTreeLoadChildren("."), wsTreeLoadChanges()]);
+      for (const rel of wsTree.changes.keys()) wsTreeExpandAncestors(rel);
+      renderWsTree();
+    } catch (e) {
+      toast("无法加载工作区文件: " + (e && e.message || e));
+    }
+  }
+
+  // Jump from a chat summary bar: expand ancestors, scroll to the file, flash it.
+  export async function revealFileInTree(relPath) {
+    const raw = stripWinPrefix(String(relPath || ""));
+    if (!raw) return;
+    await openRightDock("files");
+    if (isAbsPath(raw)) {
+      // File outside the workspace: show it in the virtual section.
+      registerExternalFile({ abs_path: raw, rel_path: raw });
+      renderWsTree();
+      const row = document.querySelector(`.ws-tree-row[data-abs="${CSS.escape(raw)}"]`);
+      if (row) {
+        row.scrollIntoView({ block: "center" });
+        row.classList.add("is-flash");
+        setTimeout(() => row.classList.remove("is-flash"), 1800);
+      }
+      return;
+    }
+    const rel = normRel(relPath);
+    if (rel === ".") return;
+    const parts = rel.split("/").filter(Boolean);
+    let acc = "";
+    for (let i = 0; i < parts.length - 1; i++) {
+      acc = acc ? `${acc}/${parts[i]}` : parts[i];
+      wsTree.expanded.add(acc);
+      await wsTreeLoadChildren(acc);
+    }
+    renderWsTree();
+    const row = document.querySelector(`.ws-tree-row[data-rel="${CSS.escape(rel)}"]`);
+    if (row) {
+      row.scrollIntoView({ block: "center" });
+      row.classList.add("is-flash");
+      setTimeout(() => row.classList.remove("is-flash"), 1800);
+    }
+  }
+
+  document.addEventListener("strata:reveal-file", (e) => {
+    revealFileInTree(e.detail || "").catch(() => {});
+  });
 
   export async function openRightDock(tabName) {
     patchState({ activeDockTab: tabName });
@@ -205,10 +544,19 @@ import { runCompactCommand } from "./40-nav-composer.js";
       $("dock-term-input").focus();
     } else if (tabName === "sidechat") {
       $("dock-sidechat-input").focus();
+    } else if (tabName === "preview") {
+      syncBrowserToolbar();
+      if (!previewState.frame && !previewState.html && !previewState.image && !previewState.text && !previewState.binary) {
+        renderPreviewDrawerBody();
+      }
     }
   }
 
   export function openPreviewDrawer(opts) {
+    if (opts.isBrowser) {
+      updateBrowserFrameInPlace(opts);
+      return;
+    }
     Object.assign(previewState, {
       title: opts.title || "实时预览",
       url: opts.url || "-",
@@ -219,6 +567,7 @@ import { runCompactCommand } from "./40-nav-composer.js";
       binary: Boolean(opts.binary),
       absPath: stripWinPrefix(opts.absPath || (opts.url && opts.url !== "-" && !/^https?:\/\//i.test(opts.url) ? opts.url : "")),
       rawMode: false,
+      isBrowser: false,
     });
     openRightDock("preview");
     $("preview-drawer-title").textContent = previewState.title;
@@ -367,4 +716,52 @@ import { runCompactCommand } from "./40-nav-composer.js";
     if (previewState.absPath) revealPath(previewState.absPath);
   });
   $("preview-drawer-close").addEventListener("click", closePreviewDrawer);
+
+  $("browser-toolbar")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const url = $("browser-url-input").value.trim();
+    if (!url || browserActionBusy) return;
+    browserActionBusy = true;
+    try {
+      await invoke("browser_ui_action", { tool: "browser_open", args: { url } });
+    } catch (err) {
+      toast("打开网址失败: " + String(err));
+    } finally {
+      browserActionBusy = false;
+    }
+  });
+  $("browser-demo-btn")?.addEventListener("click", async () => {
+    if (browserActionBusy) return;
+    browserActionBusy = true;
+    const btn = $("browser-demo-btn");
+    btn.disabled = true;
+    try {
+      previewState.isBrowser = true;
+      await invoke("browser_ui_action", { tool: "browser_demo", args: {} });
+    } catch (err) {
+      toast("鼠标演示失败: " + String(err));
+    } finally {
+      btn.disabled = false;
+      browserActionBusy = false;
+    }
+  });
+  $("browser-headed-btn")?.addEventListener("click", async () => {
+    if (browserActionBusy) return;
+    browserActionBusy = true;
+    const btn = $("browser-headed-btn");
+    btn.disabled = true;
+    try {
+      const nextHeaded = !previewState.headed;
+      const res = await invoke("browser_ui_action", { tool: "browser_set_mode", args: { headed: nextHeaded } });
+      previewState.headed = Boolean(res?.headed ?? nextHeaded);
+      syncBrowserToolbar();
+      updateBrowserStatusEl();
+      toast(previewState.headed ? "已切换为独立可视化浏览器窗口" : "已切回内嵌实时镜像模式");
+    } catch (err) {
+      toast("切换窗口模式失败: " + String(err));
+    } finally {
+      btn.disabled = false;
+      browserActionBusy = false;
+    }
+  });
 
