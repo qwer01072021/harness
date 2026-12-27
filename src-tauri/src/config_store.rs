@@ -7,12 +7,16 @@ use std::path::{Path, PathBuf};
 /// Locate Strata's install directory where model launch JSON configs live.
 pub fn strata_install_dir() -> PathBuf {
     if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-        let candidate = PathBuf::from(local_app_data).join("Strata").join("install");
-        if candidate.is_dir() {
-            return candidate;
-        }
+        return PathBuf::from(local_app_data).join("Strata").join("install");
     }
-    PathBuf::from(r"C:\Users\k3310\AppData\Local\Strata\install")
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        return PathBuf::from(profile)
+            .join("AppData")
+            .join("Local")
+            .join("Strata")
+            .join("install");
+    }
+    PathBuf::from("Strata").join("install")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
