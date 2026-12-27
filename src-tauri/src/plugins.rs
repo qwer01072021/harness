@@ -69,14 +69,14 @@ pub fn plugins_root_dir() -> PathBuf {
     let base = std::env::var("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."));
-    base.join("StrataDesktopLite").join("plugins")
+    base.join("PersonalHarness").join("plugins")
 }
 
 fn tool_packs_state_path() -> PathBuf {
     let base = std::env::var("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."));
-    base.join("StrataDesktopLite").join("strata_tool_packs.json")
+    base.join("PersonalHarness").join("tool_packs.json")
 }
 
 struct BuiltinPackSpec {
@@ -88,61 +88,61 @@ struct BuiltinPackSpec {
 
 const BUILTIN_PACKS: &[BuiltinPackSpec] = &[
     BuiltinPackSpec {
-        id: "strata-core-fs",
+        id: "ph-core-fs",
         name: "文件与搜索",
         description: "读取、创建、修改工作区文件，并检索目录与代码内容。",
         estimated_tokens: 460,
     },
     BuiltinPackSpec {
-        id: "strata-shell-jobs",
+        id: "ph-shell-jobs",
         name: "终端命令与后台服务",
         description: "在 PowerShell 中执行命令、管理后台长运行服务及访问本地接口。",
         estimated_tokens: 310,
     },
     BuiltinPackSpec {
-        id: "strata-visual-browser",
+        id: "ph-visual-browser",
         name: "可视化浏览器与项目自检",
         description: "自动打开网页模拟点击与输入，排查排版溢出、死图与控制台报错。",
         estimated_tokens: 680,
     },
     BuiltinPackSpec {
-        id: "strata-web-search",
+        id: "ph-web-search",
         name: "联网检索",
         description: "直接检索网页并读取页面内容，无需配置额外搜索密钥。",
         estimated_tokens: 110,
     },
     BuiltinPackSpec {
-        id: "strata-subagent",
+        id: "ph-subagent",
         name: "辅助助手",
         description: "拆分多个只读子任务并行调研与核验，最后汇总结果。",
         estimated_tokens: 95,
     },
     BuiltinPackSpec {
-        id: "strata-goal",
+        id: "ph-goal",
         name: "目标模式",
         description: "用 /goal 设定长期目标，持续自主推进并验证直到达成。",
         estimated_tokens: 60,
     },
     BuiltinPackSpec {
-        id: "strata-ask-user",
+        id: "ph-ask-user",
         name: "向你提问",
         description: "遇方案分支或需你拍板时暂停，提供清晰选项卡片由你决策。",
         estimated_tokens: 90,
     },
     BuiltinPackSpec {
-        id: "strata-todo",
+        id: "ph-todo",
         name: "待办清单",
         description: "处理多阶段复杂任务时自动维护阶段进度条。",
         estimated_tokens: 90,
     },
     BuiltinPackSpec {
-        id: "strata-skills",
+        id: "ph-skills",
         name: "技能库",
         description: "按需读取你在全局或工作区目录保存的专属流程规范。",
         estimated_tokens: 100,
     },
     BuiltinPackSpec {
-        id: "strata-present",
+        id: "ph-present",
         name: "结果预览",
         description: "将生成或修改的网页、图片与文本产物推送到右侧栏直接查看。",
         estimated_tokens: 80,
@@ -258,7 +258,7 @@ pub fn load_plugins() -> Vec<PluginView> {
                 snippets: Vec::new(),
                 mcp: None,
             },
-            dir: "内置 Strata 工具套件".into(),
+            dir: "内置工具套件".into(),
             estimated_tokens: if enabled { spec.estimated_tokens } else { 0 },
         });
     }

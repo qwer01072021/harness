@@ -1,11 +1,11 @@
-//! Minimal MCP (Model Context Protocol) client — Claude Code style.
+//! Minimal MCP (Model Context Protocol) client.
 //!
 //! Supports two transports with zero extra dependencies:
 //!  - `stdio`: spawn a local server process, exchange newline-delimited JSON-RPC over stdin/stdout.
 //!  - `http`:  streamable-HTTP servers (POST JSON-RPC, JSON or SSE responses).
 //!
 //! Enabled servers contribute OpenAI tool schemas named `mcp__<server-id>__<tool>` and their
-//! `initialize` result `instructions` are surfaced to the system prompt, mirroring Claude Code.
+//! `initialize` result `instructions` are surfaced to the system prompt.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -27,7 +27,7 @@ fn mcp_config_path() -> PathBuf {
     let base = std::env::var("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."));
-    base.join("StrataDesktopLite").join("mcp-servers.json")
+    base.join("PersonalHarness").join("mcp-servers.json")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -342,7 +342,7 @@ impl McpConn {
                 json!({
                     "protocolVersion": PROTOCOL_VERSION,
                     "capabilities": { "tools": {} },
-                    "clientInfo": { "name": "strata-desktop-lite", "version": "0.1.0" }
+                    "clientInfo": { "name": "personal-harness", "version": env!("CARGO_PKG_VERSION") }
                 }),
                 INIT_TIMEOUT_SECS,
             )
@@ -558,7 +558,7 @@ impl McpManager {
         schemas
     }
 
-    /// "[MCP Server Instructions]" block for the dynamic system context, Claude Code style.
+    /// "[MCP Server Instructions]" block for the dynamic system context.
     pub fn instructions_block(&self) -> String {
         let configs = Self::load_configs();
         let mut lines = Vec::new();

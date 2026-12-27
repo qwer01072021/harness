@@ -1,4 +1,4 @@
-// Strata Desktop Lite — init(), resizers, boot
+// Personal Harness — init(), resizers, boot
 import { activeConv, appendCompactNoticeCard, loadConversations, renderConversationThread, renderConversations, renderTodoStages, saveConversations, switchConversation, upsertPreviewArtifact } from "./30-conversations.js";
 import { $, addDailyTokens, appState, applyThemeChoice, esc, invoke, notifyBackground, patchState, playDoneChime, stripWinPrefix, tauriEvent } from "./00-core.js";
 import { applyAppearanceSettings, renderUpdateSection, runUpdateCheck } from "./100-settings.js";
@@ -110,7 +110,7 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
         scrollBottom();
       });
       await tauriEvent.listen("chat:tool_confirm", ({ payload }) => {
-        notifyBackground("Strata 需要您的批准", `${payload.name || "工具"}: ${payload.reason || "请确认是否执行"}`);
+        notifyBackground("Personal Harness 需要您的批准", `${payload.name || "工具"}: ${payload.reason || "请确认是否执行"}`);
         playDoneChime();
         const bar = document.createElement("div");
         bar.className = "confirm-bar";
@@ -144,7 +144,7 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
         dock.scrollIntoView({ behavior: "smooth", block: "nearest" });
       });
       await tauriEvent.listen("chat:ask_user", ({ payload }) => {
-        notifyBackground("Strata 需要您的答复", payload.question || "请选择下一步方案");
+        notifyBackground("Personal Harness 需要您的答复", payload.question || "请选择下一步方案");
         const dock = $("approval-dock");
         const box = document.createElement("div");
         box.className = "ask-card";
@@ -433,7 +433,7 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
     const totalW = window.innerWidth || document.documentElement.clientWidth || 1280;
     const collapsed = $("app-shell").classList.contains("is-collapsed") || $("app-shell").classList.contains("is-focus");
     const sbMax = Math.max(210, Math.min(360, Math.floor(totalW * 0.30)));
-    const curSb = Number(localStorage.getItem("strata.lite.sidebar_w") || 268);
+    const curSb = Number(localStorage.getItem("personal.harness.sidebar_w") || 268);
     const sbW = collapsed ? 0 : Math.min(sbMax, Math.max(210, curSb));
     if (!collapsed) document.documentElement.style.setProperty("--st-sidebar-w", `${sbW}px`);
 
@@ -442,7 +442,7 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
       const minChatW = totalW < 960 ? 340 : 460;
       const sbResizerW = collapsed ? 0 : 6;
       const maxPv = Math.max(280, Math.min(580, totalW - sbW - sbResizerW - minChatW - 14));
-      const curPv = Number(localStorage.getItem("strata.lite.preview_w") || 420);
+      const curPv = Number(localStorage.getItem("personal.harness.preview_w") || 420);
       const pvW = Math.min(maxPv, Math.max(280, curPv));
       document.documentElement.style.setProperty("--st-preview-w", `${pvW}px`);
     }
@@ -488,9 +488,9 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
       () => $("st-sidebar").getBoundingClientRect().width || 268,
       (w) => {
         document.documentElement.style.setProperty("--st-sidebar-w", `${w}px`);
-        localStorage.setItem("strata.lite.sidebar_w", String(Math.round(w)));
+        localStorage.setItem("personal.harness.sidebar_w", String(Math.round(w)));
       },
-      "strata.lite.sidebar_w",
+      "personal.harness.sidebar_w",
       false,
     );
     bindDrag(
@@ -506,9 +506,9 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
       () => $("preview-drawer").getBoundingClientRect().width || 420,
       (w) => {
         document.documentElement.style.setProperty("--st-preview-w", `${w}px`);
-        localStorage.setItem("strata.lite.preview_w", String(Math.round(w)));
+        localStorage.setItem("personal.harness.preview_w", String(Math.round(w)));
       },
-      "strata.lite.preview_w",
+      "personal.harness.preview_w",
       true,
     );
   }

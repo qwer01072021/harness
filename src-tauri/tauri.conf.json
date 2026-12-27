@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Strata Desktop Lite",
-  "version": "0.1.0",
-  "identifier": "com.strata.desktop.lite",
+  "productName": "Personal Harness",
+  "version": "0.2.0",
+  "identifier": "com.personal.harness",
   "build": {
     "frontendDist": "../frontend"
   },
@@ -10,7 +10,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "Strata Desktop Lite",
+        "title": "Personal Harness",
         "width": 1280,
         "height": 840,
         "minWidth": 960,

@@ -1,4 +1,4 @@
-// Strata Desktop Lite — navigation, popovers, attachments, composer, slash commands
+// Personal Harness — navigation, popovers, attachments, composer, slash commands
 import { $, EFFORT_LABELS, PERM_LABELS, appPrompt, appState, applyThemeChoice, esc, invoke, patchState, stripWinPrefix, tauriDialog, tauriEvent, toast } from "./00-core.js";
 import { activeConv, appendCompactNoticeCard, renderConversations, saveConversations } from "./30-conversations.js";
 import { applyAppearanceSettings, closeSettingsModal, openSettingsModal } from "./100-settings.js";
@@ -489,7 +489,7 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
       appendCompactNoticeCard({ ok: false, message: "当前对话还没有可导出的消息。" });
       return;
     }
-    const md = [`# ${conv.title || "Strata 对话导出"}`, ""];
+    const md = [`# ${conv.title || "Personal Harness 对话导出"}`, ""];
     for (const ent of conv.entries) {
       if (ent.role === "compact") {
         md.push(`> **[上下文压缩摘要]** 已浓缩 ${ent.summarized_count} 条历史消息\n\n${ent.summary || ""}\n`);
@@ -503,7 +503,7 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
     const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `${(conv.title || "strata-chat").replace(/[\\/:*?"<>|]/g, "_")}.md`;
+    a.download = `${(conv.title || "harness-chat").replace(/[\\/:*?"<>|]/g, "_")}.md`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1500);
   }
@@ -536,8 +536,8 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
       { cmd: "/export", desc: "将当前对话导出为 Markdown 文件", immediate: true, action: () => exportActiveConversation() },
       { cmd: "/model", desc: "打开本地模型与配置面板（/tune）", immediate: true, action: () => switchTab("models") },
       { cmd: "/serve", desc: "打开 API 服务网关与请求日志", immediate: true, action: () => switchTab("serving") },
-      { cmd: "/monitor", desc: "打开 Strata 实时硬件与推理监控", immediate: true, action: () => switchTab("monitor") },
-      { cmd: "/plugins", desc: "打开插件与 Strata 工具套件开关", immediate: true, action: () => switchTab("plugins") },
+      { cmd: "/monitor", desc: "打开实时硬件与推理监控", immediate: true, action: () => switchTab("monitor") },
+      { cmd: "/plugins", desc: "打开插件与内置工具套件开关", immediate: true, action: () => switchTab("plugins") },
       { cmd: "/skills", desc: "查看并管理技能与自定义指令", immediate: true, action: () => openSettingsModal("tools") },
       { cmd: "/workdir", desc: "切换当前工作区文件夹", immediate: true, action: () => pickFolderForWorkdir(false) },
       { cmd: "/workspace", desc: "查看当前工作区文件目录", immediate: true, action: () => switchTab("workspace") },
@@ -564,7 +564,7 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
         }
       }
     }
-    // Custom slash commands discovered from OpenCode / Claude / Strata command folders.
+    // Custom slash commands discovered from user and workspace command folders.
     for (const c of (appState.harness?.commands || [])) {
       if (!c.name) continue;
       builtins.push({

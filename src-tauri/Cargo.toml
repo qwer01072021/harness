@@ -1,12 +1,12 @@
 [package]
-name = "strata-desktop-lite"
-version = "0.1.0"
-description = "Strata Desktop Lite — Local AI Workspace & Plugin Harness"
+name = "personal-harness"
+version = "0.2.0"
+description = "Personal Harness — Local AI Workspace & Plugin Harness"
 authors = ["Local User"]
 edition = "2021"
 
 [lib]
-name = "strata_desktop_lite_lib"
+name = "personal_harness_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

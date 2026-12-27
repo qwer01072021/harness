@@ -1,10 +1,10 @@
-// Strata Desktop Lite — workspace folder explorer
+// Personal Harness — workspace folder explorer
 import { $, appConfirm, appPrompt, appState, esc, invoke, patchState, stripWinPrefix, toast } from "./00-core.js";
 import { buildCodePreviewEl } from "./10-highlight.js";
 import { fmtBytes } from "./30-conversations.js";
 import { revealPath } from "./50-configs-prompt.js";
 
-  // ---- Fig 3 Workspace Folder Explorer (Create / Rename / Move / Delete / Drag-Drop) ----
+  // ---- Workspace Folder Explorer (Create / Rename / Move / Delete / Drag-Drop) ----
   export function renderWsBreadcrumbs(relPath) {
     const box = $("ws-breadcrumbs");
     const parts = !relPath || relPath === "." ? [] : relPath.split("/").filter(Boolean);
@@ -22,7 +22,7 @@ import { revealPath } from "./50-configs-prompt.js";
       btn.addEventListener("drop", async (e) => {
         e.preventDefault();
         btn.style.outline = "";
-        const srcRel = e.dataTransfer?.getData("text/strata-rel");
+        const srcRel = e.dataTransfer?.getData("text/ph-rel");
         if (!srcRel) return;
         try {
           await invoke("ws_move_entry", { srcRel, destDirRel: btn.dataset.cpath || "." });
@@ -92,7 +92,7 @@ import { revealPath } from "./50-configs-prompt.js";
           </div>`;
 
         row.addEventListener("dragstart", (e) => {
-          e.dataTransfer?.setData("text/strata-rel", ent.rel_path);
+          e.dataTransfer?.setData("text/ph-rel", ent.rel_path);
         });
         if (ent.is_dir) {
           row.addEventListener("dragover", (e) => { e.preventDefault(); row.classList.add("is-drop-target"); });
@@ -100,7 +100,7 @@ import { revealPath } from "./50-configs-prompt.js";
           row.addEventListener("drop", async (e) => {
             e.preventDefault();
             row.classList.remove("is-drop-target");
-            const srcRel = e.dataTransfer?.getData("text/strata-rel");
+            const srcRel = e.dataTransfer?.getData("text/ph-rel");
             if (!srcRel || srcRel === ent.rel_path) return;
             try {
               await invoke("ws_move_entry", { srcRel, destDirRel: ent.rel_path });

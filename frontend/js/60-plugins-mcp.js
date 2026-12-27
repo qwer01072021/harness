@@ -1,8 +1,8 @@
-// Strata Desktop Lite — plugins list, MCP server management
+// Personal Harness — plugins list, MCP server management
 import { $, appConfirm, appState, esc, invoke, patchState, runRefresh, toast } from "./00-core.js";
 import { autoResizePrompt } from "./40-nav-composer.js";
 
-  // ---- Plugins (Fig 1 Collapsible Builtin Badge + Clear Descriptions) ----
+  // ---- Plugins (Collapsible Builtin Badge + Descriptions) ----
   $("builtin-tools-toggle").addEventListener("click", () => {
     const list = $("builtin-plugin-list");
     const open = list.hidden;
@@ -17,8 +17,8 @@ import { autoResizePrompt } from "./40-nav-composer.js";
     const enabledCount = appState.plugins.filter((p) => p.manifest.enabled).length;
     $("plugin-count-badge").textContent = String(enabledCount);
 
-    const builtins = appState.plugins.filter((p) => p.manifest.id.startsWith("strata-"));
-    const customs = appState.plugins.filter((p) => !p.manifest.id.startsWith("strata-"));
+    const builtins = appState.plugins.filter((p) => p.manifest.id.startsWith("ph-"));
+    const customs = appState.plugins.filter((p) => !p.manifest.id.startsWith("ph-"));
     const enabledBuiltins = builtins.filter((p) => p.manifest.enabled).length;
     $("builtin-tools-badge").textContent = `${enabledBuiltins} / ${builtins.length}`;
 
@@ -89,7 +89,7 @@ import { autoResizePrompt } from "./40-nav-composer.js";
     $("prompt-input").focus();
   });
 
-  // ---- MCP servers (Claude Code style tool extensions) ----
+  // ---- MCP servers (tool extensions) ----
   $("mcp-new-kind").addEventListener("change", () => {
     const http = $("mcp-new-kind").value === "http";
     $("mcp-field-command").hidden = http;

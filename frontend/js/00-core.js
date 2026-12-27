@@ -1,4 +1,4 @@
-// Strata Desktop Lite — core: state, $, invoke, dialogs, toast, utilities
+// Personal Harness — core: state, $, invoke, dialogs, toast, utilities
 
   export const tauriCore = window.__TAURI__?.core;
   export const tauriEvent = window.__TAURI__?.event;
@@ -36,8 +36,8 @@
     }
   }
 
-  export const STORAGE_CONVS = "strata.lite.conversations.v1";
-  export const STORAGE_DAILY = "strata.lite.daily_tokens.v1";
+  export const STORAGE_CONVS = "personal.harness.conversations.v1";
+  export const STORAGE_DAILY = "personal.harness.daily_tokens.v1";
   export const EFFORT_LABELS = { xhigh: "深度", high: "高", medium: "中", low: "低", off: "关闭" };
   export const PERM_LABELS = { ask_all: "请求", default: "默认", auto: "自动", full: "极速" };
 
@@ -245,7 +245,7 @@
       ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
       : mode;
     document.documentElement.dataset.theme = resolved;
-    try { localStorage.setItem("strata.lite.theme", mode); } catch (e) {}
+    try { localStorage.setItem("personal.harness.theme", mode); } catch (e) {}
     if ($("set-theme")) $("set-theme").value = mode;
     if (syncBackend) {
       try { await invoke("set_window_theme", { theme: mode }); } catch (e) {}

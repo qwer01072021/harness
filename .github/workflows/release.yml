@@ -40,7 +40,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: "Strata Desktop Lite ${{ github.ref_name }}"
+          releaseName: "Personal Harness ${{ github.ref_name }}"
           releaseBody: "See changes in this release. Auto-update manifest (latest.json) is attached."
           releaseDraft: true
           prerelease: false

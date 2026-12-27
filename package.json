@@ -1,8 +1,8 @@
 {
-  "name": "strata-desktop-lite",
+  "name": "personal-harness",
   "private": true,
-  "version": "0.1.0",
-  "description": "Strata Desktop Lite (Tauri v2) with Read-Only Model Config, Coding Harness & Plugin System",
+  "version": "0.2.0",
+  "description": "Personal Harness (Tauri v2) — Local AI Workspace, Model Config & Plugin System",
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",

@@ -503,7 +503,7 @@ pub fn subagent_tool_schema() -> Value {
         "type": "function",
         "function": {
             "name": "subagent",
-            "description": "Delegate a self-contained read/search/research subtask to a helper assistant and get its concise report. Optionally pick a named agent discovered from OpenCode/Claude/Strata agent folders.",
+            "description": "Delegate a self-contained read/search/research subtask to a helper assistant and get its concise report. Optionally pick a named agent discovered from configured agent folders.",
             "parameters": {
                 "type": "object",
                 "properties": {

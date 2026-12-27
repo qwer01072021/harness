@@ -250,7 +250,7 @@ body[data-layout="knowledge"] .eng-only { display: none !important; }
 .welcome-card strong { font-size: 13.5px; color: var(--st-ink); font-weight: 600; }
 .welcome-card span { font-size: 12px; color: var(--st-ink-muted); line-height: 1.45; }
 
-/* Fig 10 Message Action Bar (Copy / Retry / Quote / Branch) */
+/* Message Action Bar (Copy / Retry / Quote / Branch) */
 .msg-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 2px; flex-wrap: wrap; }
 .msg-actions { display: inline-flex; align-items: center; gap: 2px; }
 .msg-act-btn {
@@ -413,7 +413,7 @@ body[data-layout="knowledge"] .eng-only { display: none !important; }
 .ask-custom[hidden] { display: none; }
 .ask-custom-input { flex: 1; min-width: 0; }
 
-/* Deliverable Preview Artifact Card (Fig 4) */
+/* Deliverable Preview Artifact Card */
 .preview-cards-wrap { display: flex; flex-direction: column; gap: 8px; }
 .preview-artifact {
   position: relative; display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 14px;
@@ -599,7 +599,7 @@ body[data-layout="knowledge"] .eng-only { display: none !important; }
 .copy-btn { position: absolute; top: 8px; right: 8px; font-size: 11px; padding: 3px 8px; border-radius: 6px; border: 1px solid rgba(255,255,255,.2); background: rgba(255,255,255,.08); color: #fff; cursor: pointer; }
 .telemetry-line { font-size: 12px; color: var(--st-ink-muted); font-family: var(--st-font); }
 
-/* Right Utility Dock Panes (Fig 6-9) */
+/* Right Utility Dock Panes */
 .preview-drawer__head { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid var(--st-line-soft); flex-shrink: 0; }
 .preview-drawer__title { font-size: 13.5px; font-weight: 700; }
 .preview-drawer__url { padding: 6px 14px; font-size: 12px; font-family: var(--st-font); color: var(--st-ink-muted); border-bottom: 1px solid var(--st-line-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; }
@@ -1113,7 +1113,7 @@ body.has-bg .compact-card pre {
 .plugin-item__title { font-weight: 700; font-size: 13.5px; }
 .plugin-item__meta { font-size: 12px; color: var(--st-ink-muted); margin-top: 3px; }
 
-/* Fig 3 Workspace Folder Explorer */
+/* Workspace Folder Explorer */
 .ws-breadcrumbs { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; font-size: 12px; }
 .ws-crumb {
   border: none; background: var(--st-surface-2); color: var(--st-ink-soft); padding: 2px 8px; border-radius: 6px;
@@ -1143,7 +1143,7 @@ body.has-bg .compact-card pre {
 .ws-op-btn:hover { color: var(--st-ink); border-color: var(--st-accent); }
 .ws-op-btn--danger:hover { color: var(--st-danger); border-color: var(--st-danger); }
 
-/* Fig 11 Serving API Service */
+/* Serving API Service */
 .srv-kv-table { margin: 0; display: flex; flex-direction: column; }
 .srv-kv-row {
   display: grid; grid-template-columns: 180px 1fr; gap: 12px; align-items: center;
@@ -1164,7 +1164,7 @@ body.has-bg .compact-card pre {
 .kv-list dd { margin: 0; font-family: var(--st-font); word-break: break-all; }
 .log-box { background: var(--st-code-bg); color: var(--st-code-ink); padding: 12px; border-radius: 10px; font-family: var(--st-mono); font-size: 12px; max-height: 300px; overflow: auto; white-space: pre-wrap; margin: 0; }
 
-/* Fig 2 Strata-Grade Monitor Dashboard */
+/* Monitor Dashboard */
 .mon-shell { width: 100%; max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
 .mon-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .mon-header__title { font-size: 17px; font-weight: 800; }
@@ -1192,7 +1192,7 @@ body.has-bg .compact-card pre {
 }
 .mon-spark-tip__time { color: #8b98ab; }
 
-/* ---- 上下文视图（dsh-context 还原） ---- */
+/* ---- 上下文视图 ---- */
 #view-context { flex-direction: column; overflow: hidden; }
 #view-context > .view-head { flex-shrink: 0; }
 #view-context > .ctx-tabs { flex-shrink: 0; }
@@ -1316,7 +1316,7 @@ body.has-bg .compact-card pre {
 .mon-bar-fill--mid { background: var(--st-warn); }
 .mon-bar-fill--danger { background: var(--st-danger); }
 
-/* Dark VSCode-Style Syntax Highlighted Code Preview (Fig 6) */
+/* Dark Syntax Highlighted Code Preview */
 .code-preview-wrap {
   border: 1px solid #30363d; border-radius: 12px; overflow: hidden; background: #1e1e1e;
   color: #d4d4d4; display: flex; flex-direction: column; flex: 1; min-height: 0;
@@ -1360,7 +1360,7 @@ body.has-bg .compact-card pre {
 [data-density="compact"] .conv-item { padding: 5px 8px; }
 [data-density="compact"] .setting-row { padding: 11px 16px; }
 
-/* Fig 1 Strata Settings Modal */
+/* Settings Modal */
 .modal-backdrop {
   position: fixed; inset: 0; z-index: 80; background: rgba(10, 14, 20, .48); backdrop-filter: blur(3px);
   display: flex; align-items: center; justify-content: center; padding: 20px;

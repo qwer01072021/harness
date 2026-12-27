@@ -54,7 +54,7 @@ fn app_data_dir() -> PathBuf {
     let base = std::env::var("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."));
-    base.join("StrataDesktopLite")
+    base.join("PersonalHarness")
 }
 
 fn user_settings_path() -> PathBuf {
@@ -378,7 +378,7 @@ fn apply_window_theme(app: &AppHandle, theme: &str) {
 #[cfg(windows)]
 fn apply_windows_autostart(enabled: bool) -> Result<(), String> {
     let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-    let name = "StrataDesktopLite";
+    let name = "PersonalHarness";
     if enabled {
         let exe = std::env::current_exe().map_err(|e| format!("Cannot locate exe path: {e}"))?;
         let val = format!("\"{}\"", normalize_display_path(&exe).display());
@@ -1421,7 +1421,7 @@ async fn run_terminal_command(
         "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
          $OutputEncoding = [System.Text.Encoding]::UTF8; \
          {}; \
-         Write-Output \"`n__STRATA_CWD__:$((Get-Location).Path)\"",
+         Write-Output \"`n__PH_CWD__:$((Get-Location).Path)\"",
         command
     );
 
@@ -1448,7 +1448,7 @@ async fn run_terminal_command(
     let mut final_cwd = workdir.to_string_lossy().to_string();
     let mut clean_lines = Vec::new();
     for line in raw_stdout.lines() {
-        if let Some(rest) = line.strip_prefix("__STRATA_CWD__:") {
+        if let Some(rest) = line.strip_prefix("__PH_CWD__:") {
             let trimmed = rest.trim();
             if !trimmed.is_empty() {
                 final_cwd = trimmed.to_string();
@@ -1565,8 +1565,8 @@ async fn send_chat(
 ) -> Result<(), String> {
     let shared = state.inner().clone();
     let att = attachments.unwrap_or_default();
-    // Rebuild the base prompt on every new user turn so edited AGENTS.md files,
-    // OpenCode instructions and custom rules apply without restarting the app.
+    // Rebuild the base prompt on every new user turn so edited instruction files
+    // and custom rules apply without restarting the app.
     {
         let mut sess = state.session.lock().await;
         if !sess.busy {
@@ -2198,7 +2198,7 @@ fn conversations_store_path() -> PathBuf {
     let base = std::env::var("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."));
-    base.join("StrataDesktopLite").join("conversations.json")
+    base.join("PersonalHarness").join("conversations.json")
 }
 
 #[tauri::command]
@@ -2246,7 +2246,7 @@ async fn get_log_tail(log_path: String) -> Result<String, String> {
     read_log_tail(&PathBuf::from(log_path), 24_576)
 }
 
-// ---------- MCP servers (Claude Code style tool extensions) ----------
+// ---------- MCP servers (tool extensions) ----------
 
 #[tauri::command]
 async fn get_mcp_servers(state: tauri::State<'_, Arc<SharedState>>) -> Result<Vec<McpServerView>, String> {
@@ -2384,14 +2384,14 @@ pub fn run() {
                 start_or_restart_gateway(st_srv).await;
             });
 
-            let show_i = MenuItem::with_id(app, "tray_show", "显示 Strata Desktop Lite", true, None::<&str>)?;
+            let show_i = MenuItem::with_id(app, "tray_show", "显示 Personal Harness", true, None::<&str>)?;
             let quit_i = MenuItem::with_id(app, "tray_quit", "退出", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_i, &quit_i])?;
 
             let st_menu = state.inner().clone();
             let mut builder = TrayIconBuilder::new()
                 .menu(&menu)
-                .tooltip("Strata Desktop Lite")
+                .tooltip("Personal Harness")
                 .show_menu_on_left_click(false)
                 .on_menu_event(move |app, event| match event.id.as_ref() {
                     "tray_show" => {
@@ -2513,7 +2513,7 @@ pub fn run() {
             install_app_update,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building Strata Desktop Lite");
+        .expect("error while building Personal Harness");
 
     app.run(move |_handle, event| {
         if let RunEvent::Exit = event {
