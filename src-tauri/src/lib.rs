@@ -247,7 +247,7 @@ impl AppSettings {
                 base_url: self.cloud_base_url.trim().to_string(),
                 api_key: self.cloud_api_key.clone(),
                 models,
-                context: self.cloud_context.max(1024),
+                context: self.cloud_context.clamp(1024, 1_048_576),
             });
             self.cloud_active_profile = "p1".into();
         }
@@ -259,7 +259,7 @@ impl AppSettings {
                 p.name = format!("服务商 {}", i + 1);
             }
             p.base_url = p.base_url.trim().to_string();
-            p.context = p.context.max(1024);
+            p.context = p.context.clamp(1024, 1_048_576);
             let mut seen: Vec<String> = Vec::new();
             for m in p.models.iter() {
                 let t = m.trim();
@@ -312,7 +312,7 @@ impl AppSettings {
             base_url: p.base_url.trim().to_string(),
             api_key: p.api_key.clone(),
             model,
-            max_context: p.context.max(1024),
+            max_context: p.context.clamp(1024, 1_048_576),
         })
     }
 }

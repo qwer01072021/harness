@@ -155,9 +155,14 @@ body.is-resizing iframe { pointer-events: none !important; }
   display: flex; align-items: center; gap: 8px; padding: 8px 9px; border-radius: 11px;
   background: var(--st-surface); border: 1px solid var(--st-line);
 }
+.sb-model-card.is-cloud {
+  border-color: rgba(59, 130, 246, .42);
+  background: linear-gradient(135deg, rgba(59, 130, 246, .08), var(--st-surface));
+}
 .sb-model-card__info { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .sb-model-card__dot, .st-pill__dot { width: 7px; height: 7px; border-radius: 50%; background: var(--st-ink-muted); flex-shrink: 0; }
 [data-state="ready"] { background: var(--st-accent) !important; }
+[data-state="cloud"] { background: var(--st-blue) !important; box-shadow: 0 0 0 2px rgba(59, 130, 246, .22); }
 [data-state="busy"] { background: var(--st-warn) !important; animation: pulse 1s infinite; }
 [data-state="offline"] { background: var(--st-danger) !important; }
 @keyframes pulse { 50% { opacity: .35; } }
@@ -894,16 +899,38 @@ body.has-bg .compact-card pre {
   display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
 }
 .composer-plus-btn:hover { background: var(--st-hover); border-color: var(--st-accent); }
-.composer-select-wrap {
-  display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px; min-width: 0; flex: 0 1 200px; overflow: hidden;
-  border-radius: 999px; border: 1px solid transparent; background: var(--st-surface-2); color: var(--st-ink-soft); font-size: 12px;
+.composer-model-btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px; min-width: 0; max-width: 240px; flex: 0 1 auto; overflow: hidden;
+  border-radius: 999px; border: 1px solid transparent; background: var(--st-surface-2); color: var(--st-ink-soft);
+  font-size: 12px; font-weight: 500; cursor: pointer; font-family: var(--st-font); white-space: nowrap;
 }
-.composer-select-wrap:hover { border-color: var(--st-line); color: var(--st-ink); }
-.composer-model-select {
-  border: none; outline: none; background: transparent; color: inherit; font-family: var(--st-font); min-width: 0; width: 100%;
-  font-size: 12px; font-weight: 500; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+.composer-model-btn:hover, .composer-model-btn.is-open { border-color: var(--st-line); color: var(--st-ink); }
+.composer-model-btn.is-cloud {
+  background: rgba(59, 130, 246, .12); border-color: rgba(59, 130, 246, .35); color: var(--st-blue);
 }
-.composer-model-select option { background: var(--st-surface); color: var(--st-ink); }
+.composer-model-btn.is-cloud:hover, .composer-model-btn.is-cloud.is-open {
+  background: rgba(59, 130, 246, .18); border-color: rgba(59, 130, 246, .55);
+}
+.composer-model-btn__icon { display: inline-flex; align-items: center; flex-shrink: 0; }
+.composer-model-btn__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.model-menu { left: 36px; width: 320px; max-width: calc(100% - 36px); max-height: 380px; overflow-y: auto; }
+.model-menu__sep { height: 1px; background: var(--st-line-soft); margin: 5px 4px; }
+.model-menu__group { padding: 5px 10px 2px; font-size: 11px; font-weight: 600; color: var(--st-ink-muted); }
+.model-menu__empty { padding: 6px 10px; font-size: 12px; color: var(--st-ink-muted); }
+.model-menu__tag {
+  font-size: 10.5px; padding: 1px 6px; border-radius: 999px; flex-shrink: 0;
+  background: rgba(59, 130, 246, .14); color: var(--st-blue); font-weight: 600;
+}
+.model-menu__tag--local { background: var(--st-surface-2); color: var(--st-ink-muted); }
+.model-menu__action { color: var(--st-blue) !important; font-weight: 600; }
+.model-menu__action:hover { background: rgba(59, 130, 246, .1) !important; }
+.settings-card.is-flash {
+  animation: cloudFlash 1.4s ease;
+}
+@keyframes cloudFlash {
+  0%, 100% { box-shadow: none; }
+  30%, 65% { box-shadow: 0 0 0 2px var(--st-blue); }
+}
 .composer-chip-btn {
   display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px; flex-shrink: 0; white-space: nowrap;
   border-radius: 999px; border: 1px solid transparent; background: transparent;

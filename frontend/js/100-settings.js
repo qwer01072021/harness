@@ -5,6 +5,50 @@ import { closeAllPopovers, moveSlashCursor, selectSlashAtCursor, switchTab } fro
 import { fillPromptPanel, loadHarness, revealPath } from "./50-configs-prompt.js";
 import { openSelectedConfigFile } from "./85-model-config.js";
 import { renderPlugins } from "./60-plugins-mcp.js";
+import { refreshRuntime, updateTelemetryDisplays } from "./80-monitor.js";
+import { updateComposerModelUI } from "./50-configs-prompt.js";
+
+// ---- Cloud API context length helpers (1K ~ 1M = 1,048,576 tokens) ----
+const CLOUD_CTX_MIN = 1024;
+const CLOUD_CTX_MAX = 1_048_576;
+
+export function parseCloudContextInput(raw) {
+  const cleaned = String(raw ?? "").trim().replace(/[,\s_]/g, "");
+  if (!cleaned) return { value: 131072, clampedMax: false, clampedMin: false, valid: false };
+  const m = /^(\d+(?:\.\d+)?)([kKmM])?$/.exec(cleaned);
+  if (!m) return { value: 131072, clampedMax: false, clampedMin: false, valid: false };
+  const num = Number(m[1]);
+  if (!Number.isFinite(num) || num <= 0) return { value: 131072, clampedMax: false, clampedMin: false, valid: false };
+  const unit = (m[2] || "").toLowerCase();
+  let val = unit === "m" ? Math.round(num * 1_048_576) : unit === "k" ? Math.round(num * 1024) : Math.round(num);
+  let clampedMax = false;
+  let clampedMin = false;
+  if (val > CLOUD_CTX_MAX) { val = CLOUD_CTX_MAX; clampedMax = true; }
+  if (val < CLOUD_CTX_MIN) { val = CLOUD_CTX_MIN; clampedMin = true; }
+  return { value: val, clampedMax, clampedMin, valid: true };
+}
+
+export function formatCloudContextInput(n) {
+  const v = Math.min(CLOUD_CTX_MAX, Math.max(CLOUD_CTX_MIN, Math.round(Number(n || 131072))));
+  if (v === CLOUD_CTX_MAX || v === 1_000_000) return "1M";
+  if (v % 1024 === 0 && v >= 1024) return `${v / 1024}K`;
+  return String(v);
+}
+
+function updateCloudContextReadout(raw) {
+  const el = $("set-cloud-context-readout");
+  if (!el) return;
+  const parsed = parseCloudContextInput(raw);
+  if (!parsed.valid) {
+    el.textContent = "格式无效";
+    el.style.color = "var(--st-danger)";
+    return;
+  }
+  el.style.color = parsed.clampedMax || parsed.clampedMin ? "var(--st-warn)" : "var(--st-ink-muted)";
+  el.textContent = parsed.clampedMax
+    ? `最大 ${CLOUD_CTX_MAX.toLocaleString("en-US")}`
+    : `${parsed.value.toLocaleString("en-US")} tokens`;
+}
 
 // ---- Cloud API providers (multi-provider, multi-model) ----
 let cloudProfiles = [];
@@ -37,7 +81,10 @@ function syncCloudFromForm() {
   const keyEl = $("set-cloud-api-key");
   if (keyEl) p.api_key = keyEl.value;
   const ctxEl = $("set-cloud-context");
-  if (ctxEl) p.context = Number(ctxEl.value || 131072);
+  if (ctxEl) {
+    const parsed = parseCloudContextInput(ctxEl.value);
+    if (parsed.valid) p.context = parsed.value;
+  }
 }
 
 function renderCloudModels() {
@@ -94,15 +141,12 @@ export function renderCloudSection() {
   $("set-cloud-name").value = p?.name || "";
   $("set-cloud-base-url").value = p?.base_url || "";
   $("set-cloud-api-key").value = p?.api_key || "";
-  const ctxSel = $("set-cloud-context");
-  const cv = String(p?.context || 131072);
-  if (![...ctxSel.options].some((o) => o.value === cv)) {
-    const opt = document.createElement("option");
-    opt.value = cv;
-    opt.textContent = cv;
-    ctxSel.appendChild(opt);
+  const ctxInput = $("set-cloud-context");
+  const cv = Math.min(CLOUD_CTX_MAX, Math.max(CLOUD_CTX_MIN, Number(p?.context || 131072)));
+  if (ctxInput) {
+    ctxInput.value = formatCloudContextInput(cv);
+    updateCloudContextReadout(ctxInput.value);
   }
-  ctxSel.value = cv;
   renderCloudModels();
 }
 
@@ -563,6 +607,18 @@ function initCloudState(s) {
     syncCloudFromForm();
     const prevLayout = appState.settings.workspace_layout || "engineering";
     const nextLayout = $("set-workspace-layout").value === "knowledge" ? "knowledge" : "engineering";
+    const ctxInputEl = $("set-cloud-context");
+    const parsedCtx = parseCloudContextInput(ctxInputEl?.value);
+    const activeProfBefore = cloudActiveProfile();
+    const resolvedCloudCtx = parsedCtx.valid
+      ? parsedCtx.value
+      : Math.min(CLOUD_CTX_MAX, Math.max(CLOUD_CTX_MIN, Number(activeProfBefore?.context || appState.settings.cloud_context || 131072)));
+    if (activeProfBefore) activeProfBefore.context = resolvedCloudCtx;
+    if (parsedCtx.clampedMax) toast(`上下文长度最大支持 1M (${CLOUD_CTX_MAX.toLocaleString("en-US")} tokens)，已自动调整`);
+    if (ctxInputEl) {
+      ctxInputEl.value = formatCloudContextInput(resolvedCloudCtx);
+      updateCloudContextReadout(ctxInputEl.value);
+    }
     const next = {
       ...appState.settings,
       language: "zh-CN",
@@ -597,7 +653,7 @@ function initCloudState(s) {
       cloud_profiles: cloudProfiles,
       cloud_active_profile: cloudActiveId,
       cloud_model: $("set-cloud-model")?.value ?? cloudModel,
-      cloud_context: Number($("set-cloud-context")?.value || 131072),
+      cloud_context: resolvedCloudCtx,
       auto_check_update: $("set-auto-check-update") ? $("set-auto-check-update").checked : appState.settings.auto_check_update !== false,
       skipped_update_version: appState.settings.skipped_update_version || "",
       update_channel_url: $("set-update-url") ? $("set-update-url").value.trim() : (appState.settings.update_channel_url || ""),
@@ -619,6 +675,12 @@ function initCloudState(s) {
         cloudModel = saved.cloud_model || cloudModel;
         renderCloudSection();
       }
+      if (saved?.cloud_enabled) {
+        patchState({ maxContext: Number(saved.cloud_context || resolvedCloudCtx) });
+      }
+      updateComposerModelUI();
+      await refreshRuntime();
+      updateTelemetryDisplays(appState.lastMetrics);
       const pcfg = await invoke("get_system_prompt_config");
       fillPromptPanel(pcfg);
     } catch (err) {
@@ -639,6 +701,20 @@ function initCloudState(s) {
     filterSettingsSearch("");
     switchSettingsTab(tab);
     $("settings-modal").hidden = false;
+  }
+
+  export function openCloudApiSettings() {
+    openSettingsModal("models");
+    requestAnimationFrame(() => {
+      const sec = $("settings-cloud-section");
+      const card = $("settings-cloud-card");
+      if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (card) {
+        card.classList.remove("is-flash");
+        void card.offsetWidth;
+        card.classList.add("is-flash");
+      }
+    });
   }
 
   export function closeSettingsModal() {
@@ -844,6 +920,9 @@ function initCloudState(s) {
     const el = $(id);
     if (!el) return;
     el.addEventListener("change", persistSettingsFromForm);
+    if (id === "set-cloud-context") {
+      el.addEventListener("input", () => updateCloudContextReadout(el.value));
+    }
     if (el.type === "range") {
       el.addEventListener("input", () => {
         $("set-reading-size-val").textContent = `${el.value} px`;

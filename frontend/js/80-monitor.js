@@ -3,7 +3,7 @@ import { activeConv } from "./30-conversations.js";
 import { $, appState, esc, fmtTokens, invoke, loadDailyTokens, patchState, runRefresh } from "./00-core.js";
 import { loadWorkspaceFiles } from "./70-workspace.js";
 import { makeSparkline } from "./10-highlight.js";
-import { revealPath } from "./50-configs-prompt.js";
+import { disconnectCloudMode, getActiveCloudMeta, revealPath, updateComposerModelUI } from "./50-configs-prompt.js";
 
   export let telemetryLastRender = 0;
   export let telemetryPending = null;
@@ -83,43 +83,66 @@ import { revealPath } from "./50-configs-prompt.js";
     try {
       const [snap, sess] = await Promise.all([invoke("get_runtime_snapshot"), invoke("get_session_overview")]);
       const h = snap.health;
-      patchState({ runningEngine: Boolean(snap.managed_pid || h || snap.cloud_mode) });
-      if (h?.max_context) patchState({ maxContext: Number(h.max_context) });
-      if (snap.cloud_mode && snap.cloud_model) patchState({ maxContext: Number(appState.settings.cloud_context || 131072) });
+      const cloudMeta = getActiveCloudMeta();
+      const inCloud = Boolean(snap.cloud_mode || cloudMeta.active);
+      patchState({ runningEngine: Boolean(snap.managed_pid || h || inCloud) });
+      if (!inCloud && h?.max_context) patchState({ maxContext: Number(h.max_context) });
+      if (inCloud) patchState({ maxContext: Number(cloudMeta.context || appState.settings.cloud_context || 131072) });
 
       let state = "offline";
       let text = "引擎未启动";
       const live = snap.metrics?.live || {};
       const liveState = String(live.state || "");
       const engineActive = sess.busy || snap.status?.busy || liveState === "decoding" || liveState === "generating" || liveState === "reading";
-      if (!h && snap.cloud_mode) {
-        state = "ready";
-        text = `云端 · ${snap.cloud_model || "API"}`;
-      } else if (!h) {
-        state = snap.managed_pid ? "busy" : "offline";
-        text = snap.managed_pid ? "模型加载中…" : "引擎未启动";
-      } else if (engineActive) {
-        state = "busy";
-        text = liveState === "reading" ? "读取提示词中" : "生成中";
+      const cloudModelName = String(snap.cloud_model || cloudMeta.model || "").trim();
+      const sbCard = $("sb-model-card");
+      const sbOpen = $("sb-model-open");
+      const toggleBtn = $("engine-toggle-btn");
+
+      if (inCloud) {
+        state = engineActive ? "busy" : (cloudModelName ? "cloud" : "busy");
+        text = engineActive
+          ? `云端生成中 · ${cloudModelName || cloudMeta.providerName}`
+          : (cloudModelName ? `云端连接中 · ${cloudModelName}` : "云端模式 · 请选择模型");
+        if (sbCard) sbCard.classList.add("is-cloud");
+        if (sbOpen) sbOpen.title = "点击打开云端 API 设置";
+        $("sb-model-title").textContent = cloudModelName || cloudMeta.providerName || "云端 API";
+        $("sb-model-sub").textContent = engineActive
+          ? `云端生成中 · ${cloudMeta.providerName}`
+          : (cloudModelName ? `云端连接中 · ${cloudMeta.providerName}` : `云端模式 · 点击添加/选择模型`);
+        $("topbar-model-name").textContent = cloudModelName || cloudMeta.providerName || "云端 API";
+        toggleBtn.textContent = "断开";
+        toggleBtn.disabled = false;
+        toggleBtn.title = "关闭云端 API 模式并切回本地模型";
       } else {
-        state = "ready";
-        text = "就绪";
+        if (sbCard) sbCard.classList.remove("is-cloud");
+        if (sbOpen) sbOpen.title = "查看本地模型与只读配置";
+        if (!h) {
+          state = snap.managed_pid ? "busy" : "offline";
+          text = snap.managed_pid ? "模型加载中…" : "引擎未启动";
+        } else if (engineActive) {
+          state = "busy";
+          text = liveState === "reading" ? "读取提示词中" : "生成中";
+        } else {
+          state = "ready";
+          text = "就绪";
+        }
+        if (h?.model) {
+          $("sb-model-title").textContent = h.model;
+          $("topbar-model-name").textContent = h.model;
+          $("sb-model-sub").textContent = `${text} · ${h.model}`;
+        } else if (appState.selectedConfig) {
+          $("sb-model-title").textContent = appState.selectedConfig.id;
+          $("sb-model-sub").textContent = `${text} · ${appState.selectedConfig.model_name}`;
+        }
+        toggleBtn.textContent = snap.managed_pid ? "停止" : (h ? "外部运行" : "启动");
+        toggleBtn.disabled = Boolean(h && !snap.managed_pid);
+        toggleBtn.title = "";
       }
 
       ["sb-engine-dot", "topbar-status-dot", "cs-dot"].forEach((id) => { $(id).dataset.state = state; });
       $("cs-ready-text").textContent = text;
-      if (h?.model) {
-        $("topbar-model-name").textContent = h.model;
-        $("sb-model-sub").textContent = `${text} · ${h.model}`;
-      } else if (snap.cloud_mode && snap.cloud_model) {
-        $("topbar-model-name").textContent = snap.cloud_model;
-        $("sb-model-sub").textContent = `${text} · ${snap.cloud_model}`;
-      } else if (appState.selectedConfig) {
-        $("sb-model-sub").textContent = `${text} · ${appState.selectedConfig.model_name}`;
-      }
-
-      $("engine-toggle-btn").textContent = snap.managed_pid ? "停止" : (h ? "外部运行" : "启动");
-      $("engine-toggle-btn").disabled = Boolean(h && !snap.managed_pid);
+      updateComposerModelUI();
 
       const hwMetrics = snap.metrics?.hardware || {};
       const latestReq = Array.isArray(snap.metrics?.requests) ? (snap.metrics.requests[0] || {}) : {};
@@ -373,6 +396,10 @@ import { revealPath } from "./50-configs-prompt.js";
 
   $("engine-toggle-btn").addEventListener("click", async () => {
     const snap = await invoke("get_runtime_snapshot");
+    if (snap.cloud_mode || getActiveCloudMeta().active) {
+      await disconnectCloudMode();
+      return;
+    }
     if (snap.managed_pid) await invoke("stop_engine");
     else if (appState.selectedConfig) {
       await invoke("start_engine", {

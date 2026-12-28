@@ -1,52 +1,58 @@
 {
-  "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Personal Harness",
-  "version": "0.2.1",
-  "identifier": "com.personal.harness",
-  "build": {
-    "frontendDist": "../frontend"
-  },
-  "app": {
-    "withGlobalTauri": true,
-    "windows": [
-      {
-        "title": "Personal Harness",
-        "width": 1280,
-        "height": 840,
-        "minWidth": 960,
-        "minHeight": 640,
-        "resizable": true
-      }
-    ],
-    "security": {
-      "csp": null
-    }
-  },
-  "bundle": {
-    "active": true,
-    "targets": ["nsis", "msi"],
-    "createUpdaterArtifacts": true,
-    "icon": [
-      "icons/32x32.png",
-      "icons/128x128.png",
-      "icons/icon.ico"
-    ],
-    "windows": {
-      "nsis": {
-        "displayLanguageSelector": false,
-        "languages": ["SimpChinese", "English"]
-      }
-    }
-  },
-  "plugins": {
-    "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM4ODZDMkIxOTNFQ0EwRjcKUldUM29PeVRzY0tHT0N6S3NaRzVGWmRLUitlU0ZSektjRTduajRyMm40UTIwRzArQXo1N2QzZFcK",
-      "endpoints": [
-        "https://github.com/qwer01072021/harness/releases/latest/download/latest.json"
-      ],
-      "windows": {
-        "installMode": "passive"
-      }
-    }
-  }
+    "$schema":  "https://schema.tauri.app/config/2",
+    "productName":  "Personal Harness",
+    "version":  "0.2.2",
+    "identifier":  "com.personal.harness",
+    "build":  {
+                  "frontendDist":  "../frontend"
+              },
+    "app":  {
+                "withGlobalTauri":  true,
+                "windows":  [
+                                {
+                                    "title":  "Personal Harness",
+                                    "width":  1280,
+                                    "height":  840,
+                                    "minWidth":  960,
+                                    "minHeight":  640,
+                                    "resizable":  true
+                                }
+                            ],
+                "security":  {
+                                 "csp":  null
+                             }
+            },
+    "bundle":  {
+                   "active":  true,
+                   "targets":  [
+                                   "nsis",
+                                   "msi"
+                               ],
+                   "createUpdaterArtifacts":  true,
+                   "icon":  [
+                                "icons/32x32.png",
+                                "icons/128x128.png",
+                                "icons/icon.ico"
+                            ],
+                   "windows":  {
+                                   "nsis":  {
+                                                "displayLanguageSelector":  false,
+                                                "languages":  [
+                                                                  "SimpChinese",
+                                                                  "English"
+                                                              ]
+                                            }
+                               }
+               },
+    "plugins":  {
+                    "updater":  {
+                                    "pubkey":  "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM4ODZDMkIxOTNFQ0EwRjcKUldUM29PeVRzY0tHT0N6S3NaRzVGWmRLUitlU0ZSektjRTduajRyMm40UTIwRzArQXo1N2QzZFcK",
+                                    "endpoints":  [
+                                                      "https://github.com/qwer01072021/harness/releases/latest/download/latest.json"
+                                                  ],
+                                    "windows":  {
+                                                    "installMode":  "passive"
+                                                }
+                                }
+                }
 }

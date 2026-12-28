@@ -1,15 +1,15 @@
 {
-  "name": "personal-harness",
-  "private": true,
-  "version": "0.2.1",
-  "description": "Personal Harness (Tauri v2) — Local AI Workspace, Model Config & Plugin System",
-  "scripts": {
-    "tauri": "tauri",
-    "dev": "tauri dev",
-    "build": "tauri build",
-    "check:frontend": "node tests/check-frontend.mjs"
-  },
-  "devDependencies": {
-    "@tauri-apps/cli": "^2.2.0"
-  }
+    "name":  "personal-harness",
+    "private":  true,
+    "version":  "0.2.2",
+    "description":  "Personal Harness (Tauri v2) — Local AI Workspace, Model Config \u0026 Plugin System",
+    "scripts":  {
+                    "tauri":  "tauri",
+                    "dev":  "tauri dev",
+                    "build":  "tauri build",
+                    "check:frontend":  "node tests/check-frontend.mjs"
+                },
+    "devDependencies":  {
+                            "@tauri-apps/cli":  "^2.2.0"
+                        }
 }

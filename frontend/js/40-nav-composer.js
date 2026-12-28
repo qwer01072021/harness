@@ -1,14 +1,14 @@
 // Personal Harness — navigation, popovers, attachments, composer, slash commands
 import { $, EFFORT_LABELS, PERM_LABELS, appPrompt, appState, applyThemeChoice, esc, invoke, patchState, stripWinPrefix, tauriDialog, tauriEvent, toast } from "./00-core.js";
 import { activeConv, appendCompactNoticeCard, renderConversations, saveConversations } from "./30-conversations.js";
-import { applyAppearanceSettings, closeSettingsModal, openSettingsModal } from "./100-settings.js";
+import { applyAppearanceSettings, closeSettingsModal, openCloudApiSettings, openSettingsModal } from "./100-settings.js";
 import { closePreviewDrawer, openPreviewDrawer, openRightDock } from "./20-preview-dock.js";
 import { createNewConversation, dispatchPromptSubmission, refreshServingView, scrollBottom } from "./90-chat-serving.js";
 import { loadWorkspaceFiles } from "./70-workspace.js";
 import { refreshMonitorDashboard, updateTelemetryDisplays } from "./80-monitor.js";
 import { openContextModal, refreshContextView } from "./95-context.js";
 import { renderMarkdown } from "./10-highlight.js";
-import { updateWorkdirUI } from "./50-configs-prompt.js";
+import { isCloudModeActive, renderComposerModelMenu, updateWorkdirUI } from "./50-configs-prompt.js";
 
   // ---- Navigation & Sidebar ----
   export function switchTab(tabName) {
@@ -47,10 +47,14 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
     btn.addEventListener("click", () => switchTab(btn.dataset.closeView || "chat"));
   });
 
-  $("sb-model-open").addEventListener("click", () => switchTab("models"));
+  const openActiveModelSettings = () => {
+    if (isCloudModeActive()) openCloudApiSettings();
+    else switchTab("models");
+  };
+  $("sb-model-open").addEventListener("click", openActiveModelSettings);
   $("topbar-conv-title").addEventListener("click", () => switchTab("chat"));
-  $("topbar-model-chip").addEventListener("click", () => switchTab("models"));
-  $("cs-ready-btn").addEventListener("click", () => switchTab("models"));
+  $("topbar-model-chip").addEventListener("click", openActiveModelSettings);
+  $("cs-ready-btn").addEventListener("click", openActiveModelSettings);
   // 底边栏状态项点击跳转到上下文面板
   ["cs-turns-steps", "cs-ctx-cache", "cs-ctx-ring", "cs-usage-daily"].forEach((id) => {
     const el = $(id);
@@ -104,12 +108,13 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
 
   // ---- Popovers ----
   export function closeAllPopovers() {
-    ["plus-menu", "slash-menu", "effort-menu", "perm-menu"].forEach((id) => {
+    ["plus-menu", "slash-menu", "effort-menu", "perm-menu", "model-menu"].forEach((id) => {
       const el = $(id);
       if (el) el.hidden = true;
     });
     $("effort-btn").classList.remove("is-open");
     $("perm-btn").classList.remove("is-open");
+    $("composer-model-btn")?.classList.remove("is-open");
   }
 
   export function togglePopover(menuId, btnId) {
@@ -127,6 +132,11 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
   });
 
   $("plus-btn").addEventListener("click", (e) => { e.stopPropagation(); togglePopover("plus-menu"); });
+  $("composer-model-btn")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    renderComposerModelMenu();
+    togglePopover("model-menu", "composer-model-btn");
+  });
   $("effort-btn").addEventListener("click", (e) => { e.stopPropagation(); togglePopover("effort-menu", "effort-btn"); });
   $("perm-btn").addEventListener("click", (e) => { e.stopPropagation(); togglePopover("perm-menu", "perm-btn"); });
 
