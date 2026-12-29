@@ -387,6 +387,14 @@
                 <div class="staging-dock" id="staging-dock" hidden></div>
                 <form class="composer" id="composer">
                   <div class="attachments-row" id="attachments-row" hidden></div>
+                  <div class="suggestion-bar" id="suggestion-bar" hidden>
+                    <button class="suggestion-bar__main" id="suggestion-accept-btn" type="button" title="按 Tab 或点击填入草稿">
+                      <span class="suggestion-bar__tag">建议</span>
+                      <span class="suggestion-bar__text" id="suggestion-text"></span>
+                      <kbd class="suggestion-bar__kbd">Tab</kbd>
+                    </button>
+                    <button class="icon-btn icon-btn--xs" id="suggestion-dismiss-btn" type="button" title="忽略建议"><svg class="ui-ico ui-ico--xs" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+                  </div>
                   <textarea id="prompt-input" rows="1" placeholder="输入指令或问题（/ 呼出命令，Ctrl+Shift+A 添加文件，Enter 发送）…"></textarea>
                   <div class="composer-bar">
                     <button class="composer-plus-btn" id="plus-btn" type="button" title="添加文件、文件夹或命令"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -586,7 +594,7 @@
               <button class="st-btn st-btn--sm" id="cfg-open-file-top-btn" type="button">打开源文件</button>
             </div>
             <div class="engine-mode-banner" id="cfg-engine-banner">
-              <span>当前引擎：<strong id="cfg-engine-label">Strata</strong> <em class="mode-tag mode-tag--mtp" id="cfg-engine-tag">原生 Strata</em></span>
+              <span>当前引擎：<strong id="cfg-engine-label">原生引擎</strong> <em class="mode-tag mode-tag--mtp" id="cfg-engine-tag">标准引擎</em></span>
               <span class="muted" id="cfg-engine-hint">下方参数表单已自动匹配当前配置文件所属引擎。</span>
             </div>
           </div>
@@ -1461,17 +1469,35 @@
             <p class="muted" id="ctx-sub">理解 Agent 此刻携带什么，以及它如何走到这一步</p>
           </div>
           <div class="view-head__actions">
-            <button class="st-btn" id="ctx-refresh-btn" type="button">刷新</button>
-            <button class="st-btn" data-close-view="chat" type="button">关闭</button>
+            <button class="st-btn st-btn--sm" id="ctx-refresh-btn" type="button">刷新</button>
+            <button class="icon-btn" data-close-view="chat" type="button" title="返回对话"><svg class="ui-ico ui-ico--md" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
           </div>
         </header>
-        <div class="ctx-tabs" id="ctx-tabs">
-          <button data-ctxtab="overview" class="is-active" type="button">概览 · 洞察</button>
-          <button data-ctxtab="timeline" type="button">时间线</button>
-          <button data-ctxtab="browser" type="button">浏览器</button>
-          <button data-ctxtab="events" type="button">事件</button>
-          <button data-ctxtab="files" type="button">文件活动</button>
-          <button data-ctxtab="commands" type="button">命令执行</button>
+        <div class="ctx-tabs" id="ctx-tabs" role="tablist">
+          <button data-ctxtab="overview" class="is-active" type="button" role="tab">
+            <svg class="ui-ico ui-ico--xs" viewBox="0 0 24 24" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
+            <span>概览 · 洞察</span>
+          </button>
+          <button data-ctxtab="timeline" type="button" role="tab">
+            <svg class="ui-ico ui-ico--xs" viewBox="0 0 24 24" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 16v-5"/><path d="M12 16V8"/><path d="M17 16v-8"/></svg>
+            <span>时间线</span>
+          </button>
+          <button data-ctxtab="browser" type="button" role="tab" title="按分类浏览当前上下文中的工具定义、提示词与消息">
+            <svg class="ui-ico ui-ico--xs" viewBox="0 0 24 24" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 4.5-9 4.5-9-4.5Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg>
+            <span>内容浏览</span>
+          </button>
+          <button data-ctxtab="events" type="button" role="tab">
+            <svg class="ui-ico ui-ico--xs" viewBox="0 0 24 24" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+            <span>事件</span>
+          </button>
+          <button data-ctxtab="files" type="button" role="tab">
+            <svg class="ui-ico ui-ico--xs" viewBox="0 0 24 24" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 13h4"/><path d="M10 17h4"/></svg>
+            <span>文件活动</span>
+          </button>
+          <button data-ctxtab="commands" type="button" role="tab">
+            <svg class="ui-ico ui-ico--xs" viewBox="0 0 24 24" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></svg>
+            <span>命令执行</span>
+          </button>
         </div>
         <div class="ctx-body" id="ctx-body"></div>
         <div class="ctx-modal" id="ctx-cmd-modal" hidden>
@@ -1681,7 +1707,7 @@
 
               <div class="setting-row" data-skeywords="通知 答复 审批 授权 alert notification">
                 <div class="setting-row__info">
-                  <div class="setting-row__title">Strata 需要您答复时通知我</div>
+                  <div class="setting-row__title">Personal 需要您答复时通知我</div>
                   <div class="setting-row__hint">在请求或默认模式下，当助手等待您批准而窗口在后台时，显示桌面通知。</div>
                 </div>
                 <div class="setting-row__ctrl">
@@ -1701,8 +1727,8 @@
 
               <div class="setting-row" data-skeywords="开机 自启动 自动运行 autostart startup">
                 <div class="setting-row__info">
-                  <div class="setting-row__title">开机时自动运行 Strata</div>
-                  <div class="setting-row__hint">登录 Windows 计算机时自动启动 Personal Harness。</div>
+                  <div class="setting-row__title">开机时自动运行 Personal</div>
+                  <div class="setting-row__hint">登录 Windows 计算机时自动启动 Personal。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <label class="st-switch"><input type="checkbox" id="set-autostart"><span></span></label>
@@ -1719,13 +1745,23 @@
                 </div>
               </div>
 
-              <div class="setting-row" data-skeywords="标题 自动生成 对话 名称 title">
+              <div class="setting-row" data-skeywords="标题 自动生成 中文 对话 名称 工作标题 title">
                 <div class="setting-row__info">
-                  <div class="setting-row__title">自动生成简短对话标题</div>
-                  <div class="setting-row__hint">首轮发送后自动提取简短标题作为侧边栏会话名称。</div>
+                  <div class="setting-row__title">自动生成简短中文会话标题</div>
+                  <div class="setting-row__hint">首轮完成后调用当前模型提炼 4–12 字中文工作标题；双击侧栏或顶部标题可随时手动修改。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <label class="st-switch"><input type="checkbox" id="set-auto-title"><span></span></label>
+                </div>
+              </div>
+
+              <div class="setting-row" data-skeywords="预测 建议 下一句 tab 补全 草稿 suggestion">
+                <div class="setting-row__info">
+                  <div class="setting-row__title">下一句预测建议</div>
+                  <div class="setting-row__hint">默认关闭 · 开启后每轮结束会调用当前模型并消耗额外额度，按 Tab 填入草稿。</div>
+                </div>
+                <div class="setting-row__ctrl">
+                  <label class="st-switch"><input type="checkbox" id="set-next-suggestion"><span></span></label>
                 </div>
               </div>
 

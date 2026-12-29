@@ -1,7 +1,7 @@
 // Personal Harness — conversation persistence, thread rendering
-import { $, STORAGE_CONVS, appConfirm, appState, esc, fmtAge, fmtSecs, invoke, patchState, stripWinPrefix, toast, uiIcon } from "./00-core.js";
+import { $, STORAGE_CONVS, appConfirm, appPrompt, appState, esc, fmtAge, fmtSecs, invoke, patchState, stripWinPrefix, toast, uiIcon } from "./00-core.js";
 import { autoResizePrompt, stopLoopCommand, switchTab } from "./40-nav-composer.js";
-import { createActionGroupElement, createAssistantCard, dispatchPromptSubmission, renderQueueDock, scrollBottom, updateThinkingIndicator } from "./90-chat-serving.js";
+import { clearSuggestion, createActionGroupElement, createAssistantCard, dispatchPromptSubmission, renderQueueDock, scrollBottom, updateThinkingIndicator } from "./90-chat-serving.js";
 import { openPreviewDrawer } from "./20-preview-dock.js";
 import { renderMarkdown } from "./10-highlight.js";
 import { updateTelemetryDisplays } from "./80-monitor.js";
@@ -70,9 +70,25 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
       const row = document.createElement("div");
       row.className = "conv-item" + (c.id === appState.activeConvId ? " is-active" : "");
       row.innerHTML = `
-        <span class="conv-item__title" title="${esc(c.title)}">${esc(c.title || "新对话")}</span>
+        <span class="conv-item__title" title="${esc(c.title)}（双击重命名）">${esc(c.title || "新对话")}</span>
         <span class="conv-item__age">${esc(fmtAge(c.updatedAt))}</span>
         <button class="conv-item__del" type="button" title="删除对话">${uiIcon("x", "ui-ico--xs")}</button>`;
+      const titleSpan = row.querySelector(".conv-item__title");
+      titleSpan?.addEventListener("dblclick", async (e) => {
+        e.stopPropagation();
+        const next = await appPrompt({
+          title: "重命名对话",
+          msg: "请输入新的工作标题：",
+          defaultValue: c.title || "新对话",
+          okText: "保存",
+        });
+        if (!next || !next.trim()) return;
+        c.title = next.trim().slice(0, 40);
+        c.customTitle = true;
+        c.autoTitlePending = false;
+        saveConversations();
+        renderConversations();
+      });
       row.addEventListener("click", async (e) => {
         if (e.target.closest(".conv-item__del")) {
           e.stopPropagation();
@@ -106,7 +122,29 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
       });
       list.append(row);
     }
-    $("topbar-conv-title").textContent = activeConv().title || "新对话";
+    const topTitle = $("topbar-conv-title");
+    if (topTitle) {
+      topTitle.textContent = activeConv().title || "新对话";
+      topTitle.title = "双击重命名当前对话工作标题";
+      if (!topTitle.dataset.renameBound) {
+        topTitle.dataset.renameBound = "1";
+        topTitle.addEventListener("dblclick", async () => {
+          const cur = activeConv();
+          const next = await appPrompt({
+            title: "重命名当前对话",
+            msg: "请输入当前任务的工作标题：",
+            defaultValue: cur.title || "新对话",
+            okText: "保存",
+          });
+          if (!next || !next.trim()) return;
+          cur.title = next.trim().slice(0, 40);
+          cur.customTitle = true;
+          cur.autoTitlePending = false;
+          saveConversations();
+          renderConversations();
+        });
+      }
+    }
   }
 
   export function renderEmptyState() {
@@ -538,6 +576,7 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
   }
 
   export async function switchConversation(convId) {
+    clearSuggestion();
     stopLoopCommand(true);
     clearApprovalDock();
     patchState({ activeConvId: convId });

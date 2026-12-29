@@ -84,15 +84,15 @@ import { loadWorkspaceFiles } from "./70-workspace.js";
     const tag = $("cfg-engine-tag");
     const hint = $("cfg-engine-hint");
     const grp2Sub = $("cfg-grp2-sub");
-    if (lbl) lbl.textContent = isPoly ? "PolyStrata (KVMem)" : "Strata";
+    if (lbl) lbl.textContent = isPoly ? "Poly 分页引擎 (KVMem)" : "原生引擎";
     if (tag) {
-      tag.textContent = isPoly ? "KVMem 分页引擎" : "原生 Strata";
+      tag.textContent = isPoly ? "KVMem 分页" : "标准引擎";
       tag.className = `mode-tag ${isPoly ? "mode-tag--poly" : "mode-tag--mtp"}`;
     }
     if (hint) {
       hint.textContent = isPoly
-        ? "已切换为 KVMem PolyStrata 专属参数面板（原版 Strata 参数不会被写入此配置）。"
-        : "已切换为原版 Strata 参数面板。";
+        ? "已切换为 KVMem 分页引擎专属参数面板（标准引擎参数不会被写入此配置）。"
+        : "已切换为标准原生引擎参数面板。";
     }
     if (grp2Sub) {
       grp2Sub.textContent = isPoly
@@ -145,7 +145,7 @@ import { loadWorkspaceFiles } from "./70-workspace.js";
       } else if (mode === "mtp") {
         banner.innerHTML = "当前为 <strong>MTP 模式</strong>：下方显示 MTP 草稿层专用参数（<code>qwen4_mtp_spec</code>、<code>--spec-min-p</code>、<code>qwen4_mtp</code>、<code>batchMtp</code>），DFlash2 专属参数已自动隐藏。";
       } else if (mode === "auto") {
-        banner.innerHTML = "当前为 <strong>Auto 自动模式</strong>：启动时由 Strata 按显卡和模型自动在 DFlash2 与 MTP 之间择一加载，因此下方同时保留两组专属参数以供备用。";
+        banner.innerHTML = "当前为 <strong>Auto 自动模式</strong>：启动时由本地引擎按显卡和模型自动在 DFlash2 与 MTP 之间择一加载，因此下方同时保留两组专属参数以供备用。";
       } else {
         banner.innerHTML = "当前已<strong>关闭神经草稿模型（off）</strong>：不会加载 MTP 或 DFlash2（节省全部草稿显存给专家缓存），引擎仅保留基础 <code>--spec</code> 文本前瞻。";
       }

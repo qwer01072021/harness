@@ -1,6 +1,6 @@
 // Personal Harness — settings modal
 import { $, STORAGE_CONVS, appConfirm, appState, applyThemeChoice, esc, fmtTokens, invoke, patchState, playDoneChime, toast } from "./00-core.js";
-import { applyWorkspaceLayout, createNewConversation } from "./90-chat-serving.js";
+import { acceptSuggestion, applyWorkspaceLayout, createNewConversation, hasActiveSuggestion } from "./90-chat-serving.js";
 import { closeAllPopovers, moveSlashCursor, selectSlashAtCursor, switchTab } from "./40-nav-composer.js";
 import { fillPromptPanel, loadHarness, revealPath } from "./50-configs-prompt.js";
 import { openSelectedConfigFile } from "./85-model-config.js";
@@ -211,6 +211,7 @@ function initCloudState(s) {
     $("set-autostart").checked = Boolean(s.auto_start);
     $("set-autoload-model").checked = Boolean(s.auto_load_model);
     $("set-auto-title").checked = s.auto_chat_title !== false;
+    if ($("set-next-suggestion")) $("set-next-suggestion").checked = Boolean(s.next_turn_suggestion);
     $("set-default-perm").value = s.default_permission_mode || "default";
     $("set-default-effort").value = s.default_reasoning_effort || "high";
     $("set-hide-failed").checked = Boolean(s.hide_failed_tools);
@@ -629,6 +630,7 @@ function initCloudState(s) {
       auto_start: $("set-autostart").checked,
       auto_load_model: $("set-autoload-model").checked,
       auto_chat_title: $("set-auto-title").checked,
+      next_turn_suggestion: Boolean($("set-next-suggestion")?.checked),
       default_permission_mode: $("set-default-perm").value,
       default_reasoning_effort: $("set-default-effort").value,
       hide_failed_tools: $("set-hide-failed").checked,
@@ -954,6 +956,11 @@ function initCloudState(s) {
         selectSlashAtCursor();
         return;
       }
+    }
+    if (e.key === "Tab" && !e.shiftKey && !($("prompt-input").value || "").trim() && hasActiveSuggestion()) {
+      e.preventDefault();
+      acceptSuggestion();
+      return;
     }
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("composer").requestSubmit(); }
     else if (e.key === "Escape") closeAllPopovers();

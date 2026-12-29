@@ -85,6 +85,8 @@ pub struct AppSettings {
     pub auto_start: bool,
     pub auto_load_model: bool,
     pub auto_chat_title: bool,
+    #[serde(default)]
+    pub next_turn_suggestion: bool,
     pub hide_failed_tools: bool,
     pub number_quotes: bool,
     pub font_mode: String,
@@ -157,6 +159,7 @@ impl Default for AppSettings {
             auto_start: false,
             auto_load_model: false,
             auto_chat_title: true,
+            next_turn_suggestion: false,
             hide_failed_tools: false,
             number_quotes: false,
             font_mode: "roman_cn".into(),
@@ -1486,6 +1489,16 @@ async fn run_side_chat(
 }
 
 #[tauri::command]
+async fn quick_complete(
+    state: tauri::State<'_, Arc<SharedState>>,
+    system: String,
+    user: String,
+    max_tokens: Option<u32>,
+) -> Result<String, String> {
+    crate::chat::quick_complete_text(&state, system, user, max_tokens.unwrap_or(96)).await
+}
+
+#[tauri::command]
 async fn get_serving_state(state: tauri::State<'_, Arc<SharedState>>) -> Result<ServingSnapshot, String> {
     Ok(build_serving_snapshot(state.inner()).await)
 }
@@ -2510,6 +2523,7 @@ pub fn run() {
             run_terminal_command,
             get_context_breakdown,
             run_side_chat,
+            quick_complete,
             get_serving_state,
             set_serving_config,
             clear_chat,

@@ -3,7 +3,7 @@ import { activeConv, appendCompactNoticeCard, loadConversations, renderConversat
 import { $, addDailyTokens, appState, applyThemeChoice, esc, invoke, notifyBackground, patchState, playDoneChime, stripWinPrefix, tauriEvent } from "./00-core.js";
 import { applyAppearanceSettings, renderUpdateSection, runUpdateCheck } from "./100-settings.js";
 import { autoResizePrompt, updateEffortUI, updatePermissionUI } from "./40-nav-composer.js";
-import { buildToolCardElement, commitAssistantToConv, dispatchPromptSubmission, ensureTextSegment, ensureToolGroupSegment, handleInterjectedEvent, handleSteerCancelledEvent, popNextAutoQueuedMessage, refreshServingView, renderActionGroupHeader, renderQueueDock, scrollBottom, setBusy, updateThinkingIndicator } from "./90-chat-serving.js";
+import { buildToolCardElement, commitAssistantToConv, dispatchPromptSubmission, ensureTextSegment, ensureToolGroupSegment, handleInterjectedEvent, handleSteerCancelledEvent, maybeGenerateAutoTitle, maybeGenerateSuggestion, popNextAutoQueuedMessage, refreshServingView, renderActionGroupHeader, renderQueueDock, scrollBottom, setBusy, updateThinkingIndicator } from "./90-chat-serving.js";
 import { fillPromptPanel, renderProfileSelect, updateWorkdirUI } from "./50-configs-prompt.js";
 import { refreshDockContext, registerExternalFile, isAbsPath, updateBrowserFrameInPlace } from "./20-preview-dock.js";
 import { queueTelemetryDisplays, refreshRuntime, updateTelemetryDisplays } from "./80-monitor.js";
@@ -301,9 +301,13 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
         if (appState.settings.done_sound) playDoneChime();
         refreshRuntime();
         const hardStop = ["max_steps", "max_tool_calls", "no_progress"].includes(payload?.finish_reason);
+        const finishedConv = activeConv();
+        maybeGenerateAutoTitle(finishedConv);
+        let dispatchedQueued = false;
         if (!hardStop) {
           const nextMsg = popNextAutoQueuedMessage();
           if (nextMsg) {
+            dispatchedQueued = true;
             const targetConvId = nextMsg.convId;
             setTimeout(() => {
               if (appState.busy || appState.activeConvId !== targetConvId) {
@@ -314,6 +318,9 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
               dispatchPromptSubmission(nextMsg.text, nextMsg.atts, nextMsg.quote || null);
             }, 60);
           }
+        }
+        if (!hardStop && !dispatchedQueued && appState.settings.next_turn_suggestion) {
+          maybeGenerateSuggestion(finishedConv);
         }
       });
       await tauriEvent.listen("chat:error", ({ payload }) => {

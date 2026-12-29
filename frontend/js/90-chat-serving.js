@@ -8,8 +8,111 @@ import { openRightDock, isAbsPath } from "./20-preview-dock.js";
 import { refreshRuntime, updateTelemetryDisplays } from "./80-monitor.js";
 import { renderPlugins } from "./60-plugins-mcp.js";
 
+  // ---- Next-turn prediction suggestion & Auto concise Chinese title ----
+  let activeSuggestionText = "";
+  let suggestionSeq = 0;
+
+  export function hasActiveSuggestion() {
+    return Boolean(activeSuggestionText && !$("suggestion-bar")?.hidden);
+  }
+
+  export function clearSuggestion() {
+    suggestionSeq += 1;
+    activeSuggestionText = "";
+    const bar = $("suggestion-bar");
+    if (bar) bar.hidden = true;
+    const txt = $("suggestion-text");
+    if (txt) txt.textContent = "";
+  }
+
+  export function acceptSuggestion() {
+    if (!activeSuggestionText) return false;
+    const ta = $("prompt-input");
+    if (!ta) return false;
+    const text = activeSuggestionText;
+    clearSuggestion();
+    ta.value = text;
+    autoResizePrompt();
+    ta.focus();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+    return true;
+  }
+
+  function cleanOneLine(s, maxLen = 40) {
+    let out = String(s || "").replace(/\r?\n+/g, " ").trim();
+    out = out.replace(/^(标题|工作标题|建议|下一句|下一步)[:：]\s*/i, "");
+    out = out.replace(/^["'“”‘’`「」『』《》]+|["'“”‘’`「」『』《》]+$/g, "").trim();
+    out = out.replace(/[。！!；;]+$/, "").trim();
+    return out.slice(0, maxLen);
+  }
+
+  export async function maybeGenerateAutoTitle(conv) {
+    if (!conv || conv.customTitle || !conv.autoTitlePending) return;
+    if (appState.settings.auto_chat_title === false) {
+      conv.autoTitlePending = false;
+      return;
+    }
+    const entries = conv.entries || [];
+    const firstUser = entries.find((e) => e.role === "user" && (e.text || "").trim());
+    const firstAsst = entries.find((e) => e.role === "assistant" && (e.answer || e.text || "").trim());
+    if (!firstUser || !firstAsst) return;
+    conv.autoTitlePending = false;
+    const targetId = conv.id;
+    const uSnippet = String(firstUser.text || "").slice(0, 300);
+    const aSnippet = String(firstAsst.answer || firstAsst.text || "").slice(0, 300);
+    try {
+      const raw = await invoke("quick_complete", {
+        system: "你是会话标题助手。请根据用户的第一轮提问和助手回复，提炼一个 4 到 12 个字的简短中文工作标题（动词+对象，直观概括正在做的事情）。只输出标题本身，不要引号、标点或解释。",
+        user: `用户：${uSnippet}\n助手：${aSnippet}`,
+        maxTokens: 36,
+      });
+      const title = cleanOneLine(raw, 22);
+      if (!title || title.length < 2) return;
+      const target = appState.conversations.find((c) => c.id === targetId);
+      if (!target || target.customTitle) return;
+      target.title = title;
+      saveConversations();
+      renderConversations();
+    } catch (e) {}
+  }
+
+  export async function maybeGenerateSuggestion(conv) {
+    if (!conv || !appState.settings.next_turn_suggestion) return;
+    const entries = conv.entries || [];
+    const tail = entries.slice(-4).filter((e) => e.role === "user" || e.role === "assistant");
+    if (tail.length < 2) return;
+    const summary = tail
+      .map((e) => `${e.role === "user" ? "用户" : "助手"}：${String(e.text || e.answer || "").slice(0, 260)}`)
+      .join("\n");
+    const mySeq = ++suggestionSeq;
+    const targetId = conv.id;
+    try {
+      const raw = await invoke("quick_complete", {
+        system: "你是对话输入预测助手。根据最近一轮对话，预测用户最可能发出的下一句简短中文指令或追问（不超过 28 个字，一句完整的话）。只输出这句话本身，不要引号、序号或解释。",
+        user: summary,
+        maxTokens: 64,
+      });
+      if (mySeq !== suggestionSeq || appState.busy || appState.activeConvId !== targetId) return;
+      if (($("prompt-input")?.value || "").trim()) return;
+      const text = cleanOneLine(raw, 48);
+      if (!text || text.length < 2) return;
+      activeSuggestionText = text;
+      const txtEl = $("suggestion-text");
+      const bar = $("suggestion-bar");
+      if (txtEl) txtEl.textContent = text;
+      if (bar) bar.hidden = false;
+    } catch (e) {}
+  }
+
+  $("suggestion-accept-btn")?.addEventListener("click", () => acceptSuggestion());
+  $("suggestion-dismiss-btn")?.addEventListener("click", () => clearSuggestion());
+  $("prompt-input")?.addEventListener("input", () => {
+    if (activeSuggestionText && ($("prompt-input")?.value || "").length > 0) clearSuggestion();
+  });
+
   export async function createNewConversation() {
     if (appState.busy) return;
+    clearSuggestion();
     stopLoopCommand(true);
     clearApprovalDock();
     pendingSteers.clear();
@@ -460,7 +563,7 @@ import { renderPlugins } from "./60-plugins-mcp.js";
   $("srv-key-set-btn").addEventListener("click", async () => {
     const k = await appPrompt({
       title: "设置 API 访问密钥",
-      msg: "请输入新的 Strata API 访问密钥（留空取消）：",
+      msg: "请输入新的 Personal API 访问密钥（留空取消）：",
       defaultValue: "sk-ph-" + Math.random().toString(36).slice(2, 12),
       okText: "保存密钥",
     });
@@ -734,9 +837,11 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     const empty = $("empty-state");
     if (empty) empty.remove();
 
+    clearSuggestion();
     const conv = activeConv();
     if (conv.title === "新对话" && sendText && appState.settings.auto_chat_title !== false) {
       conv.title = (displayText || sendText).slice(0, 26);
+      conv.autoTitlePending = true;
     }
     const userEnt = {
       role: "user",

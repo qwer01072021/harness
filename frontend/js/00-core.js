@@ -91,6 +91,7 @@
       auto_start: false,
       auto_load_model: false,
       auto_chat_title: true,
+      next_turn_suggestion: false,
       hide_failed_tools: false,
       number_quotes: false,
       font_mode: "roman_cn",

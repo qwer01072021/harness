@@ -2294,6 +2294,60 @@ pub async fn run_side_chat_turn(state: &SharedState, messages: Vec<Value>) -> Re
     }))
 }
 
+pub async fn quick_complete_text(
+    state: &SharedState,
+    system: String,
+    user: String,
+    max_tokens: u32,
+) -> Result<String, String> {
+    let (base_url, model, cloud_mode, cloud_auth) = {
+        let rt = state.runtime.lock().await;
+        let url = rt.base_url();
+        let cloud_mode = rt.cloud_active();
+        let auth = rt.cloud_auth_header();
+        drop(rt);
+        let sess = state.session.lock().await;
+        (url, sess.model_name.clone(), cloud_mode, auth)
+    };
+    let url = crate::runtime::api_url(&base_url, "/v1/chat/completions");
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(25))
+        .build()
+        .map_err(|e| format!("HTTP error: {e}"))?;
+    let mut body = json!({
+        "model": model,
+        "messages": [
+            { "role": "system", "content": system },
+            { "role": "user", "content": user }
+        ],
+        "stream": false,
+        "temperature": 0.35,
+        "max_tokens": max_tokens.clamp(16, 256),
+    });
+    if !cloud_mode {
+        body["reasoning_effort"] = json!("low");
+    }
+    let mut req = client.post(&url).json(&body);
+    if let Some(h) = cloud_auth {
+        req = req.header("Authorization", h);
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| format!("无法连接模型服务: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("模型返回错误 {}", resp.status()));
+    }
+    let parsed: Value = resp.json().await.map_err(|e| format!("解析失败: {e}"))?;
+    let text = parsed
+        .pointer("/choices/0/message/content")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    Ok(text)
+}
+
 pub async fn run_chat_turn(
     app: AppHandle,
     state: &SharedState,
