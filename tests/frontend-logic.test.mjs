@@ -3,12 +3,20 @@ import assert from "node:assert/strict";
 import {
   buildTurnBars,
   computeEffectiveCap,
+  fmtHitRate,
   formatConversationHtml,
   formatConversationJson,
   formatConversationMarkdown,
   parseUnifiedDiff,
   sanitizeExportFilename,
 } from "../frontend/js/05-pure-helpers.js";
+
+test("fmtHitRate formats cache hit rate to 2 decimal places accurately", () => {
+  assert.equal(fmtHitRate(0, 0), "0.00");
+  assert.equal(fmtHitRate(174412, 174600), "99.89");
+  assert.equal(fmtHitRate(173516, 173600), "99.95");
+  assert.equal(fmtHitRate(180000, 170000), "100.00");
+});
 
 test("computeEffectiveCap returns raw max when sample is small or uniform", () => {
   const small = computeEffectiveCap([100, 200, 5000]);

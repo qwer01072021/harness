@@ -854,6 +854,8 @@ struct AppBootstrap {
     plugins: Vec<PluginView>,
     mcp_servers: Vec<McpServerView>,
     plugins_dir: String,
+    skills_dir: String,
+    agents_dir: String,
     install_dir: String,
     data_dir: String,
     workdir: String,
@@ -878,6 +880,8 @@ async fn get_bootstrap(state: tauri::State<'_, Arc<SharedState>>) -> Result<AppB
         plugins: load_plugins(),
         mcp_servers,
         plugins_dir: normalize_display_path(&plugins_root_dir()).to_string_lossy().to_string(),
+        skills_dir: normalize_display_path(&crate::harness::personal_skills_dir()).to_string_lossy().to_string(),
+        agents_dir: normalize_display_path(&crate::harness::personal_agents_dir()).to_string_lossy().to_string(),
         install_dir: normalize_display_path(&strata_install_dir()).to_string_lossy().to_string(),
         data_dir: normalize_display_path(&app_data_dir()).to_string_lossy().to_string(),
         workdir: normalize_display_path(&sess.workdir).to_string_lossy().to_string(),
@@ -2531,6 +2535,8 @@ async fn export_config_bundle(state: tauri::State<'_, Arc<SharedState>>) -> Resu
         "custom_system_prompt": load_custom_prompt(),
         "memory_notes": tools_list_memory_notes(&wd),
         "mcp_servers": McpManager::load_configs(),
+        "skills_files": crate::harness::export_dir_text_files(&crate::harness::personal_skills_dir()),
+        "agents_files": crate::harness::export_dir_text_files(&crate::harness::personal_agents_dir()),
     });
     let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let dl_dir = std::env::var("USERPROFILE")
@@ -2570,7 +2576,20 @@ async fn import_config_bundle(state: tauri::State<'_, Arc<SharedState>>, path: S
             }
         }
     }
-    Ok(json!({ "ok": true, "restored_notes": restored_notes }))
+    let restored_skills = crate::harness::restore_dir_text_files(
+        &crate::harness::personal_skills_dir(),
+        bundle.get("skills_files"),
+    );
+    let restored_agents = crate::harness::restore_dir_text_files(
+        &crate::harness::personal_agents_dir(),
+        bundle.get("agents_files"),
+    );
+    Ok(json!({
+        "ok": true,
+        "restored_notes": restored_notes,
+        "restored_skills": restored_skills,
+        "restored_agents": restored_agents,
+    }))
 }
 
 #[tauri::command]
@@ -2825,6 +2844,7 @@ pub fn run() {
             if let Some(main_win) = app.get_webview_window("main") {
                 restore_window_state(&main_win);
             }
+            crate::harness::ensure_personal_harness_dirs();
             let state = app.state::<Arc<SharedState>>();
             let init_theme = load_app_settings().theme;
             apply_window_theme(app.handle(), &init_theme);

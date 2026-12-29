@@ -24,15 +24,15 @@ function buildPaletteItems(query) {
     { group: "快捷操作", title: "导出当前对话为 Markdown (.md)", hint: "保存到下载目录", run: () => exportConversation("md") },
     { group: "快捷操作", title: "导出当前对话为 HTML (.html)", hint: "保存到下载目录", run: () => exportConversation("html") },
     { group: "快捷操作", title: "导出当前对话为 JSON (.json)", hint: "保存到下载目录", run: () => exportConversation("json") },
-    { group: "快捷操作", title: "导出配置备份（不含密钥）", hint: "提示词 / 笔记 / MCP 清单", run: async () => {
+    { group: "快捷操作", title: "导出配置备份（不含密钥）", hint: "提示词 / 笔记 / 技能 / 代理 / MCP", run: async () => {
       const p = await invoke("export_config_bundle");
       toast(`已导出配置备份：${p.split(/[\\/]/).pop() || "backup.json"}`);
     } },
-    { group: "快捷操作", title: "导入配置备份", hint: "恢复提示词与笔记", run: async () => {
+    { group: "快捷操作", title: "导入配置备份", hint: "恢复提示词、笔记、技能与代理", run: async () => {
       const picked = await tauriDialog?.open?.({ multiple: false, filters: [{ name: "JSON", extensions: ["json"] }] });
       if (!picked || typeof picked !== "string") return;
       const r = await invoke("import_config_bundle", { path: picked });
-      toast(`已恢复配置备份（${r?.restored_notes ?? 0} 条笔记）`);
+      toast(`已恢复备份（笔记 ${r?.restored_notes ?? 0} · 技能 ${r?.restored_skills ?? 0} · 代理 ${r?.restored_agents ?? 0}）`);
     } },
     { group: "快捷操作", title: "刷新改动文件与快照", hint: "Diff / 撤销", run: () => { document.querySelector('.dock-icon-btn[data-dock="changes"]')?.click(); refreshDockChanges(); } },
     { group: "快捷操作", title: "打开设置", hint: "Ctrl+,", run: () => $("open-settings-btn")?.click() },

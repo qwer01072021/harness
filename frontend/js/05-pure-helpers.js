@@ -1,6 +1,16 @@
 // Pure, DOM-free helper functions shared by UI modules and Node regression tests.
 
 /**
+ * Format cache hit rate consistently with 2 decimal places (e.g. "99.89").
+ */
+export function fmtHitRate(reused, prompt) {
+  const p = Number(prompt || 0);
+  if (p <= 0) return "0.00";
+  const r = Math.min(p, Math.max(0, Number(reused || 0)));
+  return ((r / p) * 100).toFixed(2);
+}
+
+/**
  * Compute visual Y-axis cap for effective token bars (`fresh + out`).
  * Caps extreme cache-miss spikes (> 2.5x P90) so normal steps stay readable.
  */

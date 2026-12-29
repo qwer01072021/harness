@@ -562,6 +562,8 @@ function initCloudState(s) {
       { label: "本地模型配置目录", val: appState.dirs.install_dir },
       { label: "应用设置与数据目录", val: appState.dirs.data_dir },
       { label: "插件目录", val: appState.dirs.plugins_dir },
+      { label: "专属技能目录 (skills)", val: appState.dirs.skills_dir },
+      { label: "专属命名代理目录 (agents)", val: appState.dirs.agents_dir },
       { label: "当前工作区目录", val: appState.workdir },
     ].filter((x) => x.val);
     box.innerHTML = paths.map((item) => `

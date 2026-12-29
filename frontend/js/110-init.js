@@ -441,6 +441,8 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
           install_dir: stripWinPrefix(boot.install_dir || ""),
           data_dir: stripWinPrefix(boot.data_dir || ""),
           plugins_dir: stripWinPrefix(boot.plugins_dir || ""),
+          skills_dir: stripWinPrefix(boot.skills_dir || ""),
+          agents_dir: stripWinPrefix(boot.agents_dir || ""),
         },
       });
       if (boot.app_settings) patchState({ settings: { ...appState.settings, ...boot.app_settings } });

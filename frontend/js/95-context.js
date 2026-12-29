@@ -3,7 +3,7 @@
 import { $, appState, esc, fmtTokens, invoke, toast, uiIcon } from "./00-core.js";
 import { activeConv, switchConversation } from "./30-conversations.js";
 import { renderMarkdown } from "./10-highlight.js";
-import { buildTurnBars, computeEffectiveCap } from "./05-pure-helpers.js";
+import { buildTurnBars, computeEffectiveCap, fmtHitRate } from "./05-pure-helpers.js";
 
 // 克制、低饱和且适配深/浅双主题的分类配色
 const CAT_META = {
@@ -76,11 +76,11 @@ const FILE_KIND_META = {
 
 const TL_COLORS = {
   reused: "#64748b",
-  fresh: "#6366f1",
-  out: "#14b8a6",
-  line: "#f59e0b",
-  up: "#6366f1",
-  down: "#10b981",
+  fresh: "#818cf8",
+  out: "#2dd4bf",
+  line: "#94a3b8",
+  up: "#818cf8",
+  down: "#2dd4bf",
 };
 
 const DEFAULT_PRICING = { inMiss: 1, inHit: 0.1, out: 2 }; // ¥ / 百万词元
@@ -383,7 +383,7 @@ function renderOverviewInsights(body, d) {
   const totalPrompt = sum("prompt_tokens");
   const totalReused = sum("reused");
   const cost = reqs.reduce((a, r) => a + costOf(r, pricing), 0);
-  const hitRate = totalPrompt > 0 ? ((totalReused / totalPrompt) * 100).toFixed(1) : "0.0";
+  const hitRate = fmtHitRate(totalReused, totalPrompt);
   const pairs = compPairs(d);
   const usedTok = pairs.reduce((a, p) => a + p.tok, 0);
   const maxCtx = appState.maxContext || 262144;
@@ -501,7 +501,7 @@ function buildTimelineSvg(bars, {
 } = {}) {
   const padL = 48;
   const padR = ctxTlMode === "dual" ? 52 : 14;
-  const padT = 18;
+  const padT = isTurn ? 22 : 18;
   const padB = 26;
   const plotH = chartH - padT - padB;
   const base = padT + plotH;
@@ -509,7 +509,7 @@ function buildTimelineSvg(bars, {
   const viewW = isScroll ? Math.max(760, padL + padR + bars.length * 32) : 960;
   const plotW = viewW - padL - padR;
   const slotW = plotW / Math.max(1, bars.length);
-  const barW = Math.max(4, Math.min(isTurn ? 44 : 28, slotW * 0.62));
+  const barW = Math.max(4, Math.min(isTurn ? 38 : 22, slotW * (isTurn ? 0.50 : 0.48)));
   const labelEvery = Math.max(1, Math.ceil(bars.length / (isScroll ? 40 : 14)));
 
   const effVals = bars.map((b) => {
@@ -534,7 +534,7 @@ function buildTimelineSvg(bars, {
       const y = base - plotH * frac;
       svg += `<line class="${frac === 0 ? "ctx-tl-axis" : "ctx-tl-grid"}" x1="${padL}" y1="${y.toFixed(1)}" x2="${viewW - padR}" y2="${y.toFixed(1)}"/>`;
       svg += `<text class="ctx-tl-label" x="${padL - 6}" y="${(y + 3.5).toFixed(1)}" text-anchor="end">${esc(fmtTokens(effCapInfo.cap * frac))}</text>`;
-      svg += `<text class="ctx-tl-label" x="${viewW - padR + 6}" y="${(y + 3.5).toFixed(1)}" text-anchor="start" style="fill:${TL_COLORS.line};opacity:.85;">${esc(fmtTokens(maxLine * frac))}</text>`;
+      svg += `<text class="ctx-tl-label" x="${viewW - padR + 6}" y="${(y + 3.5).toFixed(1)}" text-anchor="start" style="fill:${TL_COLORS.line};opacity:.72;">${esc(fmtTokens(maxLine * frac))}</text>`;
     }
   } else if (ctxTlMode === "total") {
     for (const frac of [0, 0.5, 1]) {
@@ -581,6 +581,28 @@ function buildTimelineSvg(bars, {
     showLabel.add(selectedIdx);
   }
 
+  // 方案 A：在柱体后方绘制柔和的雾面底影面积 + 细折线，避免硬切柱子
+  if (ctxTlMode === "dual" && bars.length > 0) {
+    const pts = bars.map((b, i) => {
+      const cx = padL + slotW * i + slotW / 2;
+      const y = base - (lineVals[i] / maxLine) * plotH;
+      return { cx, y };
+    });
+    if (pts.length > 1) {
+      const areaD = `M ${pts[0].cx.toFixed(1)},${base} ` +
+        pts.map((pt) => `L ${pt.cx.toFixed(1)},${pt.y.toFixed(1)}`).join(" ") +
+        ` L ${pts[pts.length - 1].cx.toFixed(1)},${base} Z`;
+      svg += `<path d="${areaD}" fill="${TL_COLORS.line}" opacity="0.10" style="pointer-events:none;"/>`;
+      svg += `<polyline points="${pts.map((pt) => `${pt.cx.toFixed(1)},${pt.y.toFixed(1)}`).join(" ")}" fill="none" stroke="${TL_COLORS.line}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" opacity="0.52" style="pointer-events:none;"/>`;
+    }
+    pts.forEach((pt, i) => {
+      const isSel = i === selectedIdx;
+      if (isSel || isTurn) {
+        svg += `<circle cx="${pt.cx.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${isSel ? 3.5 : 2.2}" fill="${TL_COLORS.line}" opacity="${isSel ? 0.9 : 0.6}" style="pointer-events:none;"/>`;
+      }
+    });
+  }
+
   bars.forEach((r, i) => {
     const cx = padL + slotW * i + slotW / 2;
     const x = cx - barW / 2;
@@ -589,7 +611,7 @@ function buildTimelineSvg(bars, {
     const fresh = p - reused;
     const out = Number(r.output_tokens || 0);
     const isSel = i === selectedIdx;
-    const hitPct = p > 0 ? ((reused / p) * 100).toFixed(0) : "0";
+    const hitPct = fmtHitRate(reused, p);
     const stepLbl = isTurn ? `T${r.turn}` : `#${r.seq ?? r.step}`;
     const effTotal = fresh + out;
     const isCappedBar = ctxTlMode === "dual" && effCapInfo.isCapped && effTotal > effCapInfo.cap;
@@ -617,15 +639,15 @@ function buildTimelineSvg(bars, {
       const topIdx = segs.reduce((last, s, idx) => (s[0] > 0 ? idx : last), -1);
       segs.forEach(([v, color], sIdx) => {
         if (v <= 0) return;
-        const h = Math.max(1.5, v * scale);
-        y -= h;
-        const rad = !isCappedBar && sIdx === topIdx && barW >= 5 ? Math.min(3, barW / 3) : 0;
-        svg += `<rect class="ctx-tl-bar" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="${rad}" fill="${color}" ${dataAttr}="${clickVal}" opacity="${isSel ? 1 : 0.86}"><title>${esc(tip)}</title></rect>`;
+        const rawH = Math.max(1.5, v * scale);
+        const h = sIdx === 1 && segs[0][0] > 0 && rawH > 2.5 ? rawH - 1 : rawH;
+        y -= rawH;
+        const rad = !isCappedBar && sIdx === topIdx && barW >= 4 ? Math.min(2.5, barW / 3) : 1;
+        svg += `<rect class="ctx-tl-bar" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="${rad}" fill="${color}" ${dataAttr}="${clickVal}" opacity="${isSel ? 0.96 : 0.72}"><title>${esc(tip)}</title></rect>`;
       });
       if (isCappedBar) {
-        const capY = padT;
-        svg += `<line x1="${(x - 1).toFixed(1)}" y1="${(capY + 1).toFixed(1)}" x2="${(x + barW + 1).toFixed(1)}" y2="${(capY - 2).toFixed(1)}" stroke="var(--st-bg, #0d1017)" stroke-width="2.2"/>`;
-        svg += `<polygon points="${cx.toFixed(1)},${(capY - 7).toFixed(1)} ${(cx - 3.5).toFixed(1)},${(capY - 1.5).toFixed(1)} ${(cx + 3.5).toFixed(1)},${(capY - 1.5).toFixed(1)}" fill="${TL_COLORS.line}" opacity="0.95"><title>${esc(tip)}</title></polygon>`;
+        const capY = padT + 1;
+        svg += `<line x1="${(x - 1).toFixed(1)}" y1="${capY.toFixed(1)}" x2="${(x + barW + 1).toFixed(1)}" y2="${capY.toFixed(1)}" stroke="var(--st-ink, #e5e7eb)" stroke-width="1.5" stroke-dasharray="2 1.5" opacity="0.72"><title>${esc(tip)}</title></line>`;
       }
     } else if (ctxTlMode === "total") {
       const scale = plotH / maxTotal;
@@ -666,23 +688,6 @@ function buildTimelineSvg(bars, {
       svg += `<text class="ctx-tl-label" x="${cx.toFixed(1)}" y="${base + 15}" text-anchor="middle"${isSel ? ' style="fill:var(--st-accent-text);font-weight:700;"' : ""}>${stepLbl}</text>`;
     }
   });
-
-  if (ctxTlMode === "dual" && bars.length > 0) {
-    const pts = bars.map((b, i) => {
-      const cx = padL + slotW * i + slotW / 2;
-      const y = base - (lineVals[i] / maxLine) * plotH;
-      return { cx, y, b, val: lineVals[i] };
-    });
-    if (pts.length > 1) {
-      svg += `<polyline points="${pts.map((pt) => `${pt.cx.toFixed(1)},${pt.y.toFixed(1)}`).join(" ")}" fill="none" stroke="${TL_COLORS.line}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" opacity="0.92" style="pointer-events:none;"/>`;
-    }
-    pts.forEach((pt, i) => {
-      const isSel = i === selectedIdx;
-      if (isSel || isTurn || bars.length <= 24) {
-        svg += `<circle cx="${pt.cx.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${isSel ? 4.2 : 2.6}" fill="${TL_COLORS.line}" stroke="var(--st-surface, #151924)" stroke-width="1.4" style="pointer-events:none;"/>`;
-      }
-    });
-  }
 
   svg += `</svg>`;
   return { svg, maxTotal, effCapInfo };
@@ -752,7 +757,7 @@ function renderTimeline(body, d) {
       const scaleRatio = isRowCapped ? listEffCap / Math.max(1, effTotal) : 1;
       const fw = ((fresh * scaleRatio) / listEffCap) * 100;
       const ow = ((out * scaleRatio) / listEffCap) * 100;
-      const hitPct = p > 0 ? Math.round((reused / p) * 100) : 0;
+      const hitPct = fmtHitRate(reused, p);
       const stepLbl = `#${r.seq ?? r.step}`;
       const rowTip = `${stepLbl} · 提示词 ${fmtTokens(p)}（复用 ${fmtTokens(reused)} / ${hitPct}%，新读 ${fmtTokens(fresh)}） · 输出 ${fmtTokens(out)}${isRowCapped ? " · 进度条已封顶" : ""}`;
       return `<button type="button" class="ctx-step-row${i === ctxSelectedStepIdx ? " is-selected" : ""}" data-tl-row="${i}" title="${esc(rowTip)}">
@@ -843,7 +848,7 @@ function pinnedDetail(r, pricing, prev) {
   const reused = Math.min(p, Number(r.reused || 0));
   const fresh = p - reused;
   const o = Number(r.output_tokens || 0);
-  const hitRate = p > 0 ? ((reused / p) * 100).toFixed(1) : "0.0";
+  const hitRate = fmtHitRate(reused, p);
   const tps = Number(r.model_ms || 0) > 0 && o > 0 ? (o / (Number(r.model_ms) / 1000)).toFixed(1) : null;
   let diffHtml = "";
   if (prev) {

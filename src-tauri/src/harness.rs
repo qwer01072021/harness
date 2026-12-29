@@ -347,11 +347,112 @@ pub fn load_commands(workdir: &Path) -> Vec<HarnessCommand> {
     out
 }
 
+pub fn personal_skills_dir() -> PathBuf {
+    app_data_dir().join("skills")
+}
+
+pub fn personal_agents_dir() -> PathBuf {
+    app_data_dir().join("agents")
+}
+
+/// Auto-create dedicated Personal Harness skills & agents directories on launch.
+/// Never touches other harnesses' directories (e.g. ~/.claude, ~/.opencode).
+pub fn ensure_personal_harness_dirs() {
+    let skills = personal_skills_dir();
+    if !skills.exists() && std::fs::create_dir_all(&skills).is_ok() {
+        let _ = std::fs::write(
+            skills.join("README.txt"),
+            "Personal Harness 专属技能目录\r\n将每个技能放在独立子文件夹内，例如：\r\n  my-skill/SKILL.md\r\n此目录独立于其他 Harness 软件，随「配置备份导出/导入」自动迁移。\r\n",
+        );
+    }
+    let agents = personal_agents_dir();
+    if !agents.exists() && std::fs::create_dir_all(&agents).is_ok() {
+        let _ = std::fs::write(
+            agents.join("README.txt"),
+            "Personal Harness 专属命名代理目录\r\n在此目录放入 *.md 文件（支持 YAML frontmatter：name / description / mode）。\r\n此目录独立于其他 Harness 软件，随「配置备份导出/导入」自动迁移。\r\n",
+        );
+    }
+}
+
+fn collect_backup_files_rec(base: &Path, dir: &Path, depth: usize, out: &mut Vec<serde_json::Value>) {
+    if depth > 4 || out.len() >= 120 {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for entry in rd.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if path.is_dir() {
+            collect_backup_files_rec(base, &path, depth + 1, out);
+        } else if path.is_file() {
+            if name.eq_ignore_ascii_case("README.txt") {
+                continue;
+            }
+            let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+            if !matches!(ext.as_str(), "md" | "txt" | "json" | "yaml" | "yml" | "toml") {
+                continue;
+            }
+            let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(u64::MAX);
+            if size > 128 * 1024 {
+                continue;
+            }
+            let Ok(content) = std::fs::read_to_string(&path) else { continue };
+            let Ok(rel) = path.strip_prefix(base) else { continue };
+            out.push(serde_json::json!({
+                "rel": rel.to_string_lossy().replace('\\', "/"),
+                "content": content,
+            }));
+        }
+    }
+}
+
+pub fn export_dir_text_files(root: &Path) -> Vec<serde_json::Value> {
+    let mut out = Vec::new();
+    if root.is_dir() {
+        collect_backup_files_rec(root, root, 0, &mut out);
+    }
+    out
+}
+
+pub fn restore_dir_text_files(root: &Path, items: Option<&serde_json::Value>) -> usize {
+    let Some(arr) = items.and_then(|v| v.as_array()) else { return 0 };
+    let mut count = 0usize;
+    for item in arr.iter().take(120) {
+        let (Some(rel_raw), Some(content)) = (
+            item.get("rel").and_then(|v| v.as_str()),
+            item.get("content").and_then(|v| v.as_str()),
+        ) else { continue };
+        let clean = rel_raw.replace('\\', "/");
+        if clean.is_empty()
+            || clean.starts_with('/')
+            || clean.contains(':')
+            || clean.split('/').any(|seg| seg.is_empty() || seg == "." || seg == "..")
+        {
+            continue;
+        }
+        let target = root.join(&clean);
+        let ext = target.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+        if !matches!(ext.as_str(), "md" | "txt" | "json" | "yaml" | "yml" | "toml") {
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            if std::fs::create_dir_all(parent).is_err() {
+                continue;
+            }
+        }
+        if std::fs::write(&target, content.as_bytes()).is_ok() {
+            count += 1;
+        }
+    }
+    count
+}
+
 fn agent_dirs(workdir: &Path) -> Vec<PathBuf> {
     vec![
         workdir.join(".strata").join("agents"),
         workdir.join(".opencode").join("agents"),
         workdir.join(".claude").join("agents"),
+        personal_agents_dir(),
         opencode_dir().join("agents"),
         claude_dir().join("agents"),
     ]

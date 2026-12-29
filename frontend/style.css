@@ -1637,7 +1637,7 @@ body.has-bg .compact-card pre {
 .ctx-step-list { display: flex; flex-direction: column; gap: 4px; max-height: 290px; overflow-y: auto; padding-right: 4px; }
 .ctx-step-head,
 .ctx-step-row {
-  display: grid; grid-template-columns: 62px minmax(90px, 1fr) 118px 62px 58px; gap: 10px; align-items: center;
+  display: grid; grid-template-columns: 58px minmax(90px, 1fr) 118px 72px 56px; gap: 10px; align-items: center;
   padding: 0 10px; border: 1px solid transparent; width: 100%; font-variant-numeric: tabular-nums;
 }
 .ctx-step-head {
@@ -1658,8 +1658,8 @@ body.has-bg .compact-card pre {
   background: var(--st-accent-tint); border-color: color-mix(in srgb, var(--st-accent) 42%, transparent);
 }
 .ctx-step-row__id { font-weight: 600; color: var(--st-ink); white-space: nowrap; }
-.ctx-step-row__bar { display: flex; height: 7px; border-radius: 999px; overflow: hidden; background: var(--st-surface-2); gap: 1px; }
-.ctx-step-row__bar.is-capped { border-right: 2px solid #f59e0b; border-top-right-radius: 2px; border-bottom-right-radius: 2px; }
+.ctx-step-row__bar { display: flex; height: 7px; border-radius: 999px; overflow: hidden; background: rgba(148, 163, 184, 0.22); gap: 1px; }
+.ctx-step-row__bar.is-capped { border-right: 2px dashed rgba(226, 232, 240, 0.72); border-top-right-radius: 2px; border-bottom-right-radius: 2px; }
 .ctx-step-row__nums { color: var(--st-ink-soft); text-align: right; white-space: nowrap; font-size: 11.5px; }
 .ctx-step-row__hit { color: var(--st-ink-muted); text-align: right; font-size: 11.5px; white-space: nowrap; }
 .ctx-step-row__dur { color: var(--st-ink-muted); text-align: right; font-size: 11.5px; white-space: nowrap; }
