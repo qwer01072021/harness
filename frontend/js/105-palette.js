@@ -3,7 +3,7 @@ import { $, appState, esc, invoke, tauriDialog, toast } from "./00-core.js";
 import { activeConv, exportConversation, makeConv, renderConversations, switchConversation } from "./30-conversations.js";
 import { openContextTab } from "./95-context.js";
 import { applyThemeChoice } from "./00-core.js";
-import { refreshDockChanges } from "./20-preview-dock.js";
+import { openRightDock, refreshDockChanges } from "./20-preview-dock.js";
 
 let paletteOpen = false;
 let paletteIdx = 0;
@@ -34,7 +34,7 @@ function buildPaletteItems(query) {
       const r = await invoke("import_config_bundle", { path: picked });
       toast(`已恢复备份（笔记 ${r?.restored_notes ?? 0} · 技能 ${r?.restored_skills ?? 0} · 代理 ${r?.restored_agents ?? 0}）`);
     } },
-    { group: "快捷操作", title: "刷新改动文件与快照", hint: "Diff / 撤销", run: () => { document.querySelector('.dock-icon-btn[data-dock="changes"]')?.click(); refreshDockChanges(); } },
+    { group: "快捷操作", title: "刷新改动文件与快照", hint: "Diff / 撤销", run: () => { openRightDock("changes"); refreshDockChanges(); } },
     { group: "快捷操作", title: "打开设置", hint: "Ctrl+,", run: () => $("open-settings-btn")?.click() },
     { group: "快捷操作", title: "切换深色 / 浅色主题", hint: "外观", run: () => {
       const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";

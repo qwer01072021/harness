@@ -1,6 +1,6 @@
 // Personal Harness — navigation, popovers, attachments, composer, slash commands
 import { $, EFFORT_LABELS, PERM_LABELS, appPrompt, appState, applyThemeChoice, esc, invoke, patchState, stripWinPrefix, tauriDialog, tauriEvent, toast, uiIcon } from "./00-core.js";
-import { activeConv, appendCompactNoticeCard, renderConversations, saveConversations } from "./30-conversations.js";
+import { activeConv, appendCompactNoticeCard, renderConversations, saveConversations, toggleArchiveConversation, togglePinConversation } from "./30-conversations.js";
 import { applyAppearanceSettings, closeSettingsModal, openCloudApiSettings, openSettingsModal } from "./100-settings.js";
 import { closePreviewDrawer, openPreviewDrawer, openRightDock } from "./20-preview-dock.js";
 import { createNewConversation, dispatchPromptSubmission, refreshServingView, scrollBottom } from "./90-chat-serving.js";
@@ -231,6 +231,59 @@ import { isCloudModeActive, renderComposerModelMenu, updateWorkdirUI } from "./5
     }
   }
 
+  // ---- Frameless Window Controls ----
+  (function initWindowControls() {
+    const getWin = () => {
+      try {
+        return window.__TAURI__?.window?.getCurrentWindow?.() || null;
+      } catch {
+        return null;
+      }
+    };
+    const syncMaximized = async () => {
+      const win = getWin();
+      if (!win?.isMaximized) return;
+      try {
+        const maxed = await win.isMaximized();
+        document.body.classList.toggle("is-maximized", Boolean(maxed));
+        const maxBtn = $("win-max-btn");
+        if (maxBtn) {
+          maxBtn.title = maxed ? "还原" : "最大化";
+          maxBtn.setAttribute("aria-label", maxBtn.title);
+        }
+      } catch {}
+    };
+    $("win-min-btn")?.addEventListener("click", () => {
+      const win = getWin();
+      if (win?.minimize) win.minimize().catch(() => {});
+      else invoke("plugin:window|minimize").catch(() => {});
+    });
+    $("win-max-btn")?.addEventListener("click", async () => {
+      const win = getWin();
+      if (win?.toggleMaximize) await win.toggleMaximize().catch(() => {});
+      else await invoke("plugin:window|toggle_maximize").catch(() => {});
+      syncMaximized();
+    });
+    $("win-close-btn")?.addEventListener("click", () => {
+      const win = getWin();
+      if (win?.close) win.close().catch(() => {});
+      else invoke("plugin:window|close").catch(() => {});
+    });
+    // Double-click empty topbar area to maximize / restore
+    document.querySelector(".st-topbar")?.addEventListener("dblclick", async (e) => {
+      if (e.target.closest("button, input, select, a, .topbar-title, .topbar-model-chip")) return;
+      const win = getWin();
+      if (win?.toggleMaximize) await win.toggleMaximize().catch(() => {});
+      syncMaximized();
+    });
+    syncMaximized();
+    const win = getWin();
+    if (win?.onResized) {
+      win.onResized(() => { syncMaximized(); }).catch(() => {});
+    }
+    window.addEventListener("resize", () => { syncMaximized(); });
+  })();
+
   $("menu-add-file").addEventListener("click", pickFilesAndAttach);
   $("menu-add-folder").addEventListener("click", () => pickFolderForWorkdir(true));
   $("workdir-pick-btn").addEventListener("click", () => pickFolderForWorkdir(false));
@@ -253,6 +306,12 @@ import { isCloudModeActive, renderComposerModelMenu, updateWorkdirUI } from "./5
     } else if (e.ctrlKey && e.key === ",") {
       e.preventDefault();
       openSettingsModal();
+    } else if (e.altKey && e.shiftKey && e.key.toLowerCase() === "p") {
+      e.preventDefault();
+      togglePinConversation();
+    } else if (e.ctrlKey && e.altKey && e.key.toLowerCase() === "a") {
+      e.preventDefault();
+      toggleArchiveConversation();
     } else if (e.key === "Escape") {
       if (!$("connect-app-modal").hidden) $("connect-app-modal").hidden = true;
       else if (!$("settings-modal").hidden) closeSettingsModal();

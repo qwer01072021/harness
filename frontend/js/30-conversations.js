@@ -8,8 +8,8 @@ import { updateTelemetryDisplays } from "./80-monitor.js";
 import { updateWorkdirUI } from "./50-configs-prompt.js";
 import { formatConversationHtml, formatConversationJson, formatConversationMarkdown, sanitizeExportFilename } from "./05-pure-helpers.js";
 
-  export async function exportConversation(fmt = "md") {
-    const conv = activeConv();
+  export async function exportConversation(fmt = "md", targetConv = null) {
+    const conv = targetConv || activeConv();
     if (!conv || !conv.entries?.length) {
       toast("当前对话为空，暂无可导出内容");
       return;
@@ -84,6 +84,229 @@ import { formatConversationHtml, formatConversationJson, formatConversationMarkd
   }
 
   let showArchivedConvs = false;
+  let openConvMenuId = null;
+
+  function closeConvCtxMenu() {
+    const menu = $("conv-ctx-menu");
+    if (menu) menu.remove();
+    openConvMenuId = null;
+    document.querySelectorAll(".conv-item.is-menu-open").forEach((el) => el.classList.remove("is-menu-open"));
+  }
+
+  export function togglePinConversation(conv) {
+    const c = conv || activeConv();
+    if (!c) return;
+    c.pinned = !c.pinned;
+    if (c.pinned) c.archived = false;
+    saveConversations();
+    renderConversations();
+    toast(c.pinned ? "已置顶对话" : "已取消置顶");
+  }
+
+  export function toggleArchiveConversation(conv) {
+    const c = conv || activeConv();
+    if (!c) return;
+    c.archived = !c.archived;
+    if (c.archived) c.pinned = false;
+    saveConversations();
+    renderConversations();
+    toast(c.archived ? "已归档对话" : "已取消归档");
+  }
+
+  export async function renameConversation(conv) {
+    const c = conv || activeConv();
+    if (!c) return;
+    const next = await appPrompt({
+      title: "重命名对话",
+      msg: "请输入新的工作标题：",
+      defaultValue: c.title || "新对话",
+      okText: "保存",
+    });
+    if (!next || !next.trim()) return;
+    c.title = next.trim().slice(0, 40);
+    c.customTitle = true;
+    c.autoTitlePending = false;
+    saveConversations();
+    renderConversations();
+  }
+
+  export async function forkConversation(conv) {
+    if (appState.busy) {
+      toast("当前正在生成中，请先停止后再派生对话");
+      return;
+    }
+    const c = conv || activeConv();
+    if (!c) return;
+    const clonedEntries = JSON.parse(JSON.stringify(c.entries || []));
+    const forked = makeConv(c.workdir || appState.workdir);
+    forked.title = `${(c.title || "对话").slice(0, 18)} · 派生`;
+    forked.entries = clonedEntries;
+    forked.turns = clonedEntries.filter((e) => e.role === "user").length;
+    forked.steps = c.steps || 0;
+    forked.sessionTokens = c.sessionTokens || 0;
+    forked.customTitle = true;
+    appState.conversations.unshift(forked);
+    await switchConversation(forked.id);
+    switchTab("chat");
+    toast("已派生新对话");
+  }
+
+  async function deleteConversation(conv) {
+    if (!conv || appState.busy) return;
+    const confirmed = await appConfirm({
+      title: "确认删除",
+      msg: `确定要删除对话「${conv.title || "新对话"}」吗？此操作不可恢复。`,
+      okText: "删除",
+      danger: true,
+    });
+    if (!confirmed) return;
+    patchState({ conversations: appState.conversations.filter((x) => x.id !== conv.id) });
+    if (!appState.conversations.length) appState.conversations.push(makeConv(appState.workdir));
+    if (appState.activeConvId === conv.id) await switchConversation(appState.conversations[0].id);
+    else {
+      saveConversations();
+      renderConversations();
+    }
+  }
+
+  function openConvCtxMenu(c, anchorRect, rowEl) {
+    const wasSame = openConvMenuId === c.id;
+    closeConvCtxMenu();
+    if (wasSame) return;
+
+    openConvMenuId = c.id;
+    rowEl?.classList.add("is-menu-open");
+
+    const menu = document.createElement("div");
+    menu.id = "conv-ctx-menu";
+    menu.className = "conv-ctx-menu";
+    menu.setAttribute("role", "menu");
+    menu.innerHTML = `
+      <button class="conv-ctx-item" type="button" data-cact="rename">
+        <span class="conv-ctx-item__ico">${uiIcon("edit")}</span>
+        <span class="conv-ctx-item__label">重命名</span>
+      </button>
+      <button class="conv-ctx-item" type="button" data-cact="pin">
+        <span class="conv-ctx-item__ico">${uiIcon("pin")}</span>
+        <span class="conv-ctx-item__label">${c.pinned ? "取消置顶" : "置顶"}</span>
+        <span class="conv-ctx-item__kbd">Alt+Shift+P</span>
+      </button>
+      <button class="conv-ctx-item" type="button" data-cact="unread">
+        <span class="conv-ctx-item__ico">${uiIcon("messageDot")}</span>
+        <span class="conv-ctx-item__label">${c.unread ? "标记为已读" : "标记为未读"}</span>
+      </button>
+      <div class="conv-ctx-sep"></div>
+      <div class="conv-ctx-subwrap">
+        <button class="conv-ctx-item" type="button" data-cact="sub-copy">
+          <span class="conv-ctx-item__ico">${uiIcon("copy")}</span>
+          <span class="conv-ctx-item__label">复制</span>
+          <span class="conv-ctx-item__arrow">${uiIcon("chevronRight", "ui-ico--xs")}</span>
+        </button>
+        <div class="conv-ctx-submenu">
+          <button class="conv-ctx-item" type="button" data-cact="copy-title">
+            <span class="conv-ctx-item__label">复制标题</span>
+          </button>
+          <button class="conv-ctx-item" type="button" data-cact="copy-md">
+            <span class="conv-ctx-item__label">复制对话内容 (.md)</span>
+          </button>
+          <button class="conv-ctx-item" type="button" data-cact="copy-id">
+            <span class="conv-ctx-item__label">复制对话 ID</span>
+          </button>
+        </div>
+      </div>
+      <div class="conv-ctx-subwrap">
+        <button class="conv-ctx-item" type="button" data-cact="sub-export">
+          <span class="conv-ctx-item__ico">${uiIcon("download")}</span>
+          <span class="conv-ctx-item__label">导出</span>
+          <span class="conv-ctx-item__arrow">${uiIcon("chevronRight", "ui-ico--xs")}</span>
+        </button>
+        <div class="conv-ctx-submenu">
+          <button class="conv-ctx-item" type="button" data-cact="export-md">
+            <span class="conv-ctx-item__label">Markdown (.md)</span>
+          </button>
+          <button class="conv-ctx-item" type="button" data-cact="export-html">
+            <span class="conv-ctx-item__label">网页 (.html)</span>
+          </button>
+          <button class="conv-ctx-item" type="button" data-cact="export-json">
+            <span class="conv-ctx-item__label">JSON (.json)</span>
+          </button>
+        </div>
+      </div>
+      <button class="conv-ctx-item" type="button" data-cact="fork">
+        <span class="conv-ctx-item__ico">${uiIcon("gitFork")}</span>
+        <span class="conv-ctx-item__label">派生</span>
+      </button>
+      <div class="conv-ctx-sep"></div>
+      <button class="conv-ctx-item" type="button" data-cact="archive">
+        <span class="conv-ctx-item__ico">${uiIcon(c.archived ? "unarchive" : "archive")}</span>
+        <span class="conv-ctx-item__label">${c.archived ? "取消归档" : "归档"}</span>
+        <span class="conv-ctx-item__kbd">Ctrl+Alt+A</span>
+      </button>
+      <button class="conv-ctx-item is-danger" type="button" data-cact="delete">
+        <span class="conv-ctx-item__ico">${uiIcon("trash")}</span>
+        <span class="conv-ctx-item__label">删除</span>
+      </button>`;
+
+    document.body.append(menu);
+    const pad = 8;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const mRect = menu.getBoundingClientRect();
+    let left = anchorRect.right - 2;
+    if (left + mRect.width + pad > vw) left = Math.max(pad, anchorRect.left - mRect.width + 2);
+    let top = anchorRect.top;
+    if (top + mRect.height + pad > vh) top = Math.max(pad, vh - mRect.height - pad);
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(top)}px`;
+    // Flip submenus to the left if near viewport right edge
+    if (left + mRect.width + 188 > vw) {
+      menu.querySelectorAll(".conv-ctx-submenu").forEach((s) => s.classList.add("is-left"));
+    }
+
+    menu.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const btn = e.target.closest("[data-cact]");
+      if (!btn) return;
+      const act = btn.dataset.cact;
+      if (act === "sub-copy" || act === "sub-export") {
+        const wrap = btn.closest(".conv-ctx-subwrap");
+        const isOpen = wrap.classList.toggle("is-open");
+        menu.querySelectorAll(".conv-ctx-subwrap").forEach((w) => { if (w !== wrap) w.classList.remove("is-open"); });
+        if (!isOpen) wrap.classList.remove("is-open");
+        return;
+      }
+      closeConvCtxMenu();
+      if (act === "rename") await renameConversation(c);
+      else if (act === "pin") togglePinConversation(c);
+      else if (act === "unread") {
+        c.unread = !c.unread;
+        saveConversations();
+        renderConversations();
+      } else if (act === "copy-title") {
+        try { await navigator.clipboard.writeText(c.title || "新对话"); toast("已复制标题"); } catch { toast("复制失败"); }
+      } else if (act === "copy-md") {
+        try {
+          await navigator.clipboard.writeText(formatConversationMarkdown(c));
+          toast("已复制对话 Markdown");
+        } catch { toast("复制失败"); }
+      } else if (act === "copy-id") {
+        try { await navigator.clipboard.writeText(c.id || ""); toast("已复制对话 ID"); } catch { toast("复制失败"); }
+      } else if (act === "export-md") await exportConversation("md", c);
+      else if (act === "export-html") await exportConversation("html", c);
+      else if (act === "export-json") await exportConversation("json", c);
+      else if (act === "fork") await forkConversation(c);
+      else if (act === "archive") toggleArchiveConversation(c);
+      else if (act === "delete") await deleteConversation(c);
+    });
+  }
+
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest("#conv-ctx-menu") && !e.target.closest(".conv-item__more")) closeConvCtxMenu();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && $("conv-ctx-menu")) closeConvCtxMenu();
+  });
+  window.addEventListener("resize", closeConvCtxMenu);
 
   export function renderConversations() {
     const list = $("conv-list");
@@ -93,68 +316,47 @@ import { formatConversationHtml, formatConversationJson, formatConversationMarkd
     const activeList = matches.filter((c) => !c.archived).sort(sortFn);
     const archivedList = matches.filter((c) => c.archived).sort(sortFn);
     list.innerHTML = "";
+    if (!list.dataset.scrollCloseBound) {
+      list.dataset.scrollCloseBound = "1";
+      list.addEventListener("scroll", closeConvCtxMenu, { passive: true });
+    }
 
     const renderRow = (c) => {
       const row = document.createElement("div");
-      row.className = "conv-item" + (c.id === appState.activeConvId ? " is-active" : "") + (c.pinned ? " is-pinned" : "");
+      row.className = "conv-item"
+        + (c.id === appState.activeConvId ? " is-active" : "")
+        + (c.pinned ? " is-pinned" : "")
+        + (c.unread ? " is-unread" : "")
+        + (openConvMenuId === c.id ? " is-menu-open" : "");
       row.innerHTML = `
-        <span class="conv-item__title" title="${esc(c.title)}（双击重命名）">${c.pinned ? "📌 " : ""}${esc(c.title || "新对话")}</span>
+        ${c.pinned ? `<span class="conv-item__pin-ico" title="已置顶">${uiIcon("pin", "ui-ico--xs")}</span>` : ""}
+        ${c.unread ? `<span class="conv-item__unread-dot" title="未读"></span>` : ""}
+        <span class="conv-item__title" title="${esc(c.title)}（双击重命名）">${esc(c.title || "新对话")}</span>
         <span class="conv-item__age">${esc(fmtAge(c.updatedAt))}</span>
-        <button class="conv-item__act conv-item__pin" type="button" title="${c.pinned ? "取消置顶" : "置顶对话"}">${c.pinned ? "★" : "☆"}</button>
-        <button class="conv-item__act conv-item__arch" type="button" title="${c.archived ? "取消归档" : "归档对话"}">${c.archived ? "↩" : "▤"}</button>
-        <button class="conv-item__del" type="button" title="删除对话">${uiIcon("x", "ui-ico--xs")}</button>`;
+        <button class="conv-item__more" type="button" title="更多操作" aria-label="更多操作">${uiIcon("moreVertical", "ui-ico--xs")}</button>`;
       const titleSpan = row.querySelector(".conv-item__title");
       titleSpan?.addEventListener("dblclick", async (e) => {
         e.stopPropagation();
-        const next = await appPrompt({
-          title: "重命名对话",
-          msg: "请输入新的工作标题：",
-          defaultValue: c.title || "新对话",
-          okText: "保存",
-        });
-        if (!next || !next.trim()) return;
-        c.title = next.trim().slice(0, 40);
-        c.customTitle = true;
-        c.autoTitlePending = false;
-        saveConversations();
-        renderConversations();
+        await renameConversation(c);
+      });
+      row.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openConvCtxMenu(c, { left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY }, row);
       });
       row.addEventListener("click", async (e) => {
-        if (e.target.closest(".conv-item__pin")) {
+        const moreBtn = e.target.closest(".conv-item__more");
+        if (moreBtn) {
           e.stopPropagation();
-          c.pinned = !c.pinned;
-          saveConversations();
-          renderConversations();
-          return;
-        }
-        if (e.target.closest(".conv-item__arch")) {
-          e.stopPropagation();
-          c.archived = !c.archived;
-          if (c.archived) c.pinned = false;
-          saveConversations();
-          renderConversations();
-          return;
-        }
-        if (e.target.closest(".conv-item__del")) {
-          e.stopPropagation();
-          if (appState.busy) return;
-          const confirmed = await appConfirm({
-            title: "确认删除",
-            msg: `确定要删除对话「${c.title || "新对话"}」吗？此操作不可恢复。`,
-            okText: "删除",
-            danger: true,
-          });
-          if (!confirmed) return;
-          patchState({ conversations: appState.conversations.filter((x) => x.id !== c.id) });
-          if (!appState.conversations.length) appState.conversations.push(makeConv(appState.workdir));
-          if (appState.activeConvId === c.id) await switchConversation(appState.conversations[0].id);
-          else {
-            saveConversations();
-            renderConversations();
-          }
+          openConvCtxMenu(c, moreBtn.getBoundingClientRect(), row);
           return;
         }
         if (c.id === appState.activeConvId) {
+          if (c.unread) {
+            c.unread = false;
+            saveConversations();
+            renderConversations();
+          }
           switchTab("chat");
           return;
         }
@@ -710,6 +912,7 @@ import { formatConversationHtml, formatConversationJson, formatConversationMarkd
     clearApprovalDock();
     patchState({ activeConvId: convId });
     const conv = activeConv();
+    if (conv.unread) conv.unread = false;
     const turns = (conv.entries || [])
       .filter((e) => e.role === "user" || e.role === "compact" || (e.role === "assistant" && e.text))
       .map((e) => e.role === "compact"

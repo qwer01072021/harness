@@ -3,9 +3,9 @@ import { $, appConfirm, appPrompt, appState, esc, fmtTokens, invoke, patchState,
 import { buildCodePreviewEl } from "./10-highlight.js";
 import { parseUnifiedDiff } from "./05-pure-helpers.js";
 import { clampPaneWidths } from "./110-init.js";
-import { fmtBytes } from "./30-conversations.js";
+import { activeConv, exportConversation, fmtBytes } from "./30-conversations.js";
 import { revealPath } from "./50-configs-prompt.js";
-import { runCompactCommand } from "./40-nav-composer.js";
+import { runCompactCommand, switchTab } from "./40-nav-composer.js";
 
   // ---- Preview Drawer (Visual Browser & Deliverable Preview) ----
   export const previewState = {
@@ -301,6 +301,7 @@ import { runCompactCommand } from "./40-nav-composer.js";
 
   // ---- Unified Right Utility Dock ----
   export const DOCK_TITLES = {
+    hub: "快捷面板",
     context: "环境与上下文",
     terminal: "PowerShell 终端",
     changes: "工作区更改",
@@ -311,9 +312,76 @@ import { runCompactCommand } from "./40-nav-composer.js";
 
   export function updateDockTabHighlight() {
     const visible = !$("preview-drawer").hidden;
-    document.querySelectorAll(".dock-icon-btn").forEach((btn) => {
+    const toggleBtn = $("right-dock-toggle-btn");
+    if (toggleBtn) {
+      toggleBtn.classList.toggle("is-active", visible);
+      toggleBtn.title = visible ? "收起右侧边栏" : "打开右侧边栏";
+    }
+    document.querySelectorAll(".dock-icon-btn[data-dock]").forEach((btn) => {
       btn.classList.toggle("is-active", visible && btn.dataset.dock === appState.activeDockTab);
     });
+  }
+
+  export async function refreshDockHub() {
+    // Context percentage badge
+    try {
+      const d = await invoke("get_context_breakdown", { maxContext: appState.maxContext || 262144 });
+      const used = Number(d.total_used || 0);
+      const maxC = Number(d.max_context || 262144);
+      const pct = maxC > 0 ? Math.min(100, Math.round((used / maxC) * 100)) : 0;
+      const ctxEl = $("hub-ctx-pct");
+      if (ctxEl) ctxEl.textContent = `${pct}%`;
+    } catch {
+      const ctxEl = $("hub-ctx-pct");
+      if (ctxEl) ctxEl.textContent = "-";
+    }
+    // Workspace changes count badge
+    try {
+      const res = await invoke("get_workspace_changes");
+      const cnt = Array.isArray(res?.files) ? res.files.length : 0;
+      const chgEl = $("hub-changes-cnt");
+      if (chgEl) chgEl.textContent = String(cnt);
+    } catch {
+      const chgEl = $("hub-changes-cnt");
+      if (chgEl) chgEl.textContent = "0";
+    }
+    // Current conversation artifacts
+    const sec = $("hub-artifacts-sec");
+    const listEl = $("hub-artifacts-list");
+    const cntEl = $("hub-artifacts-cnt");
+    if (sec && listEl && cntEl) {
+      const conv = activeConv();
+      const artifacts = [];
+      const seen = new Set();
+      for (const ent of conv?.entries || []) {
+        if (!Array.isArray(ent.previews)) continue;
+        for (const p of ent.previews) {
+          const key = p.absPath || p.url || p.title || "";
+          if (!key || seen.has(key)) continue;
+          seen.add(key);
+          artifacts.push(p);
+        }
+      }
+      if (!artifacts.length) {
+        sec.hidden = true;
+        listEl.innerHTML = "";
+        cntEl.textContent = "0";
+      } else {
+        sec.hidden = false;
+        cntEl.textContent = String(artifacts.length);
+        listEl.innerHTML = "";
+        for (const p of artifacts.slice(-8).reverse()) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "hub-item";
+          btn.innerHTML = `
+            <span class="hub-item__ico">${uiIcon("file")}</span>
+            <span class="hub-item__label" title="${esc(p.url || p.title || "")}">${esc(p.title || "产物")}</span>`;
+          btn.addEventListener("click", () => openPreviewDrawer(p));
+          listEl.append(btn);
+        }
+      }
+    }
   }
 
   export async function refreshDockContext() {
@@ -668,23 +736,27 @@ import { runCompactCommand } from "./40-nav-composer.js";
   });
 
   export async function openRightDock(tabName) {
+    if (appState.activeTab !== "chat") switchTab("chat");
     patchState({ activeDockTab: tabName });
     $("preview-drawer").hidden = false;
     $("preview-resizer").hidden = false;
     clampPaneWidths();
-    $("preview-drawer-title").textContent = DOCK_TITLES[tabName] || "右侧工具栏";
-    ["context", "terminal", "changes", "preview", "files", "sidechat"].forEach((t) => {
+    $("preview-drawer-title").textContent = DOCK_TITLES[tabName] || "快捷面板";
+    ["hub", "context", "terminal", "changes", "preview", "files", "sidechat"].forEach((t) => {
       const el = $(`dock-pane-${t}`);
       if (el) el.hidden = t !== tabName;
     });
+    const backBtn = $("dock-back-btn");
+    if (backBtn) backBtn.hidden = tabName === "hub";
     const isPrev = tabName === "preview";
     $("preview-mode-btn").hidden = !(isPrev && previewState.html);
     $("preview-ext-btn").hidden = !(isPrev && previewState.absPath);
     $("preview-reveal-btn").hidden = !(isPrev && previewState.absPath);
-    $("dock-refresh-btn").hidden = tabName === "sidechat" || tabName === "terminal";
+    $("dock-refresh-btn").hidden = tabName === "hub" || tabName === "sidechat" || tabName === "terminal";
     updateDockTabHighlight();
 
-    if (tabName === "context") await refreshDockContext();
+    if (tabName === "hub") await refreshDockHub();
+    else if (tabName === "context") await refreshDockContext();
     else if (tabName === "changes") await refreshDockChanges();
     else if (tabName === "files") await refreshDockFiles(appState.dockFilesPath || ".");
     else if (tabName === "terminal") {
@@ -735,7 +807,30 @@ import { runCompactCommand } from "./40-nav-composer.js";
     updateDockTabHighlight();
   }
 
-  document.querySelectorAll(".dock-icon-btn").forEach((btn) => {
+  $("right-dock-toggle-btn")?.addEventListener("click", () => {
+    if (appState.activeTab === "chat" && !$("preview-drawer").hidden) closePreviewDrawer();
+    else openRightDock("hub");
+  });
+  $("dock-back-btn")?.addEventListener("click", () => openRightDock("hub"));
+  $("hub-export-toggle")?.addEventListener("click", () => {
+    const row = $("hub-export-row");
+    if (row) row.hidden = !row.hidden;
+  });
+  document.querySelectorAll("[data-hub-export]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      await exportConversation(btn.dataset.hubExport);
+    });
+  });
+  document.querySelectorAll("[data-dock-launch]").forEach((btn) => {
+    btn.addEventListener("click", () => openRightDock(btn.dataset.dockLaunch));
+  });
+  document.querySelectorAll('[data-dock-action="open-workspace"]').forEach((btn) => {
+    btn.addEventListener("click", () => {
+      closePreviewDrawer();
+      switchTab("workspace");
+    });
+  });
+  document.querySelectorAll(".dock-icon-btn[data-dock]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const tab = btn.dataset.dock;
       if (!$("preview-drawer").hidden && appState.activeDockTab === tab) closePreviewDrawer();
