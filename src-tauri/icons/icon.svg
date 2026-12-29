@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Deeper refined obsidian base -->
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#17181f"/>
+      <stop offset="100%" stop-color="#0d0e13"/>
+    </linearGradient>
+    <radialGradient id="topGlow" cx="50%" cy="-6%" r="68%">
+      <stop offset="0%" stop-color="#818cf8" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#0d0e13" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="indigoHi" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#8c94ff"/>
+      <stop offset="100%" stop-color="#5d60e8"/>
+    </linearGradient>
+    <linearGradient id="indigoLo" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#4c4eb8"/>
+      <stop offset="100%" stop-color="#3c409c"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e0e7ff" stop-opacity="0.22"/>
+      <stop offset="35%" stop-color="#ffffff" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.03"/>
+    </linearGradient>
+    <clipPath id="sq"><rect width="1024" height="1024" rx="224" ry="224"/></clipPath>
+    <filter id="sh" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#020308" flood-opacity="0.40"/>
+    </filter>
+  </defs>
+  <g clip-path="url(#sq)">
+    <rect width="1024" height="1024" fill="url(#bg)"/>
+    <rect width="1024" height="1024" fill="url(#topGlow)"/>
+    <!-- M1-D: Deeper obsidian + unified dual-value Indigo family (stem crisp white, loop bright indigo, pill deeper indigo) -->
+    <g filter="url(#sh)" transform="translate(8 0)">
+      <rect x="258" y="224" width="122" height="576" rx="61" fill="#f4f5fa"/>
+      <path d="M 479 224 H 558 C 676 224 750 302 750 406 C 750 510 676 588 558 588 H 479 A 61 61 0 0 1 479 466 H 552 C 606 466 634 442 634 406 C 634 370 606 346 552 346 H 479 A 61 61 0 0 1 479 224 Z"
+            fill="url(#indigoHi)"/>
+      <!-- Cohesive deeper indigo pill — reads cleanly at 16px without competing with top loop -->
+      <rect x="418" y="678" width="224" height="122" rx="61" fill="url(#indigoLo)"/>
+      <!-- Whisper-subtle hairline inner highlight on loop & stem -->
+      <rect x="260.5" y="226.5" width="117" height="571" rx="58.5" fill="none" stroke="#ffffff" stroke-opacity="0.25" stroke-width="2"/>
+    </g>
+    <rect x="2" y="2" width="1020" height="1020" rx="222" fill="none" stroke="url(#rim)" stroke-width="3.5"/>
+  </g>
+</svg>
