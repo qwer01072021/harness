@@ -195,22 +195,32 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
     }
   });
 
-  export function renderTodoStages(container, stages, elapsedMs = null) {
+  export function renderTodoStages(container, stages, elapsedMs = null, opts = {}) {
     if (!Array.isArray(stages) || !stages.length) {
       container.hidden = true;
       return;
     }
+    const finished = Boolean(opts.finished);
     const wasOpen = Boolean(container.open);
     container.hidden = false;
     container.open = wasOpen;
     const doneCnt = stages.filter((s) => s.status === "done").length;
-    const headText = doneCnt === stages.length
+    const allDone = doneCnt === stages.length;
+    const incompleteFinished = finished && !allDone;
+    container.dataset.incomplete = incompleteFinished ? "true" : "false";
+    const headIcon = allDone ? "✓" : (incompleteFinished ? "•" : "✓");
+    const headText = allDone
       ? `已完成 ${stages.length} 个阶段`
-      : `已完成 ${doneCnt} / ${stages.length} 个阶段`;
+      : incompleteFinished
+        ? `阶段清单 · 已标记完成 ${doneCnt} / ${stages.length}`
+        : `已完成 ${doneCnt} / ${stages.length} 个阶段`;
+    const headTitle = incompleteFinished
+      ? "本轮任务已结束，但模型未通过 todo_write 更新全部阶段状态"
+      : "";
     const timeText = elapsedMs ? fmtSecs(elapsedMs) : "";
     container.innerHTML = `
-      <summary class="todo-card__head">
-        <span class="todo-card__check">✓</span>
+      <summary class="todo-card__head"${headTitle ? ` title="${esc(headTitle)}"` : ""}>
+        <span class="todo-card__check">${headIcon}</span>
         <span class="todo-card__title">${esc(headText)}</span>
         <span class="todo-card__time">${esc(timeText)}</span>
         <span class="todo-card__chev">›</span>
@@ -218,8 +228,15 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
       <div class="todo-card__list">
         ${stages
           .map((s) => {
-            const icon = s.status === "done" ? uiIcon("check", "ui-ico--xs") : s.status === "in_progress" ? uiIcon("loader", "ui-ico--xs") : uiIcon("circle", "ui-ico--xs");
-            return `<div class="todo-stage" data-status="${esc(s.status)}"><span>${icon}</span><span>${esc(s.title)}</span></div>`;
+            const isStuck = finished && s.status === "in_progress";
+            const status = isStuck ? "stopped" : s.status;
+            const icon = s.status === "done"
+              ? uiIcon("check", "ui-ico--xs")
+              : s.status === "in_progress"
+                ? (finished ? uiIcon("circle", "ui-ico--xs") : uiIcon("loader", "ui-ico--xs"))
+                : uiIcon("circle", "ui-ico--xs");
+            const tip = isStuck ? ' title="任务已结束，模型未更新此阶段状态"' : "";
+            return `<div class="todo-stage" data-status="${esc(status)}"${tip}><span>${icon}</span><span>${esc(s.title)}</span></div>`;
           })
           .join("")}
       </div>`;
@@ -558,7 +575,7 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
             card.timelineEl.append(el);
           }
         }
-        if (Array.isArray(ent.todos) && ent.todos.length) renderTodoStages(card.todoEl, ent.todos, ent.elapsedMs || null);
+        if (Array.isArray(ent.todos) && ent.todos.length) renderTodoStages(card.todoEl, ent.todos, ent.elapsedMs || null, { finished: true });
         if (Array.isArray(ent.previews)) ent.previews.forEach((p) => upsertPreviewArtifact(card.previewsWrap, p, ent.previews));
         card.answerText = ent.text || "";
         card.summaryLabel.textContent = ent.summaryText || `已完成 · ${fmtSecs(ent.elapsedMs || 1000)}`;

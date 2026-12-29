@@ -1,5 +1,5 @@
 // Personal Harness — new conversation, serving view, assistant card, chat dispatch
-import { activeConv, appendCompactNoticeCard, buildMessageFooter, clearApprovalDock, clearPendingQuote, makeConv, renderConversations, renderEmptyState, renderUserQuoteHtml, saveConversations } from "./30-conversations.js";
+import { activeConv, appendCompactNoticeCard, buildMessageFooter, clearApprovalDock, clearPendingQuote, makeConv, renderConversations, renderEmptyState, renderTodoStages, renderUserQuoteHtml, saveConversations } from "./30-conversations.js";
 import { $, appPrompt, appState, esc, fmtSecs, fmtTokens, invoke, patchState, runRefresh, stripWinPrefix, tauriDialog, toast, uiIcon } from "./00-core.js";
 import { applyAppearanceSettings, openSettingsModal, renderSettingsTools } from "./100-settings.js";
 import { autoResizePrompt, closeAllPopovers, exportActiveConversation, openWebsitePreview, pickFolderForWorkdir, pickPreviewLocalFile, renderAttachments, runCompactCommand, showSlashHelpCard, startLoopCommand, stopLoopCommand, switchTab, updateEffortUI, updatePermissionUI } from "./40-nav-composer.js";
@@ -705,8 +705,12 @@ import { renderPlugins } from "./60-plugins-mcp.js";
       ? `${statusLabel} · ${toolCnt} 步操作 · ${fmtSecs(ms)}`
       : `${statusLabel} · ${fmtSecs(ms)}`;
     a.summaryLabel.textContent = text;
-    const todoTime = a.todoEl?.querySelector(".todo-card__time");
-    if (todoTime) todoTime.textContent = fmtSecs(ms);
+    if (Array.isArray(a.todos) && a.todos.length) {
+      renderTodoStages(a.todoEl, a.todos, ms, { finished: true });
+    } else {
+      const todoTime = a.todoEl?.querySelector(".todo-card__time");
+      if (todoTime) todoTime.textContent = fmtSecs(ms);
+    }
     return { text, ms };
   }
 
@@ -1065,6 +1069,7 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     if (meta && meta.convId !== appState.activeConvId) return;
 
     const text = String(payload?.text ?? meta?.displayText ?? "").trim();
+    const quote = meta?.quote ?? payload?.quote ?? null;
     const atts = Array.isArray(payload?.attachments)
       ? payload.attachments
       : (meta?.atts || []).map((a) => ({ name: a.name, kind: a.kind }));
@@ -1145,20 +1150,16 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     dock.hidden = false;
     dock.innerHTML = "";
 
-    const hasAuto = items.some((it) => it.autoSend);
-    const head = document.createElement("div");
-    head.className = "queue-head";
-    const hintText = appState.busy
-      ? (hasAuto ? "回答完成后自动发送，也可立即发送打断调整" : "已暂存，可立即发送打断并调整方向")
-      : "当前已就绪，点击发送即可继续";
-    head.innerHTML = `
-      <div class="queue-head__left">
-        <span class="queue-head__dot ${appState.busy ? "is-live" : ""}"></span>
-        <span class="queue-head__title">排队消息 · ${items.length}</span>
-        <span class="queue-head__hint">${esc(hintText)}</span>
-      </div>
-      ${items.length >= 2 ? `<button type="button" class="queue-clear-btn" title="清空当前对话的排队消息">清空</button>` : ""}`;
-    head.querySelector(".queue-clear-btn")?.addEventListener("click", clearActiveQueue);
+    const hasMulti = items.length >= 2;
+    if (hasMulti) {
+      const head = document.createElement("div");
+      head.className = "queue-head";
+      head.innerHTML = `
+        <span class="queue-head__title">排队中 · ${items.length} 条</span>
+        <button type="button" class="queue-clear-btn" title="清空当前对话的排队消息">清空</button>`;
+      head.querySelector(".queue-clear-btn")?.addEventListener("click", clearActiveQueue);
+      dock.append(head);
+    }
 
     const listEl = document.createElement("div");
     listEl.className = "queue-list";
@@ -1168,70 +1169,23 @@ import { renderPlugins } from "./60-plugins-mcp.js";
       const card = document.createElement("div");
       card.className = "queue-item" + (isEditing ? " is-editing" : "");
 
-      const body = document.createElement("div");
-      body.className = "queue-item__body";
-
-      const meta = document.createElement("div");
-      meta.className = "queue-item__meta";
-      const badge = document.createElement("span");
-      badge.className = "queue-item__badge" + (item.autoSend && appState.busy ? " is-auto" : "");
-      badge.textContent = appState.busy
-        ? (item.autoSend ? "待自动发送" : "已暂存")
-        : "待发送";
-      meta.append(badge);
-      body.append(meta);
-
-      if (item.quote?.text) {
-        const qEl = document.createElement("div");
-        qEl.className = "queue-item__quote";
-        qEl.textContent = `引用: ${item.quote.text}`;
-        body.append(qEl);
-      }
-
-      let editorEl = null;
       if (isEditing) {
-        editorEl = document.createElement("textarea");
+        const editorEl = document.createElement("textarea");
         editorEl.className = "queue-item__editor";
         editorEl.value = editingQueueDraft ?? item.text;
-        editorEl.placeholder = "修改排队消息内容…";
+        editorEl.placeholder = "修改消息内容…";
         editorEl.addEventListener("input", () => {
           editingQueueDraft = editorEl.value;
         });
-        body.append(editorEl);
-      } else {
-        const textEl = document.createElement("div");
-        textEl.className = "queue-item__text";
-        textEl.textContent = item.text || "(已附加文件)";
-        body.append(textEl);
-      }
 
-      if (item.atts?.length) {
-        const attsEl = document.createElement("div");
-        attsEl.className = "queue-item__atts";
-        item.atts.forEach((a) => {
-          const tag = document.createElement("span");
-          tag.className = "queue-item__att";
-          tag.innerHTML = `${uiIcon("paperclip", "ui-ico--xs ui-ico--muted")} <span>${esc(a.name || "附件")}</span>`;
-          attsEl.append(tag);
-        });
-        body.append(attsEl);
-      }
-
-      const footer = document.createElement("div");
-      footer.className = "queue-item__footer";
-      const footHint = document.createElement("span");
-      footHint.className = "queue-item__hint";
-      if (isEditing) {
+        const footer = document.createElement("div");
+        footer.className = "queue-item__footer";
+        const footHint = document.createElement("span");
+        footHint.className = "queue-item__hint";
         footHint.textContent = "Enter 保存 · Shift+Enter 换行 · Esc 取消";
-      } else if (items.length >= 2) {
-        footHint.textContent = `#${idx + 1}`;
-      }
-      footer.append(footHint);
 
-      const actions = document.createElement("div");
-      actions.className = "queue-item__actions";
-
-      if (isEditing) {
+        const actions = document.createElement("div");
+        actions.className = "queue-item__actions";
         const saveEdit = () => {
           const nextText = editorEl.value.trim();
           if (!nextText && !item.atts?.length) {
@@ -1275,69 +1229,109 @@ import { renderPlugins } from "./60-plugins-mcp.js";
         });
 
         actions.append(cancelBtn, saveBtn);
-        footer.append(actions);
-        card.append(body, footer);
+        footer.append(footHint, actions);
+        card.append(editorEl, footer);
         listEl.append(card);
         requestAnimationFrame(() => {
           editorEl.focus();
           const len = editorEl.value.length;
           editorEl.setSelectionRange(len, len);
         });
-      } else {
-        if (items.length >= 2) {
-          const upBtn = document.createElement("button");
-          upBtn.type = "button";
-          upBtn.className = "queue-btn queue-btn--icon";
-          upBtn.textContent = "↑";
-          upBtn.title = "上移";
-          upBtn.disabled = idx === 0;
-          upBtn.addEventListener("click", () => moveActiveQueueItem(item.id, -1));
-
-          const downBtn = document.createElement("button");
-          downBtn.type = "button";
-          downBtn.className = "queue-btn queue-btn--icon";
-          downBtn.textContent = "↓";
-          downBtn.title = "下移";
-          downBtn.disabled = idx === items.length - 1;
-          downBtn.addEventListener("click", () => moveActiveQueueItem(item.id, 1));
-          actions.append(upBtn, downBtn);
-        }
-
-        const editBtn = document.createElement("button");
-        editBtn.type = "button";
-        editBtn.className = "queue-btn";
-        editBtn.textContent = "编辑";
-        editBtn.title = "在卡片内直接编辑（不影响下方输入框草稿）";
-        editBtn.addEventListener("click", () => {
-          editingQueueId = item.id;
-          editingQueueDraft = item.text;
-          renderQueueDock();
-        });
-
-        const delBtn = document.createElement("button");
-        delBtn.type = "button";
-        delBtn.className = "queue-btn queue-btn--danger";
-        delBtn.textContent = "删除";
-        delBtn.title = "删除这条排队消息";
-        delBtn.addEventListener("click", () => removeQueueItem(item.id));
-
-        const sendBtn = document.createElement("button");
-        sendBtn.type = "button";
-        sendBtn.className = "queue-btn queue-btn--send";
-        sendBtn.textContent = appState.busy ? "立即发送" : "发送";
-        sendBtn.title = appState.busy
-          ? "立即打断当前思考并送达模型，马上调整工作进程"
-          : "立即发送这条消息";
-        sendBtn.addEventListener("click", () => sendQueueItemNow(item.id));
-
-        actions.append(editBtn, delBtn, sendBtn);
-        footer.append(actions);
-        card.append(body, footer);
-        listEl.append(card);
+        return;
       }
+
+      const row = document.createElement("div");
+      row.className = "queue-row";
+
+      const tag = document.createElement("span");
+      tag.className = "queue-tag" + (item.autoSend && appState.busy ? " is-auto" : "");
+      const dot = document.createElement("i");
+      dot.className = "queue-head__dot" + (appState.busy ? " is-live" : "");
+      const tagTxt = document.createElement("span");
+      tagTxt.textContent = appState.busy ? (item.autoSend ? "排队" : "暂存") : "待发";
+      tag.title = appState.busy
+        ? (item.autoSend ? "回答完成后自动发送，也可点击插话立即调整" : "已暂存，可点击插话立即发送")
+        : "当前已就绪，点击发送即可继续";
+      tag.append(dot, tagTxt);
+
+      const content = document.createElement("div");
+      content.className = "queue-row__content";
+      const textEl = document.createElement("span");
+      textEl.className = "queue-item__text";
+      textEl.textContent = item.text || "(已附加文件)";
+      textEl.title = item.text || "";
+      content.append(textEl);
+      if (item.quote?.text) {
+        const qEl = document.createElement("span");
+        qEl.className = "queue-item__quote";
+        qEl.textContent = `引用`;
+        qEl.title = item.quote.text;
+        content.append(qEl);
+      }
+      if (item.atts?.length) {
+        item.atts.forEach((a) => {
+          const attTag = document.createElement("span");
+          attTag.className = "queue-item__att";
+          attTag.innerHTML = `${uiIcon("paperclip", "ui-ico--xs ui-ico--muted")} <span>${esc(a.name || "附件")}</span>`;
+          content.append(attTag);
+        });
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "queue-item__actions";
+      if (hasMulti) {
+        const upBtn = document.createElement("button");
+        upBtn.type = "button";
+        upBtn.className = "queue-btn queue-btn--icon";
+        upBtn.textContent = "↑";
+        upBtn.title = "上移";
+        upBtn.disabled = idx === 0;
+        upBtn.addEventListener("click", () => moveActiveQueueItem(item.id, -1));
+
+        const downBtn = document.createElement("button");
+        downBtn.type = "button";
+        downBtn.className = "queue-btn queue-btn--icon";
+        downBtn.textContent = "↓";
+        downBtn.title = "下移";
+        downBtn.disabled = idx === items.length - 1;
+        downBtn.addEventListener("click", () => moveActiveQueueItem(item.id, 1));
+        actions.append(upBtn, downBtn);
+      }
+
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "queue-btn queue-btn--ghost";
+      editBtn.textContent = "编辑";
+      editBtn.title = "编辑这条消息（不影响下方输入框草稿）";
+      editBtn.addEventListener("click", () => {
+        editingQueueId = item.id;
+        editingQueueDraft = item.text;
+        renderQueueDock();
+      });
+
+      const sendBtn = document.createElement("button");
+      sendBtn.type = "button";
+      sendBtn.className = "queue-btn queue-btn--send";
+      sendBtn.textContent = appState.busy ? "立即插话" : "发送";
+      sendBtn.title = appState.busy
+        ? "立即打断当前思考并送达模型，马上调整工作进程"
+        : "立即发送这条消息";
+      sendBtn.addEventListener("click", () => sendQueueItemNow(item.id));
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "queue-btn queue-btn--icon queue-btn--danger";
+      delBtn.textContent = "×";
+      delBtn.title = "删除这条排队消息";
+      delBtn.addEventListener("click", () => removeQueueItem(item.id));
+
+      actions.append(editBtn, sendBtn, delBtn);
+      row.append(tag, content, actions);
+      card.append(row);
+      listEl.append(card);
     });
 
-    dock.append(head, listEl);
+    dock.append(listEl);
   }
 
   export async function applyWorkspaceLayout(layout, syncTools = false) {

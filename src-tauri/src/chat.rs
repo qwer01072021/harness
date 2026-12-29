@@ -83,7 +83,7 @@ When rules conflict, apply them in this order:
 Classify each task before execution:
 
 - **Simple**: execute directly. No todo list, no over-processing.
-- **Complex** (any of): expected >10 tool calls; contains an "implement → verify → fix" loop; multiple interdependent sub-goals; user provides a multi-item requirements list. Use todo_write to build a phase list and update it in real time.
+- **Complex** (any of): expected >10 tool calls; contains an "implement → verify → fix" loop; multiple interdependent sub-goals; user provides a multi-item requirements list. Use todo_write to build a phase list, update it as each stage completes, and mark every completed stage `done` before delivering your final answer.
 - Otherwise: medium — a short execution plan if needed, then execute and verify.
 
 Budget: default 5 decision rounds / 10 tool calls. Complex tasks may extend to 15 rounds; when extending, state the reason in one sentence in a progress message.

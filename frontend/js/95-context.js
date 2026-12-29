@@ -179,10 +179,9 @@ let ctxData = null;
 let ctxInsights = null;
 let ctxTab = "overview";
 let ctxTlMode = "total"; // total | delta
-let ctxTlGran = "step"; // step | turn
-let ctxTlRange = "all"; // all | 24 | 48
 let ctxTlFit = "fit"; // fit | scroll
-let ctxPinned = null; // 选中的 bar index（相对当前 bars 窗口）
+let ctxSelectedTurn = null; // 当前选中的轮次号
+let ctxSelectedStepIdx = null; // 当前轮内选中的步索引
 let ctxFileFilter = "all";
 let ctxEventFilter = "all";
 let ctxInsightRange = 7;
@@ -197,6 +196,8 @@ async function syncConv() {
   const id = String(conv?.id ?? conv?.cid ?? conv?.title ?? "default");
   if (id !== ctxLastConvId) {
     ctxLastConvId = id;
+    ctxSelectedTurn = null;
+    ctxSelectedStepIdx = null;
     await invoke("set_context_conv", { convId: id }).catch(() => {});
   }
 }
@@ -365,15 +366,15 @@ function legendRow(p, total, mode, valOverride) {
 
 // ---- 时间线（响应式铺满 + 下方双栏明细/清单，避免长会话横向失控与底部留空） ----
 
-function buildTimelineBars(reqs) {
-  if (ctxTlGran !== "turn") return reqs.map((r, idx) => ({ ...r, seq: idx + 1 }));
+function buildTurnBars(allSteps) {
   const byTurn = new Map();
-  for (const r of reqs) {
+  for (const r of allSteps) {
     const k = r.turn ?? 0;
     if (!byTurn.has(k)) {
       byTurn.set(k, {
         turn: k, prompt_tokens: 0, reused: 0, output_tokens: 0,
-        model_ms: 0, model: r.model, step: r.step, ts: r.ts, count: 0,
+        model_ms: 0, model: r.model, step: r.step, ts: r.ts,
+        count: 0, firstSeq: r.seq, lastSeq: r.seq, peakPrompt: 0,
       });
     }
     const t = byTurn.get(k);
@@ -381,44 +382,33 @@ function buildTimelineBars(reqs) {
     t.reused += Number(r.reused || 0);
     t.output_tokens += Number(r.output_tokens || 0);
     t.model_ms += Number(r.model_ms || 0);
+    t.lastSeq = r.seq;
+    t.peakPrompt = Math.max(t.peakPrompt, Number(r.prompt_tokens || 0));
     t.count += 1;
   }
   return [...byTurn.values()].sort((a, b) => a.turn - b.turn);
 }
 
-function renderTimeline(body, d) {
-  const allBars = buildTimelineBars(d.requests || []);
-  const pricing = ctxPricing();
-  let bars = allBars;
-  if (ctxTlRange === "24" && allBars.length > 24) bars = allBars.slice(-24);
-  else if (ctxTlRange === "48" && allBars.length > 48) bars = allBars.slice(-48);
-
-  if (!bars.length) {
-    body.innerHTML = `<div class="ctx-inner"><div class="ctx-card"><div class="muted" style="padding:24px;text-align:center;">暂无请求记录，发起对话后此处会显示逐步的上下文演进时间线。</div></div></div>`;
-    return;
-  }
-
-  // 默认自动选中最后一步，避免下方大面积留空
-  if (ctxPinned == null || ctxPinned < 0 || ctxPinned >= bars.length) {
-    ctxPinned = bars.length - 1;
-  }
-
-  const compacts = (d.other_events || []).filter((e) => e.kind === "compact");
-  const isScroll = ctxTlFit === "scroll" && bars.length > 24;
+function buildTimelineSvg(bars, {
+  isTurn = false,
+  selectedIdx = -1,
+  chartH = 190,
+  isScroll = false,
+  compacts = [],
+  dataAttr = "data-tl-step",
+} = {}) {
   const padL = 46;
   const padR = 14;
-  const padT = 20;
+  const padT = 18;
   const padB = 26;
-  const chartH = 220;
   const plotH = chartH - padT - padB;
   const base = padT + plotH;
 
-  // 自适应宽度：fit 模式用固定 960 视口并 100% 铺满容器，再多步骤也不会无限向右拉长
   const viewW = isScroll ? Math.max(760, padL + padR + bars.length * 32) : 960;
   const plotW = viewW - padL - padR;
   const slotW = plotW / Math.max(1, bars.length);
-  const barW = Math.max(3, Math.min(28, slotW * 0.66));
-  const labelEvery = Math.max(1, Math.ceil(bars.length / (isScroll ? 40 : 16)));
+  const barW = Math.max(4, Math.min(isTurn ? 44 : 28, slotW * 0.62));
+  const labelEvery = Math.max(1, Math.ceil(bars.length / (isScroll ? 40 : 14)));
 
   const totals = bars.map((b) => Number(b.prompt_tokens || 0) + Number(b.output_tokens || 0));
   const deltas = bars.map((b, j) => Number(b.prompt_tokens || 0) - (j > 0 ? Number(bars[j - 1].prompt_tokens || 0) : 0));
@@ -426,9 +416,8 @@ function renderTimeline(body, d) {
   const maxAbsDelta = Math.max(...deltas.map((v) => Math.abs(v)), 1);
   const midY = padT + plotH / 2;
 
-  let svg = `<svg class="ctx-timeline" viewBox="0 0 ${viewW} ${chartH}" ${isScroll ? `style="width:${viewW}px;height:${chartH}px;"` : `preserveAspectRatio="xMidYMid meet" style="width:100%;height:auto;max-height:${chartH + 24}px;"`}>`;
+  let svg = `<svg class="ctx-timeline" viewBox="0 0 ${viewW} ${chartH}" ${isScroll ? `style="width:${viewW}px;height:${chartH}px;"` : `preserveAspectRatio="xMidYMid meet" style="width:100%;height:auto;max-height:${chartH + 20}px;"`}>`;
 
-  // Y 轴刻度与虚线网格
   if (ctxTlMode === "total") {
     for (const frac of [0, 0.5, 1]) {
       const y = base - plotH * frac;
@@ -444,7 +433,36 @@ function renderTimeline(body, d) {
     }
   }
 
-  // 柱体
+  // 先确定要显示的横轴标签，防止末位标签与前一个重叠
+  const showLabel = new Set();
+  let lastX = -Infinity;
+  for (let i = 0; i < bars.length; i++) {
+    const cx = padL + slotW * i + slotW / 2;
+    if (i % labelEvery === 0 && cx - lastX >= 36) {
+      showLabel.add(i);
+      lastX = cx;
+    }
+  }
+  if (bars.length > 0) {
+    const lastIdx = bars.length - 1;
+    const lastCx = padL + slotW * lastIdx + slotW / 2;
+    for (const prev of [...showLabel]) {
+      if (prev !== lastIdx && Math.abs(lastCx - (padL + slotW * prev + slotW / 2)) < 36) {
+        showLabel.delete(prev);
+      }
+    }
+    showLabel.add(lastIdx);
+  }
+  if (selectedIdx >= 0 && selectedIdx < bars.length) {
+    const selCx = padL + slotW * selectedIdx + slotW / 2;
+    for (const prev of [...showLabel]) {
+      if (prev !== selectedIdx && Math.abs(selCx - (padL + slotW * prev + slotW / 2)) < 34) {
+        showLabel.delete(prev);
+      }
+    }
+    showLabel.add(selectedIdx);
+  }
+
   bars.forEach((r, i) => {
     const cx = padL + slotW * i + slotW / 2;
     const x = cx - barW / 2;
@@ -452,16 +470,18 @@ function renderTimeline(body, d) {
     const reused = Math.min(p, Number(r.reused || 0));
     const fresh = p - reused;
     const out = Number(r.output_tokens || 0);
-    const isSel = i === ctxPinned;
+    const isSel = i === selectedIdx;
     const hitPct = p > 0 ? ((reused / p) * 100).toFixed(0) : "0";
-    const stepLbl = ctxTlGran === "turn" ? `T${r.turn}` : `#${r.seq ?? r.step}`;
-    const tip = `${stepLbl} · 提示词 ${fmtTokens(p)}（复用 ${fmtTokens(reused)} / ${hitPct}%，新读 ${fmtTokens(fresh)}） · 输出 ${fmtTokens(out)}`;
+    const stepLbl = isTurn ? `T${r.turn}` : `#${r.seq ?? r.step}`;
+    const tip = isTurn
+      ? `第 ${r.turn} 轮（共 ${r.count} 步：#${r.firstSeq}~#${r.lastSeq}） · 累计提示词 ${fmtTokens(p)}（复用 ${fmtTokens(reused)} / ${hitPct}%，新读 ${fmtTokens(fresh)}） · 输出 ${fmtTokens(out)}`
+      : `${stepLbl}（轮 ${r.turn}） · 提示词 ${fmtTokens(p)}（复用 ${fmtTokens(reused)} / ${hitPct}%，新读 ${fmtTokens(fresh)}） · 输出 ${fmtTokens(out)}`;
+    const clickVal = isTurn ? r.turn : i;
 
     if (isSel) {
       svg += `<rect class="ctx-tl-sel" x="${(cx - slotW / 2 + 1).toFixed(1)}" y="${padT - 4}" width="${Math.max(6, slotW - 2).toFixed(1)}" height="${plotH + 8}" rx="4"/>`;
     }
 
-    const barCls = `ctx-tl-bar${!isSel && bars.length > 1 ? "" : ""}`;
     if (ctxTlMode === "total") {
       const scale = plotH / maxTotal;
       let y = base;
@@ -476,7 +496,7 @@ function renderTimeline(body, d) {
         const h = Math.max(1.5, v * scale);
         y -= h;
         const rad = sIdx === topIdx && barW >= 5 ? Math.min(3, barW / 3) : 0;
-        svg += `<rect class="${barCls}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="${rad}" fill="${color}" data-tl="${i}" opacity="${isSel ? 1 : 0.86}"><title>${esc(tip)}</title></rect>`;
+        svg += `<rect class="ctx-tl-bar" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="${rad}" fill="${color}" ${dataAttr}="${clickVal}" opacity="${isSel ? 1 : 0.85}"><title>${esc(tip)}</title></rect>`;
       });
     } else {
       const delta = deltas[i];
@@ -484,36 +504,74 @@ function renderTimeline(body, d) {
       const h = Math.max(2, Math.abs(delta) * scale);
       const y = delta >= 0 ? midY - h : midY;
       const color = delta >= 0 ? TL_COLORS.up : TL_COLORS.down;
-      svg += `<rect class="${barCls}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="${barW >= 5 ? 2 : 0}" fill="${color}" data-tl="${i}" opacity="${isSel ? 1 : 0.86}"><title>${esc(`${stepLbl} · Δ 提示词 ${delta >= 0 ? "+" : ""}${fmtTokens(delta)}`)}</title></rect>`;
+      svg += `<rect class="ctx-tl-bar" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="${barW >= 5 ? 2 : 0}" fill="${color}" ${dataAttr}="${clickVal}" opacity="${isSel ? 1 : 0.85}"><title>${esc(`${stepLbl} · Δ 提示词 ${delta >= 0 ? "+" : ""}${fmtTokens(delta)}`)}</title></rect>`;
     }
 
-    // 透明点击热区，确保窄柱条也很容易点中
-    svg += `<rect x="${(padL + slotW * i).toFixed(1)}" y="${padT}" width="${slotW.toFixed(1)}" height="${plotH + 20}" fill="transparent" style="cursor:pointer;" data-tl="${i}"><title>${esc(tip)}</title></rect>`;
+    svg += `<rect x="${(padL + slotW * i).toFixed(1)}" y="${padT}" width="${slotW.toFixed(1)}" height="${plotH + 20}" fill="transparent" style="cursor:pointer;" ${dataAttr}="${clickVal}"><title>${esc(tip)}</title></rect>`;
 
-    // 事件旗标：压缩
-    if (compacts.length) {
+    if (!isTurn && compacts.length) {
       const near = compacts.find((c) => Number(c.ts) >= Number(r.ts) - 1 && Number(c.ts) <= Number(r.ts) + 60);
       if (near) {
         svg += `<line x1="${cx.toFixed(1)}" y1="${padT}" x2="${cx.toFixed(1)}" y2="${base}" stroke="#a855f7" stroke-dasharray="3 3" stroke-width="1"/>`;
-        svg += `<text class="ctx-tl-flag-txt" x="${cx.toFixed(1)}" y="${padT - 6}" text-anchor="middle">压缩</text>`;
+        svg += `<text class="ctx-tl-flag-txt" x="${cx.toFixed(1)}" y="${padT - 5}" text-anchor="middle">压缩</text>`;
       }
     }
 
-    if (i % labelEvery === 0 || i === bars.length - 1 || isSel) {
+    if (showLabel.has(i)) {
       svg += `<text class="ctx-tl-label" x="${cx.toFixed(1)}" y="${base + 15}" text-anchor="middle"${isSel ? ' style="fill:var(--st-accent-text);font-weight:700;"' : ""}>${stepLbl}</text>`;
     }
   });
   svg += `</svg>`;
+  return { svg, maxTotal };
+}
 
-  const pinned = bars[ctxPinned] || null;
-  const prevPinned = ctxPinned > 0 ? bars[ctxPinned - 1] : null;
-  const listMaxTotal = maxTotal;
+function renderTimeline(body, d) {
+  const allSteps = (d.requests || []).map((r, idx) => ({ ...r, seq: idx + 1, turn_step: r.step }));
+  const pricing = ctxPricing();
+
+  if (!allSteps.length) {
+    body.innerHTML = `<div class="ctx-inner"><div class="ctx-card"><div class="muted" style="padding:24px;text-align:center;">暂无请求记录，发起对话后此处会显示轮级与步级的上下文演进时间线。</div></div></div>`;
+    return;
+  }
+
+  const allTurns = buildTurnBars(allSteps);
+  if (ctxSelectedTurn == null || !allTurns.some((t) => t.turn === ctxSelectedTurn)) {
+    ctxSelectedTurn = allTurns[allTurns.length - 1].turn;
+  }
+  const selectedTurnIdx = allTurns.findIndex((t) => t.turn === ctxSelectedTurn);
+  const selectedTurnObj = allTurns[selectedTurnIdx];
+  const turnSteps = allSteps.filter((r) => (r.turn ?? 0) === ctxSelectedTurn);
+  if (ctxSelectedStepIdx == null || ctxSelectedStepIdx < 0 || ctxSelectedStepIdx >= turnSteps.length) {
+    ctxSelectedStepIdx = Math.max(0, turnSteps.length - 1);
+  }
+
+  const compacts = (d.other_events || []).filter((e) => e.kind === "compact");
+  const isScroll = ctxTlFit === "scroll" && turnSteps.length > 24;
   const legendHtml = ctxTlMode === "total"
     ? `<span><i class="ctx-dot" style="background:${TL_COLORS.reused};"></i>已复用缓存</span><span><i class="ctx-dot" style="background:${TL_COLORS.fresh};"></i>新读取</span><span><i class="ctx-dot" style="background:${TL_COLORS.out};"></i>模型输出</span>`
     : `<span><i class="ctx-dot" style="background:${TL_COLORS.up};"></i>上下文增加</span><span><i class="ctx-dot" style="background:${TL_COLORS.down};"></i>上下文回落/压缩</span>`;
 
-  // 右下请求清单（与柱状图双向联动，倒序方便看最新）
-  const rowsHtml = bars
+  const { svg: turnSvg } = buildTimelineSvg(allTurns, {
+    isTurn: true,
+    selectedIdx: selectedTurnIdx,
+    chartH: 146,
+    isScroll: false,
+    dataAttr: "data-tl-turn",
+  });
+  const { svg: stepSvg, maxTotal: stepMaxTotal } = buildTimelineSvg(turnSteps, {
+    isTurn: false,
+    selectedIdx: ctxSelectedStepIdx,
+    chartH: 186,
+    isScroll,
+    compacts,
+    dataAttr: "data-tl-step",
+  });
+
+  const pinned = turnSteps[ctxSelectedStepIdx] || null;
+  const prevPinned = ctxSelectedStepIdx > 0 ? turnSteps[ctxSelectedStepIdx - 1] : null;
+  const listMaxTotal = Math.max(1, stepMaxTotal);
+
+  const rowsHtml = turnSteps
     .map((r, i) => ({ r, i }))
     .reverse()
     .map(({ r, i }) => {
@@ -522,11 +580,11 @@ function renderTimeline(body, d) {
       const fresh = p - reused;
       const out = Number(r.output_tokens || 0);
       const hitPct = p > 0 ? Math.round((reused / p) * 100) : 0;
-      const stepLbl = ctxTlGran === "turn" ? `T${r.turn}` : `#${r.seq ?? r.step}`;
+      const stepLbl = `#${r.seq ?? r.step}`;
       const rw = (reused / listMaxTotal) * 100;
       const fw = (fresh / listMaxTotal) * 100;
       const ow = (out / listMaxTotal) * 100;
-      return `<button type="button" class="ctx-step-row${i === ctxPinned ? " is-selected" : ""}" data-tl-row="${i}">
+      return `<button type="button" class="ctx-step-row${i === ctxSelectedStepIdx ? " is-selected" : ""}" data-tl-row="${i}">
         <span class="ctx-step-row__id">${stepLbl}</span>
         <span class="ctx-step-row__bar">
           ${reused > 0 ? `<span style="width:${rw.toFixed(1)}%;background:${TL_COLORS.reused};"></span>` : ""}
@@ -540,51 +598,62 @@ function renderTimeline(body, d) {
     })
     .join("");
 
+  const rangeTag = selectedTurnObj
+    ? (selectedTurnObj.firstSeq === selectedTurnObj.lastSeq
+      ? `#${selectedTurnObj.firstSeq}`
+      : `#${selectedTurnObj.firstSeq} ~ #${selectedTurnObj.lastSeq}`)
+    : "";
+
   body.innerHTML = `<div class="ctx-inner">
     <div class="ctx-toolbar">
-      <div class="ctx-pills">
-        <button data-tl-gran="step" class="${ctxTlGran === "step" ? "is-active" : ""}">步级 Step</button>
-        <button data-tl-gran="turn" class="${ctxTlGran === "turn" ? "is-active" : ""}">轮级 Turn</button>
-      </div>
       <div class="ctx-pills">
         <button data-tl-mode="total" class="${ctxTlMode === "total" ? "is-active" : ""}">累计组成</button>
         <button data-tl-mode="delta" class="${ctxTlMode === "delta" ? "is-active" : ""}">逐次增量</button>
       </div>
-      <div class="ctx-pills">
-        <button data-tl-range="all" class="${ctxTlRange === "all" ? "is-active" : ""}">全部 (${allBars.length})</button>
-        <button data-tl-range="48" class="${ctxTlRange === "48" ? "is-active" : ""}">近 48</button>
-        <button data-tl-range="24" class="${ctxTlRange === "24" ? "is-active" : ""}">近 24</button>
-      </div>
-      ${bars.length > 24 ? `<div class="ctx-pills">
+      ${turnSteps.length > 24 ? `<div class="ctx-pills">
         <button data-tl-fit="fit" class="${ctxTlFit === "fit" ? "is-active" : ""}">适应宽度</button>
         <button data-tl-fit="scroll" class="${ctxTlFit === "scroll" ? "is-active" : ""}">舒展滚动</button>
       </div>` : ""}
+      <span class="muted" style="font-size:12px;margin-left:auto;">共 ${allTurns.length} 轮 · ${allSteps.length} 步</span>
     </div>
 
     <div class="ctx-card">
       <div class="ctx-tl-head">
-        <h4>上下文演进曲线 <span class="muted">共展示 ${bars.length} ${ctxTlGran === "turn" ? "轮" : "步"} · 点击任意柱条切换明细</span></h4>
+        <h4>轮级演进曲线 <span class="muted">共 ${allTurns.length} 轮 · 点击某轮在下方展开该轮全部步骤</span></h4>
         <div class="ctx-tl-legend">${legendHtml}</div>
       </div>
-      <div class="${isScroll ? "ctx-scroll" : ""}">${svg}</div>
+      ${turnSvg}
+    </div>
+
+    <div class="ctx-card">
+      <div class="ctx-tl-head">
+        <h4>第 ${ctxSelectedTurn} 轮 · 步级演进曲线 <span class="muted">共 ${turnSteps.length} 步（${rangeTag}）· 点击柱条切换明细</span></h4>
+        <div class="ctx-tl-legend">${legendHtml}</div>
+      </div>
+      <div class="${isScroll ? "ctx-scroll" : ""}">${stepSvg}</div>
     </div>
 
     <div class="ctx-tl-bottom">
       ${pinned ? pinnedDetail(pinned, pricing, prevPinned) : ""}
       <div class="ctx-card">
-        <h4>请求清单 <span class="muted">提示词 / 输出 · 命中率 · 耗时</span></h4>
+        <h4>第 ${ctxSelectedTurn} 轮请求清单 <span class="muted">提示词 / 输出 · 命中率 · 耗时</span></h4>
         <div class="ctx-step-list" id="ctx-step-list">${rowsHtml}</div>
       </div>
     </div>
   </div>`;
 
-  body.querySelectorAll("[data-tl-gran]").forEach((b) => b.addEventListener("click", () => { ctxTlGran = b.dataset.tlGran; ctxPinned = null; renderCtxTab(); }));
   body.querySelectorAll("[data-tl-mode]").forEach((b) => b.addEventListener("click", () => { ctxTlMode = b.dataset.tlMode; renderCtxTab(); }));
-  body.querySelectorAll("[data-tl-range]").forEach((b) => b.addEventListener("click", () => { ctxTlRange = b.dataset.tlRange; ctxPinned = null; renderCtxTab(); }));
   body.querySelectorAll("[data-tl-fit]").forEach((b) => b.addEventListener("click", () => { ctxTlFit = b.dataset.tlFit; renderCtxTab(); }));
-  const onSelectBar = (idx) => { ctxPinned = idx; renderCtxTab(); };
-  body.querySelectorAll("[data-tl]").forEach((el) => el.addEventListener("click", () => onSelectBar(Number(el.dataset.tl))));
-  body.querySelectorAll("[data-tl-row]").forEach((el) => el.addEventListener("click", () => onSelectBar(Number(el.dataset.tlRow))));
+  body.querySelectorAll("[data-tl-turn]").forEach((el) => el.addEventListener("click", () => {
+    const t = Number(el.dataset.tlTurn);
+    if (t === ctxSelectedTurn) return;
+    ctxSelectedTurn = t;
+    ctxSelectedStepIdx = null;
+    renderCtxTab();
+  }));
+  const onSelectStep = (idx) => { ctxSelectedStepIdx = idx; renderCtxTab(); };
+  body.querySelectorAll("[data-tl-step]").forEach((el) => el.addEventListener("click", () => onSelectStep(Number(el.dataset.tlStep))));
+  body.querySelectorAll("[data-tl-row]").forEach((el) => el.addEventListener("click", () => onSelectStep(Number(el.dataset.tlRow))));
 }
 
 function pinnedDetail(r, pricing, prev) {
@@ -600,7 +669,7 @@ function pinnedDetail(r, pricing, prev) {
     diffHtml = `<span class="ctx-diff ${dp >= 0 ? "ctx-diff--up" : "ctx-diff--down"}">较上步 ${dp >= 0 ? "+" : ""}${fmtTokens(dp)}</span>`;
   }
   const denom = Math.max(1, p + o);
-  const titleLbl = ctxTlGran === "turn" ? `第 ${r.turn} 轮汇总（${r.count || 1} 次请求）` : `步骤 #${r.seq ?? r.step} · 轮 ${r.turn}`;
+  const titleLbl = `步骤 #${r.seq ?? r.step} · 第 ${r.turn} 轮（本轮第 ${r.turn_step ?? r.step} 步）`;
   return `<div class="ctx-card">
     <h4><span>${esc(titleLbl)}</span>${diffHtml}</h4>
     <div class="muted" style="font-size:11.5px;margin:-4px 0 10px;">${esc(r.model || "未知模型")} · ${esc(fmtTimeShort(r.ts))}</div>
