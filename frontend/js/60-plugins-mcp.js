@@ -1,5 +1,5 @@
 // Personal Harness — plugins list, MCP server management
-import { $, appConfirm, appState, esc, invoke, patchState, runRefresh, toast } from "./00-core.js";
+import { $, appConfirm, appState, esc, invoke, patchState, runRefresh, toast, uiIcon } from "./00-core.js";
 import { autoResizePrompt } from "./40-nav-composer.js";
 
   // ---- Plugins (Collapsible Builtin Badge + Descriptions) ----
@@ -8,7 +8,7 @@ import { autoResizePrompt } from "./40-nav-composer.js";
     const open = list.hidden;
     list.hidden = !open;
     $("builtin-tools-toggle").setAttribute("aria-expanded", String(open));
-    $("builtin-tools-chev").textContent = open ? "▾ 点击收起" : "▸ 点击展开";
+    $("builtin-tools-chev").innerHTML = `${uiIcon(open ? "chevronDown" : "chevronRight", "ui-ico--xs")}<span>${open ? "收起" : "展开"}</span>`;
   });
 
   export function renderPlugins() {
@@ -27,21 +27,29 @@ import { autoResizePrompt } from "./40-nav-composer.js";
       const m = p.manifest;
       if (m.enabled && Array.isArray(m.snippets)) snippets.push(...m.snippets);
       const row = document.createElement("div");
-      row.className = "plugin-item";
-      const subTitle = showMetaIds ? ` <span class="muted">(${esc(m.id)} · ${esc(m.version)})</span>` : "";
+      row.className = `plugin-item${m.enabled ? " is-enabled" : ""}`;
+      const subTitle = showMetaIds
+        ? `<span class="plugin-item__ver">${esc(m.id)} · v${esc(m.version)}</span>`
+        : "";
       const deleteBtn = showMetaIds
-        ? `<button class="st-btn st-btn--sm st-btn--danger" data-plugin-del="${esc(m.id)}" data-plugin-name="${esc(m.name)}" type="button">删除</button>`
+        ? `<button class="icon-btn icon-btn--xs plugin-item__del" data-plugin-del="${esc(m.id)}" data-plugin-name="${esc(m.name)}" type="button" title="删除插件">${uiIcon("x", "ui-ico--xs")}</button>`
         : "";
       row.innerHTML = `
-        <div>
-          <div class="plugin-item__title">${esc(m.name)}${subTitle}</div>
-          <div class="plugin-item__meta">${esc(m.description || "")}</div>
+        <div class="plugin-item__body">
+          <div class="plugin-item__head">
+            <span class="plugin-item__dot" aria-hidden="true"></span>
+            <div class="plugin-item__title">${esc(m.name)}</div>
+            ${subTitle}
+          </div>
+          <div class="plugin-item__meta">${esc(m.description || "无描述")}</div>
         </div>
-        <label class="toggle-row">
-          <input type="checkbox" ${m.enabled ? "checked" : ""}>
-          <span>${m.enabled ? "已启用" : "未启用"}</span>
-        </label>
-        ${deleteBtn}`;
+        <div class="plugin-item__ops">
+          ${deleteBtn}
+          <label class="ui-switch" title="${m.enabled ? "点击停用" : "点击启用"}">
+            <input type="checkbox" ${m.enabled ? "checked" : ""}>
+            <span class="ui-switch__track"></span>
+          </label>
+        </div>`;
       row.querySelector("input").addEventListener("change", async (e) => {
         patchState({ plugins: await invoke("set_plugin_enabled", { id: m.id, enabled: e.target.checked }) });
         renderPlugins();
@@ -115,32 +123,38 @@ import { autoResizePrompt } from "./40-nav-composer.js";
     }
     servers.forEach((s) => {
       const row = document.createElement("div");
-      row.className = "plugin-item";
+      row.className = `plugin-item mcp-item${s.connected ? " is-enabled" : ""}${s.last_error ? " has-error" : ""}`;
       const status = s.connected
-        ? `<span style="color:#2e7d32;">● 已连接</span>`
-        : `<span class="muted">○ 未连接</span>`;
-      const meta = [
-        esc(s.kind || ""),
-        s.kind === "http" ? esc(s.url || "") : esc(`${s.command || ""} ${(s.args || []).join(" ")}`.trim()),
-        s.tool_count ? `${s.tool_count} 个工具` : "无工具",
-        s.instructions ? `含 instructions` : "",
-        Object.keys(s.env || {}).length ? `env: ${Object.keys(s.env).join(", ")}` : "",
-      ].filter(Boolean).join(" · ");
-      const toolNames = (s.tool_names || []).slice(0, 12).join(", ");
-      const toolsLine = toolNames ? `<div class="plugin-item__meta muted">${esc(toolNames)}${(s.tool_names || []).length > 12 ? " …" : ""}</div>` : "";
-      const errLine = s.last_error ? `<div class="plugin-item__meta" style="color:#c62828;">${esc(s.last_error)}</div>` : "";
+        ? `<span class="mcp-status is-on">已连接</span>`
+        : `<span class="mcp-status">未连接</span>`;
+      const endpoint = s.kind === "http" ? (s.url || "") : `${s.command || ""} ${(s.args || []).join(" ")}`.trim();
+      const pills = [
+        `<span class="mcp-pill">${esc((s.kind || "stdio").toUpperCase())}</span>`,
+        `<span class="mcp-pill">${s.tool_count || 0} 工具</span>`,
+        s.instructions ? `<span class="mcp-pill">含指令</span>` : "",
+        Object.keys(s.env || {}).length ? `<span class="mcp-pill">env: ${Object.keys(s.env).length}</span>` : "",
+      ].filter(Boolean).join("");
+      const toolNames = (s.tool_names || []).slice(0, 10).map((t) => `<code class="mcp-tool-tag">${esc(t)}</code>`).join("");
+      const toolsLine = toolNames ? `<div class="mcp-tool-tags">${toolNames}${(s.tool_names || []).length > 10 ? `<span class="muted">+${(s.tool_names || []).length - 10}</span>` : ""}</div>` : "";
+      const errLine = s.last_error ? `<div class="mcp-err-bar">${esc(s.last_error)}</div>` : "";
       row.innerHTML = `
-        <div style="min-width:0;flex:1;">
-          <div class="plugin-item__title">${esc(s.name || s.id)} <span class="muted">(${esc(s.id)})</span> ${status}</div>
-          <div class="plugin-item__meta">${meta}</div>
+        <div class="plugin-item__body">
+          <div class="plugin-item__head">
+            <span class="plugin-item__dot" aria-hidden="true"></span>
+            <div class="plugin-item__title">${esc(s.name || s.id)}</div>
+            <span class="plugin-item__ver">${esc(s.id)}</span>
+            ${status}
+          </div>
+          <div class="plugin-item__meta mcp-endpoint">${esc(endpoint || "-")}</div>
+          <div class="mcp-pill-row">${pills}</div>
           ${toolsLine}${errLine}
         </div>
-        <div class="row-gap">
-          <button class="st-btn st-btn--sm" data-mcp-refresh="${esc(s.id)}" type="button">重连</button>
-          <button class="st-btn st-btn--sm" data-mcp-remove="${esc(s.id)}" type="button">删除</button>
-          <label class="toggle-row">
+        <div class="plugin-item__ops">
+          <button class="st-btn st-btn--xs" data-mcp-refresh="${esc(s.id)}" type="button">重连</button>
+          <button class="icon-btn icon-btn--xs plugin-item__del" data-mcp-remove="${esc(s.id)}" type="button" title="删除服务器">${uiIcon("x", "ui-ico--xs")}</button>
+          <label class="ui-switch" title="${s.enabled ? "点击停用" : "点击启用"}">
             <input type="checkbox" ${s.enabled ? "checked" : ""} data-mcp-toggle="${esc(s.id)}">
-            <span>${s.enabled ? "已启用" : "未启用"}</span>
+            <span class="ui-switch__track"></span>
           </label>
         </div>`;
       list.append(row);

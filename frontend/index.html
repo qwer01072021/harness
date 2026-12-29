@@ -23,7 +23,7 @@
   <aside class="st-sidebar" id="st-sidebar">
     <div class="sb-top">
       <div class="st-brand">
-        <span class="st-brand__logo" aria-hidden="true"><span></span><span></span></span>
+        <span class="st-brand__logo" aria-hidden="true"><img src="favicon.svg" alt="" width="22" height="22"></span>
         <span class="st-brand__name">Personal</span>
         <span class="st-brand__tag">Harness</span>
       </div>
@@ -42,7 +42,7 @@
 
     <div class="sb-actions">
       <button class="new-chat-pill" id="new-chat-btn" type="button">
-        <span class="new-chat-pill__plus">+</span>
+        <span class="new-chat-pill__plus" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>
         <span>新聊天</span>
       </button>
     </div>
@@ -233,8 +233,8 @@
             <div class="chat-scroll" id="chat-scroll">
               <div class="chat-thread" id="chat-thread">
                 <div class="empty-state" id="empty-state">
-                  <div class="welcome-mark">
-                    <span></span><span></span>
+                  <div class="welcome-mark" aria-hidden="true">
+                    <img src="favicon.svg" alt="" width="54" height="54">
                   </div>
                   <h2>你好，今天想推进什么？</h2>
                   <p class="welcome-sub">在本地工作区安心编写代码、审阅文件或自动测试网页，所有对话与运行数据保留在你的电脑上。</p>
@@ -381,7 +381,7 @@
                     <span class="quote-banner__tag">引用回复</span>
                     <span class="quote-banner__text" id="quote-banner-text"></span>
                   </div>
-                  <button class="icon-btn icon-btn--xs" id="quote-clear-btn" type="button" title="取消引用">×</button>
+                  <button class="icon-btn icon-btn--xs" id="quote-clear-btn" type="button" title="取消引用"><svg class="ui-ico ui-ico--xs" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
                 </div>
                 <div class="approval-dock" id="approval-dock" hidden></div>
                 <div class="staging-dock" id="staging-dock" hidden></div>
@@ -389,7 +389,7 @@
                   <div class="attachments-row" id="attachments-row" hidden></div>
                   <textarea id="prompt-input" rows="1" placeholder="输入指令或问题（/ 呼出命令，Ctrl+Shift+A 添加文件，Enter 发送）…"></textarea>
                   <div class="composer-bar">
-                    <button class="composer-plus-btn" id="plus-btn" type="button" title="添加文件、文件夹或命令">+</button>
+                    <button class="composer-plus-btn" id="plus-btn" type="button" title="添加文件、文件夹或命令"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
                     <button class="composer-model-btn" id="composer-model-btn" type="button" title="切换本地或云端模型">
                       <span class="composer-model-btn__icon" id="composer-model-icon">
                         <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6">
@@ -397,21 +397,21 @@
                         </svg>
                       </span>
                       <span class="composer-model-btn__label" id="composer-model-label">未选择模型</span>
-                      <span class="chev">⌄</span>
+                      <span class="chev" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
                     </button>
                     <button class="composer-chip-btn" id="effort-btn" type="button" title="调整模型思考强度">
                       <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6">
                         <path d="M10 3a4.5 4.5 0 0 0-2.8 8c.5.5.8 1.1.8 1.8V14h4v-1.2c0-.7.3-1.3.8-1.8A4.5 4.5 0 0 0 10 3z"/><path d="M8.5 16.5h3"/>
                       </svg>
                       <span id="effort-label">高</span>
-                      <span class="chev">⌄</span>
+                      <span class="chev" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
                     </button>
                     <button class="composer-chip-btn" id="perm-btn" type="button" title="切换工作权限级别">
                       <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6">
                         <path d="M11 2.5 4.5 11h5l-1 6.5L15.5 9h-5l.5-6.5z"/>
                       </svg>
                       <span id="perm-label">默认</span>
-                      <span class="chev">⌄</span>
+                      <span class="chev" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
                     </button>
                     <span class="st-spacer"></span>
                     <button class="composer-send-btn" id="send-btn" type="submit" title="发送 (Enter)">
@@ -475,7 +475,7 @@
                 <button class="st-btn st-btn--xs" id="preview-mode-btn" type="button" hidden>源码</button>
                 <button class="st-btn st-btn--xs" id="preview-ext-btn" type="button" hidden>打开</button>
                 <button class="st-btn st-btn--xs" id="preview-reveal-btn" type="button" hidden>定位</button>
-                <button class="icon-btn icon-btn--xs" id="preview-drawer-close" type="button" title="关闭右侧面板">×</button>
+                <button class="icon-btn icon-btn--xs" id="preview-drawer-close" type="button" title="关闭右侧面板"><svg class="ui-ico ui-ico--xs" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
               </div>
             </div>
 
@@ -566,49 +566,49 @@
       <!-- 2. Local Models & Config -->
       <section class="view" id="view-models">
         <div class="stack-container">
-          <div class="panel-card">
-            <div class="panel-head">
-              <div>
-                <h3>本地模型配置</h3>
-                <p class="muted" id="cfg-path-note">仅在点击“保存配置”或编辑 JSON 保存时写入（自动生成 .bak 备份），启动与切换均保持只读。</p>
-              </div>
-              <button class="icon-btn" data-close-view="chat" type="button" title="返回对话">✕</button>
+          <div class="view-page-head">
+            <div>
+              <div class="view-page-head__title">本地模型与配置</div>
+              <p class="view-page-head__sub" id="cfg-path-note">仅在点击“保存配置”或编辑 JSON 保存时写入（自动生成 .bak 备份），启动与切换均保持只读。</p>
             </div>
-
-            <div class="row-gap" style="margin-bottom:10px;flex-wrap:wrap;">
-              <select class="st-input st-input--inline" id="profile-select" style="flex:1;min-width:240px;"></select>
+            <div class="row-gap">
               <button class="st-btn st-btn--sm" id="cfg-refresh-btn" type="button">重新扫描</button>
-              <button class="st-btn st-btn--sm" id="cfg-open-file-top-btn" type="button">打开设置文件</button>
               <button class="st-btn st-btn--sm" id="cfg-toggle-json-btn" type="button">编辑 JSON</button>
               <button class="st-btn st-btn--sm st-btn--primary" id="cfg-save-btn" type="button">保存配置</button>
+              <button class="icon-btn" data-close-view="chat" type="button" title="返回对话"><svg class="ui-ico ui-ico--md" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
             </div>
+          </div>
 
-            <div class="cfg-search-bar" style="margin-bottom:14px;">
-              <input class="st-input" id="cfg-param-search" type="search" placeholder="筛选参数名称、命令行标志或说明（如 kv、显存、采样、MTP、STRATA_、超时）…">
+          <div class="cfg-toolbar-card">
+            <div class="cfg-toolbar-row">
+              <select class="st-input st-input--inline" id="profile-select" style="flex:1.25;min-width:220px;"></select>
+              <input class="st-input" id="cfg-param-search" type="search" style="flex:1;min-width:200px;" placeholder="筛选参数、标志或说明（kv / 显存 / MTP / STRATA_）…">
+              <button class="st-btn st-btn--sm" id="cfg-open-file-top-btn" type="button">打开源文件</button>
             </div>
+            <div class="engine-mode-banner" id="cfg-engine-banner">
+              <span>当前引擎：<strong id="cfg-engine-label">Strata</strong> <em class="mode-tag mode-tag--mtp" id="cfg-engine-tag">原生 Strata</em></span>
+              <span class="muted" id="cfg-engine-hint">下方参数表单已自动匹配当前配置文件所属引擎。</span>
+            </div>
+          </div>
 
-            <!-- In-App Raw JSON Editor Drawer -->
-            <div class="cfg-json-box" id="cfg-json-box" hidden>
-              <div class="cfg-json-box__head">
-                <div>
-                  <strong>配置文件原文（可直接在此修改或用外部编辑器打开）</strong>
-                  <span class="muted" id="cfg-json-status" style="margin-left:8px;"></span>
-                </div>
-                <div class="row-gap">
-                  <button class="st-btn st-btn--xs" id="cfg-json-reload-btn" type="button">从磁盘重载</button>
-                  <button class="st-btn st-btn--xs" id="cfg-json-format-btn" type="button">格式化</button>
-                  <button class="st-btn st-btn--xs st-btn--primary" id="cfg-json-save-btn" type="button">保存 JSON</button>
-                  <button class="st-btn st-btn--xs" id="cfg-json-close-btn" type="button">收起</button>
-                </div>
+          <!-- In-App Raw JSON Editor Drawer -->
+          <div class="cfg-json-box" id="cfg-json-box" hidden>
+            <div class="cfg-json-box__head">
+              <div>
+                <strong>配置文件原文（可直接在此修改或用外部编辑器打开）</strong>
+                <span class="muted" id="cfg-json-status" style="margin-left:8px;"></span>
               </div>
-              <textarea class="cfg-json-textarea" id="cfg-json-textarea" spellcheck="false"></textarea>
-            </div>
-
-            <div id="cfg-form" class="cfg-groups">
-              <div class="engine-mode-banner" id="cfg-engine-banner">
-                <span>当前引擎：<strong id="cfg-engine-label">Strata</strong> <em class="mode-tag mode-tag--mtp" id="cfg-engine-tag">原生 Strata</em></span>
-                <span class="muted" id="cfg-engine-hint">下方参数表单已自动匹配当前配置文件所属引擎。</span>
+              <div class="row-gap">
+                <button class="st-btn st-btn--xs" id="cfg-json-reload-btn" type="button">从磁盘重载</button>
+                <button class="st-btn st-btn--xs" id="cfg-json-format-btn" type="button">格式化</button>
+                <button class="st-btn st-btn--xs st-btn--primary" id="cfg-json-save-btn" type="button">保存 JSON</button>
+                <button class="st-btn st-btn--xs" id="cfg-json-close-btn" type="button">收起</button>
               </div>
+            </div>
+            <textarea class="cfg-json-textarea" id="cfg-json-textarea" spellcheck="false"></textarea>
+          </div>
+
+          <div id="cfg-form" class="cfg-groups">
               <!-- Group 1: Context, VRAM & Expert Cache -->
               <details class="cfg-group" open>
                 <summary class="cfg-group__summary">
@@ -1158,138 +1158,164 @@
                   </div>
                 </div>
               </details>
-            </div>
           </div>
 
-          <!-- Settings File Card -->
-          <div class="panel-card cfg-file-card">
-            <div class="setting-row" style="padding:0;border:none;">
-              <div class="setting-row__info">
-                <div class="setting-row__title">设置文件</div>
-                <div class="setting-row__hint">你在文件中所做的更改将在下次启动模型时生效（支持用系统编辑器或上方“编辑 JSON”直接修改）。</div>
+          <!-- Settings File & Extra Panels -->
+          <div class="cfg-bottom-grid">
+            <div class="cfg-mini-card cfg-file-card">
+              <div class="cfg-mini-card__head">
+                <strong>设置文件</strong>
+                <span class="muted">下次启动模型时生效</span>
               </div>
-              <div class="setting-row__ctrl row-gap">
-                <button class="st-btn st-btn--sm" id="cfg-reveal-file-btn" type="button">所在目录</button>
-                <button class="st-btn st-btn--sm" id="cfg-inline-json-btn" type="button">软件内修改</button>
-                <button class="st-btn st-btn--sm cfg-pill-open-btn" id="cfg-open-file-btn" type="button">打开设置文件</button>
+              <div class="row-gap" style="flex-wrap:wrap;margin-top:8px;">
+                <button class="st-btn st-btn--xs" id="cfg-reveal-file-btn" type="button">所在目录</button>
+                <button class="st-btn st-btn--xs" id="cfg-inline-json-btn" type="button">软件内修改</button>
+                <button class="st-btn st-btn--xs cfg-pill-open-btn" id="cfg-open-file-btn" type="button">打开设置文件</button>
               </div>
             </div>
-          </div>
 
-          <div class="panel-card">
-            <div class="panel-head">
-              <div>
-                <h3>系统提示词与自定义规则</h3>
-                <p class="muted">内置工作流指令；可在下方补充个人规则，立即生效。</p>
-              </div>
-              <button class="st-btn st-btn--sm st-btn--primary" id="prompt-save-btn" type="button">保存规则</button>
-            </div>
-            <details class="prompt-builtin-box" open>
-              <summary>查看 / 编辑内置系统提示词</summary>
-              <textarea class="st-input prompt-builtin-edit" id="builtin-prompt-input" rows="14" spellcheck="false" placeholder="内置系统提示词…"></textarea>
-              <div class="prompt-builtin-actions">
-                <button class="st-btn st-btn--sm" id="builtin-prompt-reset-btn" type="button">恢复默认</button>
-                <span class="muted">修改后点右上角“保存规则”生效；保存内容与默认一致时自动恢复默认。</span>
+            <details class="cfg-group cfg-mini-accordion">
+              <summary class="cfg-group__summary">
+                <span>模型后端连接信息</span>
+                <span class="muted">端点 / 端口 / 运行时详情</span>
+              </summary>
+              <div class="cfg-group__body">
+                <dl class="kv-list" id="api-info-list"></dl>
               </div>
             </details>
-            <label class="form-field" style="margin-top:10px;">
-              <span>自定义附加规则（可选）</span>
-              <textarea class="st-input" id="custom-prompt-input" rows="4" placeholder="例如：始终使用简体中文回答、代码优先清晰模块化、修改网页后自动检查布局与报错…"></textarea>
-            </label>
           </div>
 
-          <div class="panel-card">
-            <h3>模型后端连接信息</h3>
-            <dl class="kv-list" id="api-info-list"></dl>
-          </div>
+          <details class="cfg-group">
+            <summary class="cfg-group__summary">
+              <span>系统提示词与自定义规则</span>
+              <span class="muted">内置指令与个人附加规则（立即生效）</span>
+            </summary>
+            <div class="cfg-group__body">
+              <div class="row-gap" style="justify-content:flex-end;margin-bottom:10px;">
+                <button class="st-btn st-btn--sm st-btn--primary" id="prompt-save-btn" type="button">保存规则</button>
+              </div>
+              <details class="prompt-builtin-box">
+                <summary>查看 / 编辑内置系统提示词</summary>
+                <textarea class="st-input prompt-builtin-edit" id="builtin-prompt-input" rows="12" spellcheck="false" placeholder="内置系统提示词…"></textarea>
+                <div class="prompt-builtin-actions">
+                  <button class="st-btn st-btn--sm" id="builtin-prompt-reset-btn" type="button">恢复默认</button>
+                  <span class="muted">修改后点右上角“保存规则”生效；保存内容与默认一致时自动恢复默认。</span>
+                </div>
+              </details>
+              <label class="form-field" style="margin-top:12px;">
+                <span>自定义附加规则（可选）</span>
+                <textarea class="st-input" id="custom-prompt-input" rows="3" placeholder="例如：始终使用简体中文回答、代码优先清晰模块化、修改网页后自动检查布局与报错…"></textarea>
+              </label>
+            </div>
+          </details>
         </div>
       </section>
 
       <!-- 3. Plugin & Tool Center -->
       <section class="view" id="view-plugins">
         <div class="stack-container">
-          <div class="panel-card">
-            <div class="panel-head">
-              <div>
-                <h3>扩展插件与工具能力</h3>
-                <p class="muted" id="plugins-dir-note">-</p>
-              </div>
-              <div class="row-gap">
-                <button class="st-btn st-btn--sm" id="plugin-import-btn" type="button">导入 .zip 插件</button>
-                <button class="st-btn st-btn--sm" id="plugin-refresh-btn" type="button">刷新</button>
-                <button class="icon-btn" data-close-view="chat" type="button" title="返回对话">✕</button>
-              </div>
+          <div class="view-page-head">
+            <div>
+              <div class="view-page-head__title">插件与工具集</div>
+              <p class="view-page-head__sub" id="plugins-dir-note">-</p>
             </div>
-            <div class="builtin-collapse-bar">
-              <button class="builtin-badge-btn" id="builtin-tools-toggle" type="button" aria-expanded="false">
-                <span class="row-gap-xs" style="gap:6px;"><svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.439 7.85c-.049.322.059.648.289.878l1.568 1.568c.47.47.706 1.087.706 1.704s-.235 1.233-.706 1.704l-1.611 1.611a.98.98 0 0 1-.837.276c-.47-.07-.802-.48-.968-.925a2.501 2.501 0 1 0-3.214 3.214c.446.166.855.497.925.968a.979.979 0 0 1-.276.837l-1.61 1.61a2.404 2.404 0 0 1-1.705.707 2.402 2.402 0 0 1-1.704-.706l-1.568-1.568a1.026 1.026 0 0 0-.877-.29c-.493.074-.84.504-1.02.968a2.5 2.5 0 1 1-3.237-3.237c.464-.18.894-.527.967-1.02a1.026 1.026 0 0 0-.289-.877l-1.568-1.568A2.402 2.402 0 0 1 1.998 12c0-.617.236-1.234.706-1.704L4.23 8.77c.24-.24.581-.353.917-.303.515.077.877.528 1.073 1.01a2.5 2.5 0 1 0 3.259-3.259c-.482-.196-.933-.558-1.01-1.073-.05-.336.062-.676.303-.917l1.525-1.525A2.402 2.402 0 0 1 12 1.998c.617 0 1.234.236 1.704.706l1.568 1.568c.23.23.556.338.877.29.493-.074.84-.504 1.02-.968a2.5 2.5 0 1 1 3.237 3.237c-.464.18-.894.527-.967 1.02Z"/></svg><span>内置工具能力</span></span>
-                <span class="sb-badge" id="builtin-tools-badge">0 / 0</span>
-                <span class="builtin-badge-btn__chev" id="builtin-tools-chev">▸ 点击展开</span>
-              </button>
-            </div>
-            <div class="plugin-list" id="builtin-plugin-list" hidden style="margin-top:10px;"></div>
-            <div class="plugin-list" id="custom-plugin-list" style="margin-top:12px;"></div>
-          </div>
-
-          <div class="panel-card">
-            <h3>新建本地工具插件</h3>
-            <div class="form-grid">
-              <label class="form-field"><span>插件标识 (ID)</span>
-                <input class="st-input" id="new-plugin-id" type="text" placeholder="例如 my-helper">
-              </label>
-              <label class="form-field"><span>显示名称</span>
-                <input class="st-input" id="new-plugin-name" type="text" placeholder="例如 我的工具插件">
-              </label>
-              <label class="form-field form-field--wide"><span>功能说明</span>
-                <input class="st-input" id="new-plugin-desc" type="text" placeholder="简述该插件能帮助助手完成什么工作">
-              </label>
-            </div>
-            <div style="margin-top:12px;">
-              <button class="st-btn st-btn--sm st-btn--primary" id="plugin-create-btn" type="button">生成插件目录</button>
+            <div class="row-gap">
+              <button class="st-btn st-btn--sm" id="plugin-import-btn" type="button">导入 .zip 插件</button>
+              <button class="st-btn st-btn--sm" id="plugin-refresh-btn" type="button">刷新</button>
+              <button class="icon-btn" data-close-view="chat" type="button" title="返回对话"><svg class="ui-ico ui-ico--md" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
             </div>
           </div>
 
-          <div class="panel-card">
-            <div class="panel-head">
-              <div>
-                <h3>MCP 服务器（工具扩展）</h3>
-                <p class="muted">连接 Model Context Protocol 服务器，其工具将以 mcp__&lt;服务器&gt;__&lt;工具&gt; 形式提供给助手；服务器的 instructions 会自动注入系统上下文。</p>
-              </div>
+          <section class="ui-section">
+            <div class="ui-section__head">
               <div class="row-gap">
-                <span class="sb-badge" id="mcp-count-badge">0</span>
-                <button class="st-btn st-btn--sm" id="mcp-refresh-all-btn" type="button">全部重连</button>
+                <h3 class="ui-section__title">扩展与内置工具</h3>
+                <button class="builtin-badge-btn" id="builtin-tools-toggle" type="button" aria-expanded="false">
+                  <span class="row-gap-xs" style="gap:5px;"><svg class="ui-ico ui-ico--xs" viewBox="0 0 24 24" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19.439 7.85c-.049.322.059.648.289.878l1.568 1.568c.47.47.706 1.087.706 1.704s-.235 1.233-.706 1.704l-1.611 1.611a.98.98 0 0 1-.837.276c-.47-.07-.802-.48-.968-.925a2.501 2.501 0 1 0-3.214 3.214c.446.166.855.497.925.968a.979.979 0 0 1-.276.837l-1.61 1.61a2.404 2.404 0 0 1-1.705.707 2.402 2.402 0 0 1-1.704-.706l-1.568-1.568a1.026 1.026 0 0 0-.877-.29c-.493.074-.84.504-1.02.968a2.5 2.5 0 1 1-3.237-3.237c.464-.18.894-.527.967-1.02a1.026 1.026 0 0 0-.289-.877l-1.568-1.568A2.402 2.402 0 0 1 1.998 12c0-.617.236-1.234.706-1.704L4.23 8.77c.24-.24.581-.353.917-.303.515.077.877.528 1.073 1.01a2.5 2.5 0 1 0 3.259-3.259c-.482-.196-.933-.558-1.01-1.073-.05-.336.062-.676.303-.917l1.525-1.525A2.402 2.402 0 0 1 12 1.998c.617 0 1.234.236 1.704.706l1.568 1.568c.23.23.556.338.877.29.493-.074.84-.504 1.02-.968a2.5 2.5 0 1 1 3.237 3.237c-.464.18-.894.527-.967 1.02Z"/></svg><span>内置套件</span></span>
+                  <span class="sb-badge" id="builtin-tools-badge">0 / 0</span>
+                  <span class="builtin-badge-btn__chev" id="builtin-tools-chev"><svg class="ui-ico ui-ico--xs" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg><span>展开</span></span>
+                </button>
               </div>
             </div>
-            <div class="plugin-list" id="mcp-server-list" style="margin-top:8px;"></div>
-            <div class="form-grid" style="margin-top:14px;">
-              <label class="form-field"><span>服务器标识 (ID)</span>
-                <input class="st-input" id="mcp-new-id" type="text" placeholder="例如 filesystem">
-              </label>
-              <label class="form-field"><span>显示名称</span>
-                <input class="st-input" id="mcp-new-name" type="text" placeholder="例如 文件系统 MCP">
-              </label>
-              <label class="form-field"><span>类型</span>
-                <select class="st-input" id="mcp-new-kind">
-                  <option value="stdio">stdio（本地命令）</option>
-                  <option value="http">http（Streamable HTTP URL）</option>
-                </select>
-              </label>
-              <label class="form-field" id="mcp-field-command"><span>启动命令</span>
-                <input class="st-input" id="mcp-new-command" type="text" placeholder="例如 npx / python / node">
-              </label>
-              <label class="form-field" id="mcp-field-url" hidden><span>URL</span>
-                <input class="st-input" id="mcp-new-url" type="text" placeholder="例如 http://127.0.0.1:8787/mcp">
-              </label>
-              <label class="form-field form-field--wide"><span>命令参数（空格分隔）</span>
-                <input class="st-input" id="mcp-new-args" type="text" placeholder="例如 -y @modelcontextprotocol/server-filesystem E:\AI-work">
-              </label>
-              <label class="form-field form-field--wide"><span>环境变量（可选，每行一条 KEY=VALUE）</span>
-                <textarea class="st-input" id="mcp-new-env" rows="2" placeholder="例如 MEMORY_FILE_PATH=C:\Users\you\.strata\memory\memory.jsonl"></textarea>
-              </label>
+            <div class="plugin-list plugin-list--grid" id="builtin-plugin-list" hidden style="margin-bottom:14px;"></div>
+            <div class="plugin-list plugin-list--grid" id="custom-plugin-list"></div>
+          </section>
+
+          <section class="ui-section">
+            <div class="ui-section__head">
+              <div>
+                <div class="row-gap">
+                  <h3 class="ui-section__title">MCP 服务器</h3>
+                  <span class="sb-badge" id="mcp-count-badge">0</span>
+                </div>
+                <p class="muted" style="margin-top:3px;">连接 Model Context Protocol 服务，工具将以 mcp__&lt;服务&gt;__&lt;工具&gt; 注入。</p>
+              </div>
+              <button class="st-btn st-btn--sm" id="mcp-refresh-all-btn" type="button">全部重连</button>
             </div>
-            <div style="margin-top:12px;">
-              <button class="st-btn st-btn--sm st-btn--primary" id="mcp-add-btn" type="button">添加并连接</button>
-            </div>
+            <div class="plugin-list" id="mcp-server-list"></div>
+          </section>
+
+          <div class="cfg-bottom-grid">
+            <details class="cfg-group">
+              <summary class="cfg-group__summary">
+                <span>+ 新建本地工具插件</span>
+                <span class="muted">生成插件模板目录</span>
+              </summary>
+              <div class="cfg-group__body">
+                <div class="form-grid">
+                  <label class="form-field"><span>插件标识 (ID)</span>
+                    <input class="st-input" id="new-plugin-id" type="text" placeholder="例如 my-helper">
+                  </label>
+                  <label class="form-field"><span>显示名称</span>
+                    <input class="st-input" id="new-plugin-name" type="text" placeholder="例如 我的工具插件">
+                  </label>
+                  <label class="form-field form-field--wide"><span>功能说明</span>
+                    <input class="st-input" id="new-plugin-desc" type="text" placeholder="简述该插件能帮助助手完成什么工作">
+                  </label>
+                </div>
+                <div style="margin-top:12px;">
+                  <button class="st-btn st-btn--sm st-btn--primary" id="plugin-create-btn" type="button">生成插件目录</button>
+                </div>
+              </div>
+            </details>
+
+            <details class="cfg-group">
+              <summary class="cfg-group__summary">
+                <span>+ 添加 MCP 服务器</span>
+                <span class="muted">stdio / Streamable HTTP</span>
+              </summary>
+              <div class="cfg-group__body">
+                <div class="form-grid">
+                  <label class="form-field"><span>服务器标识 (ID)</span>
+                    <input class="st-input" id="mcp-new-id" type="text" placeholder="例如 filesystem">
+                  </label>
+                  <label class="form-field"><span>显示名称</span>
+                    <input class="st-input" id="mcp-new-name" type="text" placeholder="例如 文件系统 MCP">
+                  </label>
+                  <label class="form-field"><span>类型</span>
+                    <select class="st-input" id="mcp-new-kind">
+                      <option value="stdio">stdio（本地命令）</option>
+                      <option value="http">http（Streamable HTTP URL）</option>
+                    </select>
+                  </label>
+                  <label class="form-field" id="mcp-field-command"><span>启动命令</span>
+                    <input class="st-input" id="mcp-new-command" type="text" placeholder="例如 npx / python / node">
+                  </label>
+                  <label class="form-field" id="mcp-field-url" hidden><span>URL</span>
+                    <input class="st-input" id="mcp-new-url" type="text" placeholder="例如 http://127.0.0.1:8787/mcp">
+                  </label>
+                  <label class="form-field form-field--wide"><span>命令参数（空格分隔）</span>
+                    <input class="st-input" id="mcp-new-args" type="text" placeholder="例如 -y @modelcontextprotocol/server-filesystem E:\AI-work">
+                  </label>
+                  <label class="form-field form-field--wide"><span>环境变量（可选，每行一条 KEY=VALUE）</span>
+                    <textarea class="st-input" id="mcp-new-env" rows="2" placeholder="例如 MEMORY_FILE_PATH=C:\Users\you\.strata\memory\memory.jsonl"></textarea>
+                  </label>
+                </div>
+                <div style="margin-top:12px;">
+                  <button class="st-btn st-btn--sm st-btn--primary" id="mcp-add-btn" type="button">添加并连接</button>
+                </div>
+              </div>
+            </details>
           </div>
         </div>
       </section>
@@ -1333,7 +1359,7 @@
                 <h3 id="ws-preview-title" style="margin:0;">文件预览</h3>
                 <p class="muted" id="ws-preview-path">-</p>
               </div>
-              <button class="icon-btn" id="ws-preview-close" type="button" title="关闭文件预览">✕</button>
+              <button class="icon-btn" id="ws-preview-close" type="button" title="关闭文件预览"><svg class="ui-ico ui-ico--md" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
             </div>
             <div id="ws-preview-body"></div>
           </div>
@@ -1351,7 +1377,7 @@
             <div class="row-gap">
               <button class="st-btn st-btn--sm" id="mon-toggle-logs-btn" type="button">查看引擎日志</button>
               <button class="st-btn st-btn--sm" id="mon-refresh-btn" type="button">刷新</button>
-              <button class="icon-btn" data-close-view="chat" type="button" title="返回对话">✕</button>
+              <button class="icon-btn" data-close-view="chat" type="button" title="返回对话"><svg class="ui-ico ui-ico--md" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
             </div>
           </div>
 
@@ -1453,7 +1479,7 @@
           <div class="ctx-modal__panel">
             <header>
               <strong>上下文</strong>
-              <button type="button" data-ctx-close aria-label="关闭">×</button>
+              <button type="button" data-ctx-close aria-label="关闭"><svg class="ui-ico ui-ico--xs" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
             </header>
             <div id="ctx-cmd-body"></div>
             <footer>
@@ -1473,7 +1499,7 @@
             <div class="row-gap">
               <button class="st-btn st-btn--sm" id="srv-pause-btn" type="button">暂停服务</button>
               <button class="st-btn st-btn--sm st-btn--primary" id="srv-connect-btn" type="button">连接应用</button>
-              <button class="icon-btn" data-close-view="chat" type="button" title="返回对话">✕</button>
+              <button class="icon-btn" data-close-view="chat" type="button" title="返回对话"><svg class="ui-ico ui-ico--md" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
             </div>
           </div>
 
@@ -1555,7 +1581,7 @@
   <div class="panel-card" style="width:min(680px,92vw);max-height:85vh;overflow-y:auto;">
     <div class="panel-head">
       <h3 style="margin:0;">将 API 服务连接到其他应用</h3>
-      <button class="icon-btn" id="connect-app-close" type="button">✕</button>
+      <button class="icon-btn" id="connect-app-close" type="button" title="关闭"><svg class="ui-ico ui-ico--md" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     </div>
     <ol style="font-size:13px;line-height:1.8;padding-left:20px;margin:0 0 12px;">
       <li>在外部客户端或自写脚本中选择 OpenAI 兼容接口。</li>
@@ -1574,7 +1600,7 @@
   <div class="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
     <div class="settings-modal__head">
       <h2 id="settings-modal-title">设置</h2>
-      <button class="icon-btn" id="settings-close-btn" type="button" title="关闭设置 (Esc)">✕</button>
+      <button class="icon-btn" id="settings-close-btn" type="button" title="关闭设置 (Esc)"><svg class="ui-ico ui-ico--md" viewBox="0 0 24 24" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     </div>
     <div class="settings-layout">
       <nav class="settings-nav" role="tablist" aria-label="设置分类">
@@ -1785,7 +1811,7 @@
                 <div class="setting-row__ctrl bg-ctrl">
                   <div class="bg-preview" id="bg-preview" hidden>
                     <img id="bg-preview-img" alt="背景预览">
-                    <button class="bg-preview__clear" id="bg-clear-btn" type="button" title="清除背景">✕</button>
+                    <button class="bg-preview__clear" id="bg-clear-btn" type="button" title="清除背景"><svg class="ui-ico ui-ico--xs" viewBox="0 0 24 24" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
                   </div>
                   <button class="st-btn st-btn--sm" id="bg-pick-btn" type="button">选择图片…</button>
                   <input type="file" id="bg-file-input" accept="image/*" hidden>
@@ -2213,7 +2239,7 @@
   <div class="panel-card app-dialog-card" role="dialog" aria-modal="true" style="width:min(440px,92vw);padding:20px 22px;">
     <div class="panel-head" style="margin-bottom:10px;">
       <h3 id="app-dialog-title" style="margin:0;">确认操作</h3>
-      <button class="icon-btn icon-btn--xs" id="app-dialog-close" type="button" title="取消 (Esc)">✕</button>
+      <button class="icon-btn icon-btn--xs" id="app-dialog-close" type="button" title="取消 (Esc)"><svg class="ui-ico ui-ico--xs" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
     </div>
     <p id="app-dialog-msg" style="margin:0 0 14px;font-size:13.5px;line-height:1.6;color:var(--st-ink-soft);"></p>
     <input class="st-input" id="app-dialog-input" type="text" hidden style="margin-bottom:14px;">

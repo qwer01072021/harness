@@ -316,6 +316,10 @@
     timer: `<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2"/><path d="M5 3 2 6"/><path d="m22 6-3-3"/><path d="M12 2v3"/>`,
     trending: `<path d="M22 7 13.5 15.5 8.5 10.5 2 17"/><path d="M16 7h6v6"/>`,
     monitor: `<rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/>`,
+    plus: `<path d="M12 5v14"/><path d="M5 12h14"/>`,
+    x: `<path d="M18 6 6 18"/><path d="m6 6 12 12"/>`,
+    chevronDown: `<path d="m6 9 6 6 6-6"/>`,
+    chevronRight: `<path d="m9 18 6-6-6-6"/>`,
   };
   export function uiIcon(name, cls = "") {
     const body = UI_ICON_PATHS[name] || UI_ICON_PATHS.circle;

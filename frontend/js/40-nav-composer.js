@@ -177,9 +177,9 @@ import { isCloudModeActive, renderComposerModelMenu, updateWorkdirUI } from "./5
     row.hidden = false;
     row.innerHTML = appState.attachments.map((a, idx) => {
       if (a.kind === "image" && a.data_url) {
-        return `<span class="att-chip att-chip--img" title="${esc(a.path || a.name)}"><img class="att-chip__thumb" src="${esc(a.data_url)}" alt="${esc(a.name)}"><button class="att-chip__rm" type="button" data-idx="${idx}" title="移除">×</button></span>`;
+        return `<span class="att-chip att-chip--img" title="${esc(a.path || a.name)}"><img class="att-chip__thumb" src="${esc(a.data_url)}" alt="${esc(a.name)}"><button class="att-chip__rm" type="button" data-idx="${idx}" title="移除">${uiIcon("x", "ui-ico--xs")}</button></span>`;
       }
-      return `<span class="att-chip" title="${esc(a.path || a.name)}"><span>${uiIcon(a.kind === "folder" ? "folder" : "paperclip", "ui-ico--xs ui-ico--muted")}</span><span>${esc(a.name)}</span><button class="att-chip__rm" type="button" data-idx="${idx}">×</button></span>`;
+      return `<span class="att-chip" title="${esc(a.path || a.name)}"><span>${uiIcon(a.kind === "folder" ? "folder" : "paperclip", "ui-ico--xs ui-ico--muted")}</span><span>${esc(a.name)}</span><button class="att-chip__rm" type="button" data-idx="${idx}" title="移除">${uiIcon("x", "ui-ico--xs")}</button></span>`;
     }).join("");
   }
 
@@ -536,6 +536,8 @@ import { isCloudModeActive, renderComposerModelMenu, updateWorkdirUI } from "./5
       { cmd: "/compact", desc: "压缩较早的对话消息以释放上下文空间", immediate: true, action: () => runCompactCommand() },
       { cmd: "/goal", desc: "设定长期目标并让助手持续执行直到完成", action: () => { $("prompt-input").value = "/goal "; $("prompt-input").focus(); autoResizePrompt(); } },
       { cmd: "/plan", desc: "先制定分步计划，确认后再开始修改文件", action: () => { $("prompt-input").value = "/plan "; $("prompt-input").focus(); autoResizePrompt(); } },
+      { cmd: "/grill", desc: "通过交互式选项提问访谈，与我对齐方案设计再动手（interview）", action: () => { $("prompt-input").value = "/grill "; $("prompt-input").focus(); autoResizePrompt(); } },
+      { cmd: "/learn", desc: "回顾近期的成功经验或纠偏记录，沉淀可复用的技能或规则", action: () => { $("prompt-input").value = "/learn "; $("prompt-input").focus(); autoResizePrompt(); } },
       { cmd: "/research", desc: "联网检索并整理带参考来源的深度回答", action: () => { $("prompt-input").value = "/research "; $("prompt-input").focus(); autoResizePrompt(); } },
       { cmd: "/time-skip", desc: "尝试替代方案并与当前实现进行对比验证", action: () => { $("prompt-input").value = "/time-skip "; $("prompt-input").focus(); autoResizePrompt(); } },
       { cmd: "/loop", desc: "按间隔定时自动执行（例如 /loop 10m 检查构建 或 /loop stop）", action: () => { $("prompt-input").value = "/loop 10m "; $("prompt-input").focus(); autoResizePrompt(); } },

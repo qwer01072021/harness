@@ -72,7 +72,7 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
       row.innerHTML = `
         <span class="conv-item__title" title="${esc(c.title)}">${esc(c.title || "新对话")}</span>
         <span class="conv-item__age">${esc(fmtAge(c.updatedAt))}</span>
-        <button class="conv-item__del" type="button" title="删除对话">×</button>`;
+        <button class="conv-item__del" type="button" title="删除对话">${uiIcon("x", "ui-ico--xs")}</button>`;
       row.addEventListener("click", async (e) => {
         if (e.target.closest(".conv-item__del")) {
           e.stopPropagation();
@@ -129,8 +129,8 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
         ];
     $("chat-thread").innerHTML = `
       <div class="empty-state" id="empty-state">
-        <div class="welcome-mark">
-          <span></span><span></span>
+        <div class="welcome-mark" aria-hidden="true">
+          <img src="favicon.svg" alt="" width="54" height="54">
         </div>
         <h2>你好，今天想推进什么？</h2>
         <p class="welcome-sub">${esc(sub)}</p>

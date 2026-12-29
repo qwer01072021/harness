@@ -2363,6 +2363,34 @@ pub async fn run_chat_turn(
             format!(
                 "[PLAN MODE ENABLED: Explore the workspace strictly using read-only tools first. Do NOT modify files or execute mutating commands yet. Write a concrete step-by-step plan, record stages with todo_write if enabled, and ask the user for approval before implementing.]\n{p}"
             )
+        } else if trimmed_input.starts_with("/grill ")
+            || trimmed_input == "/grill"
+            || trimmed_input.starts_with("/interview ")
+            || trimmed_input == "/interview"
+        {
+            let topic = trimmed_input
+                .strip_prefix("/grill")
+                .or_else(|| trimmed_input.strip_prefix("/interview"))
+                .unwrap_or("")
+                .trim();
+            let topic_line = if topic.is_empty() {
+                "Review the current conversation and active workspace to identify open design decisions.".to_string()
+            } else {
+                topic.to_string()
+            };
+            format!(
+                "[INTERACTIVE DESIGN INTERVIEW MODE (/grill): Do NOT modify files or execute mutating commands yet. First inspect relevant code/files with read-only tools if helpful. Then interview the user using the ask_user tool with concrete, clickable option cards (1–3 focused questions per round, include a recommended option marked (推荐), covering scope, UX, architecture, edge cases, and trade-offs). Continue clarifying until every key decision is aligned, summarize the final agreed design plan clearly, and wait for explicit approval before implementing.]\n{topic_line}"
+            )
+        } else if trimmed_input.starts_with("/learn ") || trimmed_input == "/learn" {
+            let focus = trimmed_input.strip_prefix("/learn").unwrap_or("").trim();
+            let focus_line = if focus.is_empty() {
+                "回顾本次对话与近期工作中的成功经验、踩坑记录和用户纠偏，提炼出可复用的技能（Skill）或规则。".to_string()
+            } else {
+                focus.to_string()
+            };
+            format!(
+                "[LEARN & DISTILL MODE (/learn): Review recent successes, pitfalls, workflow patterns, and user corrections from this conversation and workspace (use read-only tools if helpful to inspect existing rules/skills). Propose 1–3 concise, actionable reusable skills (SKILL.md) or rule entries. Before writing or modifying any file, use the ask_user tool to let the user choose which items to save and where (workspace skill / personal rule / display only). Once confirmed, write clean, well-structured markdown without duplicating existing rules.]\n{focus_line}"
+            )
         } else if trimmed_input.starts_with("/research ") || trimmed_input == "/research" {
             let topic = trimmed_input.strip_prefix("/research").unwrap_or("").trim();
             format!(
