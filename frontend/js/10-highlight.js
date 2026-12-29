@@ -10,7 +10,7 @@ import { esc } from "./00-core.js";
   export const HL_KW = new Set([
     "const", "let", "var", "function", "async", "class", "extends", "implements", "interface",
     "type", "enum", "new", "delete", "typeof", "instanceof", "void", "in", "of", "static",
-    "public", "private", "protected", "readonly", "get", "set", "declare", "namespace",
+    "public", "private", "protected", "internal", "extern", "override", "virtual", "abstract", "sealed", "using", "readonly", "get", "set", "declare", "namespace",
     "fn", "pub", "mut", "struct", "impl", "trait", "mod", "use", "crate", "where", "ref", "move", "unsafe",
     "def", "lambda", "global", "nonlocal", "local", "and", "or", "not", "is",
     "true", "false", "null", "undefined", "None", "True", "False", "nil", "this", "super", "self", "Self", "NaN", "Infinity",
@@ -21,7 +21,7 @@ import { esc } from "./00-core.js";
     "Math", "JSON", "Object", "Number", "String", "Boolean", "Symbol", "Function",
     "Vec", "Option", "Result", "Some", "Ok", "Err", "Box", "Rc", "Arc", "HashMap", "PathBuf", "Path", "Value",
     "i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize", "f32", "f64", "bool", "str", "char",
-    "int", "float", "list", "dict", "tuple", "set", "bytes",
+    "int", "uint", "nint", "nuint", "long", "ulong", "short", "ushort", "double", "decimal", "byte", "sbyte", "dynamic", "float", "list", "dict", "tuple", "set", "bytes",
     "document", "window", "console", "navigator", "location", "localStorage",
   ]);
   export const HL_SQL_KW = /^(?:SELECT|FROM|WHERE|INSERT|INTO|VALUES|UPDATE|SET|DELETE|CREATE|DROP|ALTER|TABLE|INDEX|JOIN|LEFT|RIGHT|INNER|OUTER|ON|AS|ORDER|BY|GROUP|HAVING|LIMIT|OFFSET|DISTINCT|UNION|ALL|AND|OR|NOT|NULL|TRUE|FALSE|CASE|WHEN|THEN|ELSE|END|IN|IS|LIKE|EXISTS|COUNT|SUM|AVG|MIN|MAX)$/i;
@@ -448,6 +448,12 @@ import { esc } from "./00-core.js";
 
     const renderEditor = () => {
       const langTag = lang ? ` · ${esc(lang.toUpperCase())}` : "";
+      const editorBody = isPlain
+        ? `<textarea class="code-editor code-editor--plain" spellcheck="false" data-cp-textarea></textarea>`
+        : `<div class="code-editor-stage" data-cp-stage>
+            <pre class="code-editor-highlight" aria-hidden="true" data-cp-highlight><code data-cp-hl-code></code></pre>
+            <textarea class="code-editor code-editor--overlay" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" data-cp-textarea></textarea>
+          </div>`;
       wrap.innerHTML = `
         <div class="code-preview-head">
           <span class="code-preview-title">编辑中${langTag}<span class="code-preview-dirty" data-cp-dirty hidden>• 未保存</span></span>
@@ -456,12 +462,38 @@ import { esc } from "./00-core.js";
             <button class="st-btn st-btn--xs code-preview-btn" type="button" data-cp-cancel>返回</button>
           </div>
         </div>
-        <textarea class="code-editor${isPlain ? " code-editor--plain" : ""}" spellcheck="false" data-cp-textarea></textarea>`;
+        ${editorBody}`;
       const ta = wrap.querySelector("[data-cp-textarea]");
+      const hlPre = wrap.querySelector("[data-cp-highlight]");
+      const hlCode = wrap.querySelector("[data-cp-hl-code]");
       const dirtyEl = wrap.querySelector("[data-cp-dirty]");
       const saveBtn = wrap.querySelector("[data-cp-save]");
       const cancelBtn = wrap.querySelector("[data-cp-cancel]");
       ta.value = currentCode;
+
+      let hlTimer = null;
+      const syncHighlightScroll = () => {
+        if (!hlPre) return;
+        hlPre.scrollTop = ta.scrollTop;
+        hlPre.scrollLeft = ta.scrollLeft;
+      };
+      const paintHighlight = () => {
+        if (!hlCode) return;
+        const val = ta.value;
+        const padded = val.endsWith("\n") ? `${val} ` : val;
+        hlCode.innerHTML = highlightCodeHtml(padded, langHint);
+        syncHighlightScroll();
+      };
+      const scheduleHighlight = () => {
+        if (!hlCode) return;
+        if (ta.value.length > 150000) {
+          clearTimeout(hlTimer);
+          hlTimer = setTimeout(paintHighlight, 60);
+        } else {
+          paintHighlight();
+        }
+      };
+      paintHighlight();
 
       const syncDirty = () => {
         dirty = ta.value !== currentCode;
@@ -490,7 +522,11 @@ import { esc } from "./00-core.js";
         }
       };
 
-      ta.addEventListener("input", syncDirty);
+      ta.addEventListener("input", () => {
+        syncDirty();
+        scheduleHighlight();
+      });
+      ta.addEventListener("scroll", syncHighlightScroll);
       ta.addEventListener("keydown", (e) => {
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
           e.preventDefault();
@@ -504,10 +540,12 @@ import { esc } from "./00-core.js";
           ta.value = ta.value.slice(0, start) + "  " + ta.value.slice(end);
           ta.selectionStart = ta.selectionEnd = start + 2;
           syncDirty();
+          scheduleHighlight();
         }
       });
       saveBtn.addEventListener("click", doSave);
       cancelBtn.addEventListener("click", async () => {
+        clearTimeout(hlTimer);
         if (dirty && typeof opts.confirmDiscard === "function") {
           const ok = await opts.confirmDiscard();
           if (!ok) return;
@@ -696,6 +734,45 @@ import { esc } from "./00-core.js";
         data-series="${series}" data-unit="${esc(opts.unit || "")}" data-dec="${opts.decimals ?? 1}" data-label="${esc(opts.label || "")}">
         <polygon points="${area}" fill="${fillColor}" />
         <polyline points="${line}" fill="none" stroke="${strokeColor}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>`;
+  }
+
+  // Dual-series sparkline: each series normalizes against its own peak so a ~95 tok/s
+  // decode line stays readable alongside a ~2000+ tok/s prefill line.
+  export function makeDualSparkline(valuesA, valuesB, opts = {}) {
+    const normPts = (arr) => {
+      const a = Array.isArray(arr) && arr.length ? arr.map((v) => Math.max(0, Number(v || 0))) : [0, 0];
+      return a.length === 1 ? [a[0], a[0]] : a;
+    };
+    const ptsA = normPts(valuesA);
+    const ptsB = normPts(valuesB);
+    const W = 220;
+    const H = 34;
+    const toCoords = (pts) => {
+      const maxV = Math.max(1, ...pts) * 1.15;
+      return pts.map((v, i) => {
+        const x = ((i / Math.max(1, pts.length - 1)) * W).toFixed(1);
+        const norm = Math.max(0, Math.min(1, v / Math.max(1e-6, maxV)));
+        const y = (H - 3 - norm * (H - 6)).toFixed(1);
+        return `${x},${y}`;
+      }).join(" ");
+    };
+    const lineA = toCoords(ptsA);
+    const lineB = toCoords(ptsB);
+    const colorA = opts.colorA || "#10b981";
+    const fillA = opts.fillA || "rgba(16,185,129,.16)";
+    const colorB = opts.colorB || "#3b82f6";
+    const fillB = opts.fillB || "rgba(59,130,246,.08)";
+    const seriesA = ptsA.map((v) => Number(v).toFixed(2)).join(",");
+    const seriesB = ptsB.map((v) => Number(v).toFixed(2)).join(",");
+    return `
+      <svg class="mon-spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"
+        data-series="${seriesA}" data-unit="${esc(opts.unitA || "")}" data-dec="${opts.decA ?? 1}" data-label="${esc(opts.labelA || "")}" data-color="${esc(colorA)}"
+        data-series2="${seriesB}" data-unit2="${esc(opts.unitB || "")}" data-dec2="${opts.decB ?? 0}" data-label2="${esc(opts.labelB || "")}" data-color2="${esc(colorB)}">
+        <polygon points="0,${H} ${lineB} ${W},${H}" fill="${fillB}" />
+        <polygon points="0,${H} ${lineA} ${W},${H}" fill="${fillA}" />
+        <polyline points="${lineB}" fill="none" stroke="${colorB}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.92" />
+        <polyline points="${lineA}" fill="none" stroke="${colorA}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
       </svg>`;
   }
 

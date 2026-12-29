@@ -369,6 +369,7 @@ pub struct MonitorCollector {
     hist_pcie: VecDeque<f64>,
     hist_disk: VecDeque<f64>,
     hist_tok_s: VecDeque<f64>,
+    hist_prefill_tok_s: VecDeque<f64>,
 }
 
 impl Default for MonitorCollector {
@@ -390,6 +391,7 @@ impl Default for MonitorCollector {
             hist_pcie: VecDeque::with_capacity(60),
             hist_disk: VecDeque::with_capacity(60),
             hist_tok_s: VecDeque::with_capacity(60),
+            hist_prefill_tok_s: VecDeque::with_capacity(60),
         }
     }
 }
@@ -469,6 +471,34 @@ impl MonitorCollector {
         let tok_s = f_hw("tok_s")
             .or_else(|| live.and_then(|l| l.get("tok_s")).and_then(|v| v.as_f64()))
             .unwrap_or(0.0);
+        let latest_req = m
+            .and_then(|v| v.get("requests"))
+            .and_then(|v| v.as_array())
+            .and_then(|a| a.first());
+        let prefill_tok_s = {
+            let total = latest_req
+                .and_then(|r| r.get("prompt_tokens"))
+                .or_else(|| live.and_then(|l| l.get("prompt_tokens")))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let reused = latest_req
+                .and_then(|r| r.get("reused"))
+                .or_else(|| live.and_then(|l| l.get("reused")))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            let fresh = (total - reused).max(0.0);
+            let prompt_ms = latest_req
+                .and_then(|r| r.get("prompt_ms"))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            if prompt_ms > 0.0 && total > 0.0 {
+                fresh / (prompt_ms / 1000.0)
+            } else if let Some(mean) = live.and_then(|l| l.get("prefill_tok_s_mean")).and_then(|v| v.as_f64()).filter(|&v| v > 0.0) {
+                if total > 0.0 { mean * (fresh / total) } else { mean }
+            } else {
+                0.0
+            }
+        };
 
         if dt_h > 0.0 && power > 0.0 {
             self.energy_wh += power * dt_h;
@@ -487,6 +517,7 @@ impl MonitorCollector {
         push_series(&mut self.hist_pcie, pcie_rx);
         push_series(&mut self.hist_disk, disk_read);
         push_series(&mut self.hist_tok_s, tok_s);
+        push_series(&mut self.hist_prefill_tok_s, prefill_tok_s);
 
         let arr_or = |key: &str, fallback: &VecDeque<f64>| -> Value {
             if let Some(arr) = hist.and_then(|h| h.get(key)).and_then(|v| v.as_array()) {
@@ -550,6 +581,7 @@ impl MonitorCollector {
             },
             "history": {
                 "tok_s": arr_or("tok_s", &self.hist_tok_s),
+                "prefill_tok_s": json!(self.hist_prefill_tok_s.iter().copied().collect::<Vec<f64>>()),
                 "gpu_util": arr_or("gpu_util", &self.hist_gpu_util),
                 "gpu_mem_used": arr_or("gpu_mem_used", &self.hist_vram_gb),
                 "gpu_temp": arr_or("gpu_temp", &self.hist_temp),

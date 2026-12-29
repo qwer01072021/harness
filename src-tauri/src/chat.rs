@@ -2898,7 +2898,40 @@ pub async fn run_chat_turn(
                 } else if tname == "ask_user" {
                     emit_phase(&app, "waiting_user", "等待用户输入");
                     let question = parsed_args.get("question").and_then(|v| v.as_str()).unwrap_or("请选择下一步操作");
-                    let options = parsed_args.get("options").cloned().unwrap_or_else(|| json!([]));
+                    let raw_options = parsed_args.get("options").and_then(|v| v.as_array());
+                    let options: Vec<String> = raw_options
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|item| match item {
+                                    Value::String(s) => {
+                                        let t = s.trim();
+                                        if t.is_empty() { None } else { Some(t.to_string()) }
+                                    }
+                                    Value::Object(map) => {
+                                        let pick = |keys: &[&str]| -> String {
+                                            keys.iter()
+                                                .find_map(|k| map.get(*k).and_then(|v| v.as_str()))
+                                                .map(|s| s.trim().to_string())
+                                                .unwrap_or_default()
+                                        };
+                                        let main = pick(&["label", "title", "text", "name", "value", "option", "choice"]);
+                                        let desc = pick(&["description", "desc", "detail", "summary", "hint"]);
+                                        if !main.is_empty() && !desc.is_empty() && !main.contains(&desc) {
+                                            Some(format!("{main}：{desc}"))
+                                        } else if !main.is_empty() {
+                                            Some(main)
+                                        } else if !desc.is_empty() {
+                                            Some(desc)
+                                        } else {
+                                            serde_json::to_string(item).ok()
+                                        }
+                                    }
+                                    Value::Null => None,
+                                    other => Some(other.to_string()),
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
                     let ask_id = format!("ask_{}_{}", step, call.id);
                     let (tx, rx) = tokio::sync::oneshot::channel::<String>();
                     {

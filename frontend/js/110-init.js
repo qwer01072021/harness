@@ -148,7 +148,21 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
         const dock = $("approval-dock");
         const box = document.createElement("div");
         box.className = "ask-card";
-        const opts = Array.isArray(payload.options) ? payload.options : [];
+        const formatAskOption = (o) => {
+          if (typeof o === "string") return o.trim();
+          if (o && typeof o === "object") {
+            const main = o.label ?? o.title ?? o.text ?? o.name ?? o.value ?? o.option ?? o.choice ?? "";
+            const desc = o.description ?? o.desc ?? o.detail ?? o.summary ?? o.hint ?? "";
+            const m = String(main ?? "").trim();
+            const d = String(desc ?? "").trim();
+            if (m && d && !m.includes(d)) return `${m}：${d}`;
+            if (m) return m;
+            if (d) return d;
+            try { return JSON.stringify(o); } catch { return ""; }
+          }
+          return o == null ? "" : String(o).trim();
+        };
+        const opts = (Array.isArray(payload.options) ? payload.options : []).map(formatAskOption).filter(Boolean);
         box.innerHTML = `
           <div><strong>需要你的决定：</strong>${esc(payload.question || "")}</div>
           <div class="ask-options">${opts.map((o) => `<button class="st-btn st-btn--sm" type="button">${esc(o)}</button>`).join("")}<button class="st-btn st-btn--sm ask-other-btn" type="button">其他…</button></div>
@@ -259,8 +273,11 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
         if (!a) return;
         a.totalOutTokens = (a.totalOutTokens || 0) + Number(payload.completion_tokens || 0);
         if (typeof payload.tok_s === "number") a.lastTokS = payload.tok_s;
-        const spd = typeof payload.tok_s === "number" ? ` · ${payload.tok_s.toFixed(1)} tok/s` : "";
-        a.telemetryLine = `step ${payload.step}: prompt=${payload.prompt_tokens} (reused=${payload.reused_tokens}) · out=${payload.completion_tokens}${spd}`;
+        const spd = typeof payload.tok_s === "number" ? ` · ${payload.tok_s.toFixed(1)} 词元/秒` : "";
+        const promptTok = Number(payload.prompt_tokens || 0).toLocaleString("zh-CN");
+        const reusedTok = Number(payload.reused_tokens || 0).toLocaleString("zh-CN");
+        const outTok = Number(payload.completion_tokens || 0).toLocaleString("zh-CN");
+        a.telemetryLine = `第 ${payload.step} 步：提示词 ${promptTok}（复用 ${reusedTok}）· 输出 ${outTok}${spd}`;
         a.telEl.textContent = a.telemetryLine;
         if (!$("preview-drawer").hidden && appState.activeDockTab === "context") refreshDockContext();
       });

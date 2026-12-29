@@ -1443,18 +1443,25 @@ body.has-bg .compact-card pre {
 }
 .mon-card:hover { border-color: color-mix(in srgb, var(--st-accent) 28%, var(--st-line)); }
 .mon-card__top { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; color: var(--st-ink-muted); font-weight: 600; }
+.mon-card__top-main { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; }
+.mon-card__top-unit { font-size: 11px; font-weight: 500; opacity: .82; }
 .mon-card__badge { font-size: 11px; color: var(--st-ink-muted); font-weight: 500; }
 .mon-card__vals { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; overflow: hidden; }
 .mon-card__big { font-size: 26px; font-weight: 800; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
 .mon-card__unit { font-size: 12px; font-weight: 500; color: var(--st-ink-muted); margin-left: 3px; }
 .mon-card__sub { font-size: 11.5px; color: var(--st-ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mon-card__legend { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--st-ink-muted); }
+.mon-legend-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.mon-legend-dot { width: 7px; height: 7px; border-radius: 999px; display: inline-block; flex-shrink: 0; }
 .mon-spark { width: 100%; height: 34px; display: block; margin-top: 2px; cursor: crosshair; }
 .mon-spark-tip {
   position: fixed; z-index: 9999; pointer-events: none; display: none;
   background: rgba(15, 20, 30, .95); border: 1px solid rgba(120, 140, 170, .35);
   border-radius: 8px; padding: 6px 10px; font-size: 12px; line-height: 1.5;
-  color: #e6edf6; box-shadow: 0 6px 18px rgba(0, 0, 0, .45); max-width: 160px;
+  color: #e6edf6; box-shadow: 0 6px 18px rgba(0, 0, 0, .45); max-width: 220px;
 }
+.mon-spark-tip__row { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+.mon-spark-tip__dot { width: 7px; height: 7px; border-radius: 999px; display: inline-block; flex-shrink: 0; }
 .mon-spark-tip__time { color: #8b98ab; }
 
 /* ---- 上下文视图（统一至双主题 1+3 Indigo 设计令牌 · 参考 dsh-context） ---- */
@@ -1768,12 +1775,29 @@ body.has-bg .compact-card pre {
   font-size: 12.5px; line-height: 1.62; color: #d4d4d4; tab-size: 2; white-space: pre;
 }
 .code-preview--plain { white-space: pre-wrap; word-break: break-word; color: #e6e6e6; font-family: var(--st-font); font-size: 13px; line-height: 1.72; }
-.code-editor {
-  width: 100%; flex: 1; min-height: 260px; margin: 0; padding: 12px 14px; border: none; outline: none; resize: none;
-  background: #1e1e1e; color: #e6edf3;
-  font-family: "Cascadia Code", Consolas, ui-monospace, "Microsoft YaHei UI", monospace;
-  font-size: 12.5px; line-height: 1.62; tab-size: 2; white-space: pre; overflow: auto;
+.code-editor-stage {
+  position: relative; flex: 1; min-height: 260px; background: #1e1e1e; overflow: hidden;
 }
+.code-editor-highlight,
+.code-editor {
+  box-sizing: border-box; width: 100%; height: 100%; margin: 0; padding: 12px 14px; border: none; outline: none;
+  font-family: "Cascadia Code", Consolas, ui-monospace, "Microsoft YaHei UI", monospace;
+  font-size: 12.5px; line-height: 1.62; letter-spacing: 0; font-variant-ligatures: none;
+  tab-size: 2; -moz-tab-size: 2; white-space: pre; overflow-wrap: normal; word-break: normal;
+}
+.code-editor-highlight {
+  position: absolute; inset: 0; pointer-events: none; overflow: hidden;
+  padding: 12px 28px 28px 14px; color: #d4d4d4; background: #1e1e1e;
+}
+.code-editor-highlight code { font: inherit; color: inherit; }
+.code-editor {
+  flex: 1; min-height: 260px; resize: none; background: #1e1e1e; color: #e6edf3; overflow: auto;
+}
+.code-editor--overlay {
+  position: absolute; inset: 0; background: transparent; color: transparent;
+  -webkit-text-fill-color: transparent; caret-color: #e6edf3;
+}
+.code-editor--overlay::selection { background: rgba(99, 102, 241, .38); color: transparent; }
 .code-editor--plain { white-space: pre-wrap; word-break: break-word; font-family: var(--st-font); font-size: 13px; line-height: 1.72; }
 .hl-kw { color: #569cd6; }
 .hl-ctrl { color: #c586c0; }

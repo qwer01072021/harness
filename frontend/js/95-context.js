@@ -366,7 +366,7 @@ function legendRow(p, total, mode, valOverride) {
 // ---- 时间线（响应式铺满 + 下方双栏明细/清单，避免长会话横向失控与底部留空） ----
 
 function buildTimelineBars(reqs) {
-  if (ctxTlGran !== "turn") return reqs.map((r) => ({ ...r }));
+  if (ctxTlGran !== "turn") return reqs.map((r, idx) => ({ ...r, seq: idx + 1 }));
   const byTurn = new Map();
   for (const r of reqs) {
     const k = r.turn ?? 0;
@@ -454,7 +454,7 @@ function renderTimeline(body, d) {
     const out = Number(r.output_tokens || 0);
     const isSel = i === ctxPinned;
     const hitPct = p > 0 ? ((reused / p) * 100).toFixed(0) : "0";
-    const stepLbl = ctxTlGran === "turn" ? `T${r.turn}` : `#${r.step}`;
+    const stepLbl = ctxTlGran === "turn" ? `T${r.turn}` : `#${r.seq ?? r.step}`;
     const tip = `${stepLbl} · 提示词 ${fmtTokens(p)}（复用 ${fmtTokens(reused)} / ${hitPct}%，新读 ${fmtTokens(fresh)}） · 输出 ${fmtTokens(out)}`;
 
     if (isSel) {
@@ -522,7 +522,7 @@ function renderTimeline(body, d) {
       const fresh = p - reused;
       const out = Number(r.output_tokens || 0);
       const hitPct = p > 0 ? Math.round((reused / p) * 100) : 0;
-      const stepLbl = ctxTlGran === "turn" ? `T${r.turn}` : `#${r.step}`;
+      const stepLbl = ctxTlGran === "turn" ? `T${r.turn}` : `#${r.seq ?? r.step}`;
       const rw = (reused / listMaxTotal) * 100;
       const fw = (fresh / listMaxTotal) * 100;
       const ow = (out / listMaxTotal) * 100;
@@ -600,7 +600,7 @@ function pinnedDetail(r, pricing, prev) {
     diffHtml = `<span class="ctx-diff ${dp >= 0 ? "ctx-diff--up" : "ctx-diff--down"}">较上步 ${dp >= 0 ? "+" : ""}${fmtTokens(dp)}</span>`;
   }
   const denom = Math.max(1, p + o);
-  const titleLbl = ctxTlGran === "turn" ? `第 ${r.turn} 轮汇总（${r.count || 1} 次请求）` : `步骤 #${r.step} · 轮 ${r.turn}`;
+  const titleLbl = ctxTlGran === "turn" ? `第 ${r.turn} 轮汇总（${r.count || 1} 次请求）` : `步骤 #${r.seq ?? r.step} · 轮 ${r.turn}`;
   return `<div class="ctx-card">
     <h4><span>${esc(titleLbl)}</span>${diffHtml}</h4>
     <div class="muted" style="font-size:11.5px;margin:-4px 0 10px;">${esc(r.model || "未知模型")} · ${esc(fmtTimeShort(r.ts))}</div>

@@ -2,7 +2,7 @@
 import { activeConv } from "./30-conversations.js";
 import { $, appState, esc, fmtTokens, invoke, loadDailyTokens, patchState, runRefresh } from "./00-core.js";
 import { loadWorkspaceFiles } from "./70-workspace.js";
-import { makeSparkline } from "./10-highlight.js";
+import { makeDualSparkline, makeSparkline } from "./10-highlight.js";
 import { disconnectCloudMode, getActiveCloudMeta, revealPath, updateComposerModelUI } from "./50-configs-prompt.js";
 
   export let telemetryLastRender = 0;
@@ -215,13 +215,20 @@ import { disconnectCloudMode, getActiveCloudMeta, revealPath, updateComposerMode
       const expFullNum = Number(eng.expert_cache_full_mib ?? vramInfo.expert_cache_full_mib ?? 0) || 0;
       const expSlots = expSlotsNum > 0 ? expSlotsNum : "-";
 
+      const prefillHist = Array.isArray(hist.prefill_tok_s) && hist.prefill_tok_s.length
+        ? hist.prefill_tok_s
+        : [ppts, ppts];
       const cards = [
         {
-          title: "速度", badge: d.connected ? "实测" : "最近会话",
-          big: `${Number(decTokS).toFixed(1)}`, unit: "词元/秒",
-          rightBig: `${Math.round(ppts)}`, rightUnit: "词元/秒",
-          sub: "上次请求的解码 · 右侧为预填充（仅计新读取词元）",
-          spark: makeSparkline(hist.tok_s, "#10b981", "rgba(16,185,129,.16)", null, { unit: "词元/秒", decimals: 1, label: "解码速度" }),
+          title: "速度", titleUnit: "词元/秒", badge: d.connected ? "实测" : "最近会话",
+          big: `${Number(decTokS).toFixed(1)}`, unit: "",
+          rightBig: `${Math.round(ppts)}`, rightUnit: "",
+          subTitle: "左侧：解码速度 · 右侧：预填充速度（仅计新读取词元）",
+          subHtml: `<div class="mon-card__legend" title="左侧：解码速度 · 右侧：预填充速度（仅计新读取词元）"><span class="mon-legend-item"><i class="mon-legend-dot" style="background:#10b981;"></i>解码</span><span class="mon-legend-item"><i class="mon-legend-dot" style="background:#3b82f6;"></i>预填充</span></div>`,
+          spark: makeDualSparkline(hist.tok_s, prefillHist, {
+            colorA: "#10b981", fillA: "rgba(16,185,129,.16)", labelA: "解码速度", unitA: "词元/秒", decA: 1,
+            colorB: "#3b82f6", fillB: "rgba(59,130,246,.10)", labelB: "预填充速度", unitB: "词元/秒", decB: 0,
+          }),
         },
         {
           title: "GPU 负载", badge: "实测",
@@ -269,12 +276,12 @@ import { disconnectCloudMode, getActiveCloudMeta, revealPath, updateComposerMode
 
       $("mon-cards-grid").innerHTML = cards.map((c) => `
         <div class="mon-card">
-          <div class="mon-card__top"><span>${esc(c.title)}</span><span class="mon-card__badge">${esc(c.badge)}</span></div>
+          <div class="mon-card__top"><span class="mon-card__top-main">${esc(c.title)}${c.titleUnit ? `<span class="mon-card__top-unit">${esc(c.titleUnit)}</span>` : ""}</span><span class="mon-card__badge">${esc(c.badge)}</span></div>
           <div class="mon-card__vals">
-            <div><span class="mon-card__big">${esc(c.big)}</span><span class="mon-card__unit">${esc(c.unit)}</span></div>
-            ${c.rightBig ? `<div><span class="mon-card__big" style="font-size:20px;">${esc(c.rightBig)}</span><span class="mon-card__unit">${esc(c.rightUnit)}</span></div>` : ""}
+            <div><span class="mon-card__big">${esc(c.big)}</span>${c.unit ? `<span class="mon-card__unit">${esc(c.unit)}</span>` : ""}</div>
+            ${c.rightBig ? `<div><span class="mon-card__big" style="font-size:20px;">${esc(c.rightBig)}</span>${c.rightUnit ? `<span class="mon-card__unit">${esc(c.rightUnit)}</span>` : ""}</div>` : ""}
           </div>
-          <div class="mon-card__sub" title="${esc(c.sub)}">${esc(c.sub)}</div>
+          ${c.subHtml || `<div class="mon-card__sub" title="${esc(c.sub || "")}">${esc(c.sub || "")}</div>`}
           ${c.spark}
         </div>`).join("");
 
@@ -403,11 +410,26 @@ import { disconnectCloudMode, getActiveCloudMeta, revealPath, updateComposerMode
     const dec = Number(svg.dataset.dec ?? 1);
     const ago = vals.length - 1 - idx;
     const label = svg.dataset.label || "";
-    sparkTip.innerHTML = `<b>${v.toFixed(dec)}${svg.dataset.unit ? " " + svg.dataset.unit : ""}</b>`
-      + (label ? ` · ${label}` : "")
-      + `<br><span class="mon-spark-tip__time">${ago === 0 ? "当前" : `约 ${ago} 秒前`}</span>`;
+    const color = svg.dataset.color || "";
+    let tipHtml = "";
+    if (svg.dataset.series2) {
+      const vals2 = svg.dataset.series2.split(",").map(Number);
+      const idx2 = Math.round(frac * Math.max(0, vals2.length - 1));
+      const v2 = vals2[idx2] ?? 0;
+      const dec2 = Number(svg.dataset.dec2 ?? 0);
+      const label2 = svg.dataset.label2 || "";
+      const color2 = svg.dataset.color2 || "#3b82f6";
+      tipHtml += `<div class="mon-spark-tip__row"><i class="mon-spark-tip__dot" style="background:${color || "#10b981"};"></i><b>${v.toFixed(dec)}${svg.dataset.unit ? " " + svg.dataset.unit : ""}</b>${label ? ` · ${label}` : ""}</div>`;
+      tipHtml += `<div class="mon-spark-tip__row"><i class="mon-spark-tip__dot" style="background:${color2};"></i><b>${v2.toFixed(dec2)}${svg.dataset.unit2 ? " " + svg.dataset.unit2 : ""}</b>${label2 ? ` · ${label2}` : ""}</div>`;
+      tipHtml += `<span class="mon-spark-tip__time">${ago === 0 ? "当前" : `约 ${ago} 秒前`}</span>`;
+    } else {
+      tipHtml = `<b>${v.toFixed(dec)}${svg.dataset.unit ? " " + svg.dataset.unit : ""}</b>`
+        + (label ? ` · ${label}` : "")
+        + `<br><span class="mon-spark-tip__time">${ago === 0 ? "当前" : `约 ${ago} 秒前`}</span>`;
+    }
+    sparkTip.innerHTML = tipHtml;
     sparkTip.style.display = "block";
-    sparkTip.style.left = `${Math.min(window.innerWidth - 170, e.clientX + 14)}px`;
+    sparkTip.style.left = `${Math.min(window.innerWidth - 210, e.clientX + 14)}px`;
     sparkTip.style.top = `${e.clientY + 16}px`;
   });
   document.addEventListener("mouseleave", () => { sparkTip.style.display = "none"; }, true);
