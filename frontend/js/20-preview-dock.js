@@ -1,5 +1,5 @@
 // Personal Harness — preview drawer, right utility dock, side chat
-import { $, appPrompt, appState, esc, fmtTokens, invoke, patchState, runRefresh, stripWinPrefix, toast } from "./00-core.js";
+import { $, appConfirm, appPrompt, appState, esc, fmtTokens, invoke, patchState, runRefresh, stripWinPrefix, toast, uiIcon } from "./00-core.js";
 import { buildCodePreviewEl } from "./10-highlight.js";
 import { clampPaneWidths } from "./110-init.js";
 import { fmtBytes } from "./30-conversations.js";
@@ -16,6 +16,7 @@ import { runCompactCommand } from "./40-nav-composer.js";
     text: null,
     binary: false,
     absPath: "",
+    truncated: false,
     rawMode: false,
     isBrowser: false,
     headed: false,
@@ -205,9 +206,25 @@ import { runCompactCommand } from "./40-nav-composer.js";
       box.querySelector("#pd-start-demo").addEventListener("click", () => $("browser-demo-btn")?.click());
       body.append(box);
     } else {
-      const codeStr = previewState.rawMode ? (previewState.html || "") : (previewState.text || "无内容");
+      const codeStr = previewState.rawMode ? (previewState.html || "") : (previewState.text ?? "");
       const extHint = (previewState.absPath || previewState.url || "").split(".").pop() || (previewState.html ? "html" : "");
-      body.append(buildCodePreviewEl(codeStr, extHint));
+      const canEdit = Boolean(previewState.absPath && !previewState.binary);
+      body.append(buildCodePreviewEl(codeStr, extHint, {
+        editable: canEdit,
+        truncated: Boolean(previewState.truncated),
+        confirmDiscard: () => appConfirm({ title: "放弃未保存的更改？", msg: "当前文件有未保存的修改，确定返回预览吗？", okText: "放弃更改", cancelText: "继续编辑" }),
+        onSave: async (nextContent) => {
+          try {
+            await invoke("save_preview_file", { path: previewState.absPath, content: nextContent });
+            if (previewState.rawMode) previewState.html = nextContent;
+            else previewState.text = nextContent;
+            toast(`已保存：${previewState.title || previewState.absPath}`);
+          } catch (err) {
+            toast("保存失败: " + String(err));
+            throw err;
+          }
+        },
+      }));
     }
   }
 
@@ -291,6 +308,7 @@ import { runCompactCommand } from "./40-nav-composer.js";
               html: p.kind === "html" || p.kind === "svg" ? p.content : null,
               text: p.kind === "text" ? p.content : null,
               binary: p.kind === "binary",
+              truncated: Boolean(p.truncated),
             });
           } catch (err) {}
         });
@@ -372,7 +390,7 @@ import { runCompactCommand } from "./40-nav-composer.js";
     if (wsTree.extFiles.size) {
       const head = document.createElement("div");
       head.className = "ws-tree-section";
-      head.innerHTML = `🌐 工作区外 <span class="ws-tree-section__count">${wsTree.extFiles.size}</span>`;
+      head.innerHTML = `${uiIcon("globe", "ui-ico--muted")} 工作区外 <span class="ws-tree-section__count">${wsTree.extFiles.size}</span>`;
       wrap.append(head);
       for (const ent of wsTree.extFiles.values()) {
         const row = document.createElement("div");
@@ -381,7 +399,7 @@ import { runCompactCommand } from "./40-nav-composer.js";
         row.style.paddingLeft = "20px";
         row.innerHTML = `
           <span class="ws-tree-arrow ws-tree-arrow--leaf"></span>
-          <span class="ws-tree-name" title="${esc(ent.abs_path)}">📄 ${esc(ent.name)}</span>
+          <span class="ws-tree-name" title="${esc(ent.abs_path)}">${uiIcon("file", "ui-ico--muted")} ${esc(ent.name)}</span>
           <button class="st-btn st-btn--xs ws-tree-reveal" type="button" title="在资源管理器中显示">定位</button>`;
         row.querySelector(".ws-tree-reveal").addEventListener("click", (e) => {
           e.stopPropagation();
@@ -400,6 +418,7 @@ import { runCompactCommand } from "./40-nav-composer.js";
               html: p.kind === "html" || p.kind === "svg" ? p.content : null,
               text: p.kind === "text" ? p.content : null,
               binary: p.kind === "binary",
+              truncated: Boolean(p.truncated),
             });
           } catch (err) {
             toast("无法预览文件: " + err);
@@ -423,7 +442,7 @@ import { runCompactCommand } from "./40-nav-composer.js";
           : "";
         row.innerHTML = `
           ${isDir ? `<span class="ws-tree-arrow${expanded ? " is-open" : ""}">▸</span>` : `<span class="ws-tree-arrow ws-tree-arrow--leaf"></span>`}
-          <span class="ws-tree-name" title="${esc(ent.rel_path)}">${isDir ? "📁" : "📄"} ${esc(ent.name)}</span>
+          <span class="ws-tree-name" title="${esc(ent.rel_path)}">${uiIcon(isDir ? "folder" : "file", "ui-ico--muted")} ${esc(ent.name)}</span>
           ${chg ? `<span class="ws-tree-dot" title="本会话/未提交更改"></span>` : ""}
           ${diffTxt ? `<span class="ws-tree-badge">${diffTxt}</span>` : ""}
           <button class="st-btn st-btn--xs ws-tree-reveal" type="button" title="在资源管理器中显示">定位</button>`;
@@ -452,6 +471,7 @@ import { runCompactCommand } from "./40-nav-composer.js";
                 html: p.kind === "html" || p.kind === "svg" ? p.content : null,
                 text: p.kind === "text" ? p.content : null,
                 binary: p.kind === "binary",
+                truncated: Boolean(p.truncated),
               });
             } catch (err) {
               toast("无法预览文件: " + err);
@@ -566,6 +586,7 @@ import { runCompactCommand } from "./40-nav-composer.js";
       text: opts.text ?? null,
       binary: Boolean(opts.binary),
       absPath: stripWinPrefix(opts.absPath || (opts.url && opts.url !== "-" && !/^https?:\/\//i.test(opts.url) ? opts.url : "")),
+      truncated: Boolean(opts.truncated),
       rawMode: false,
       isBrowser: false,
     });

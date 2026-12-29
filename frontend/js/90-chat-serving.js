@@ -1,6 +1,6 @@
 // Personal Harness — new conversation, serving view, assistant card, chat dispatch
-import { activeConv, appendCompactNoticeCard, buildMessageFooter, clearApprovalDock, clearPendingQuote, makeConv, renderConversations, renderEmptyState, saveConversations } from "./30-conversations.js";
-import { $, appPrompt, appState, esc, fmtSecs, fmtTokens, invoke, patchState, runRefresh, stripWinPrefix, tauriDialog, toast } from "./00-core.js";
+import { activeConv, appendCompactNoticeCard, buildMessageFooter, clearApprovalDock, clearPendingQuote, makeConv, renderConversations, renderEmptyState, renderUserQuoteHtml, saveConversations } from "./30-conversations.js";
+import { $, appPrompt, appState, esc, fmtSecs, fmtTokens, invoke, patchState, runRefresh, stripWinPrefix, tauriDialog, toast, uiIcon } from "./00-core.js";
 import { applyAppearanceSettings, openSettingsModal, renderSettingsTools } from "./100-settings.js";
 import { autoResizePrompt, closeAllPopovers, exportActiveConversation, openWebsitePreview, pickFolderForWorkdir, pickPreviewLocalFile, renderAttachments, runCompactCommand, showSlashHelpCard, startLoopCommand, stopLoopCommand, switchTab, updateEffortUI, updatePermissionUI } from "./40-nav-composer.js";
 import { fillPromptPanel } from "./50-configs-prompt.js";
@@ -290,7 +290,7 @@ import { renderPlugins } from "./60-plugins-mcp.js";
         const diffHtml = (c.added > 0 || c.removed > 0)
           ? `<span class="action-diff"><span class="action-diff__add">+${c.added}</span> <span class="action-diff__rem">-${c.removed}</span></span>`
           : "";
-        return `<span class="action-chip" data-reveal="${esc(c.raw)}" title="${esc(c.raw)}">📄 ${esc(c.name)}</span>${diffHtml}`;
+        return `<span class="action-chip" data-reveal="${esc(c.raw)}" title="${esc(c.raw)}">${uiIcon("file", "ui-ico--xs ui-ico--muted")} ${esc(c.name)}</span>${diffHtml}`;
       })
       .join("");
 
@@ -723,9 +723,11 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     let sendText = text;
     let displayText = trimmed;
     const activeQuote = quoteOverride !== undefined ? quoteOverride : appState.pendingQuote;
-    if (activeQuote) {
-      const q = activeQuote;
-      sendText = `> 引用(${q.role === "assistant" ? "助手" : "用户"}): ${q.text}\n\n${text}`;
+    const savedQuote = activeQuote && activeQuote.text
+      ? { role: activeQuote.role || "assistant", text: String(activeQuote.text) }
+      : null;
+    if (savedQuote) {
+      sendText = formatPromptWithQuote(text, savedQuote);
       if (quoteOverride === undefined) clearPendingQuote();
     }
 
@@ -739,6 +741,7 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     const userEnt = {
       role: "user",
       text: displayText,
+      quote: savedQuote,
       attachments: atts.map((a) => ({ name: a.name, kind: a.kind })),
     };
     const userIdx = conv.entries.push(userEnt) - 1;
@@ -770,10 +773,11 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     const userMsg = document.createElement("div");
     userMsg.className = "msg msg--user";
     const steerHtml = userEnt.interjected ? `<div class="msg__steer-tag">中途插话</div>` : "";
+    const quoteHtml = renderUserQuoteHtml(userEnt.quote);
     const attHtml = Array.isArray(userEnt.attachments) && userEnt.attachments.length
       ? `<div class="msg__atts">${userEnt.attachments.map((a) => `<span class="msg__att-tag">${esc(a.name)}</span>`).join("")}</div>`
       : "";
-    userMsg.innerHTML = `${steerHtml}${attHtml}<div class="msg__bubble">${esc(userEnt.text || "(已附加文件)")}</div>`;
+    userMsg.innerHTML = `${steerHtml}${quoteHtml}${attHtml}<div class="msg__bubble">${esc(userEnt.text || "(已附加文件)")}</div>`;
     userMsg.append(buildMessageFooter(userEnt, userIdx));
     $("chat-thread").append(userMsg);
   }
@@ -984,6 +988,7 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     const userEnt = {
       role: "user",
       text,
+      quote: quote && quote.text ? { role: quote.role || "assistant", text: String(quote.text) } : null,
       attachments: atts.map((a) => ({ name: a.name, kind: a.kind })),
       interjected: true,
     };
@@ -1101,7 +1106,7 @@ import { renderPlugins } from "./60-plugins-mcp.js";
         item.atts.forEach((a) => {
           const tag = document.createElement("span");
           tag.className = "queue-item__att";
-          tag.textContent = `📎 ${a.name || "附件"}`;
+          tag.innerHTML = `${uiIcon("paperclip", "ui-ico--xs ui-ico--muted")} <span>${esc(a.name || "附件")}</span>`;
           attsEl.append(tag);
         });
         body.append(attsEl);

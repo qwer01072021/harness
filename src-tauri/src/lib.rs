@@ -1754,15 +1754,55 @@ fn read_preview_at(resolved: std::path::PathBuf) -> Result<Value, String> {
             "abs_path": resolved.to_string_lossy(),
         }));
     }
+    let truncated = bytes.len() > max_bytes;
     let mut text = String::from_utf8_lossy(slice).to_string();
-    if bytes.len() > max_bytes {
+    if truncated {
         text.push_str("\n\n... [文件较大，预览已截断至前 512 KB；可点击“打开”使用默认编辑器查看完整内容]");
     }
     Ok(json!({
         "kind": if ext == "svg" { "svg" } else if ext == "html" || ext == "htm" { "html" } else { "text" },
         "ext": ext,
         "size": size,
+        "truncated": truncated,
         "content": text,
+        "abs_path": resolved.to_string_lossy(),
+    }))
+}
+
+#[tauri::command]
+async fn save_preview_file(
+    state: tauri::State<'_, Arc<SharedState>>,
+    path: String,
+    content: String,
+) -> Result<Value, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("文件路径不能为空".into());
+    }
+    let resolved = {
+        let p = std::path::PathBuf::from(trimmed);
+        if p.is_absolute() {
+            if !p.is_file() {
+                return Err(format!("文件不存在或不是普通文件: {}", p.display()));
+            }
+            p
+        } else {
+            let (workdir, allow_outside) = {
+                let sess = state.session.lock().await;
+                (sess.workdir.clone(), sess.allow_outside)
+            };
+            let target = crate::tools::resolve_safe_path(&workdir, trimmed, allow_outside)?;
+            if !target.is_file() {
+                return Err(format!("文件不存在或不是普通文件: {}", target.display()));
+            }
+            target
+        }
+    };
+    std::fs::write(&resolved, content.as_bytes()).map_err(|e| format!("保存失败: {e}"))?;
+    let size = content.len() as u64;
+    Ok(json!({
+        "ok": true,
+        "size": size,
         "abs_path": resolved.to_string_lossy(),
     }))
 }
@@ -2484,6 +2524,7 @@ pub fn run() {
             save_builtin_prompt_config,
             read_preview_file,
             read_preview_file_abs,
+            save_preview_file,
             browser_ui_action,
             get_monitor_snapshot,
             set_context_conv,

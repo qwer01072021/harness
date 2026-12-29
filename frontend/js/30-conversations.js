@@ -1,5 +1,5 @@
 // Personal Harness — conversation persistence, thread rendering
-import { $, STORAGE_CONVS, appConfirm, appState, esc, fmtAge, fmtSecs, invoke, patchState, stripWinPrefix, toast } from "./00-core.js";
+import { $, STORAGE_CONVS, appConfirm, appState, esc, fmtAge, fmtSecs, invoke, patchState, stripWinPrefix, toast, uiIcon } from "./00-core.js";
 import { autoResizePrompt, stopLoopCommand, switchTab } from "./40-nav-composer.js";
 import { createActionGroupElement, createAssistantCard, dispatchPromptSubmission, renderQueueDock, scrollBottom, updateThinkingIndicator } from "./90-chat-serving.js";
 import { openPreviewDrawer } from "./20-preview-dock.js";
@@ -180,7 +180,7 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
       <div class="todo-card__list">
         ${stages
           .map((s) => {
-            const icon = s.status === "done" ? "✓" : s.status === "in_progress" ? "◐" : "○";
+            const icon = s.status === "done" ? uiIcon("check", "ui-ico--xs") : s.status === "in_progress" ? uiIcon("loader", "ui-ico--xs") : uiIcon("circle", "ui-ico--xs");
             return `<div class="todo-stage" data-status="${esc(s.status)}"><span>${icon}</span><span>${esc(s.title)}</span></div>`;
           })
           .join("")}
@@ -226,7 +226,7 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
       .map((it) => stripWinPrefix(it.rel_path || it.abs_path || it.title || "").split(/[\\/]/).pop())
       .filter(Boolean);
     const shown = names.slice(0, 3).join("、") + (names.length > 3 ? ` 等 ${names.length} 项` : "");
-    bar.innerHTML = `📁 本轮修改 · ${names.length} 个文件<span class="artifact-summary__names">${esc(shown)}</span><span class="artifact-summary__go">在侧栏查看 ›</span>`;
+    bar.innerHTML = `${uiIcon("folder", "ui-ico--muted")} 本轮修改 · ${names.length} 个文件<span class="artifact-summary__names">${esc(shown)}</span><span class="artifact-summary__go">在侧栏查看 ›</span>`;
     bar.onclick = () => {
       // 派发所有文件路径，让树依次登记并展开
       for (const it of items) {
@@ -251,17 +251,37 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
       ? `已压缩较早的 ${info.summarized_count} 条消息${pctText} · ${srcLabel}`
       : (info.message || "暂无可压缩的消息");
     box.innerHTML = info.ok && info.summary
-      ? `<div class="compact-card__title">🗜 ${esc(msg)}</div><details><summary>查看压缩摘要</summary><pre>${esc(info.summary)}</pre></details>`
-      : `<div class="compact-card__title">🗜 ${esc(msg)}</div>`;
+      ? `<div class="compact-card__title">${uiIcon("compact", "ui-ico--muted")} ${esc(msg)}</div><details><summary>查看压缩摘要</summary><pre>${esc(info.summary)}</pre></details>`
+      : `<div class="compact-card__title">${uiIcon("compact", "ui-ico--muted")} ${esc(msg)}</div>`;
     $("chat-thread").append(box);
     scrollBottom();
   }
 
+  export function renderUserQuoteHtml(quote) {
+    if (!quote || !quote.text) return "";
+    const roleLabel = quote.role === "assistant" ? "助手" : "用户";
+    return `<div class="msg__quote" title="点击展开 / 收起引用内容"><span class="msg__quote-tag">引用${roleLabel}</span><span class="msg__quote-text">${esc(quote.text)}</span></div>`;
+  }
+
+  function getSelectedTextWithin(container) {
+    const sel = window.getSelection?.();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return "";
+    const text = String(sel.toString() || "").trim();
+    if (!text) return "";
+    const range = sel.getRangeAt(0);
+    const common = range.commonAncestorContainer;
+    const node = common && common.nodeType === 1 ? common : common?.parentElement;
+    if (!container || !node || !container.contains(node)) return "";
+    return text;
+  }
+
   export function setPendingQuote(role, text) {
-    const snippet = String(text || "").replace(/\s+/g, " ").trim();
-    if (!snippet) return;
-    patchState({ pendingQuote: { role, text: snippet.slice(0, 600) } });
-    $("quote-banner-text").textContent = snippet.length > 90 ? snippet.slice(0, 90) + "…" : snippet;
+    const raw = String(text || "").replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+    if (!raw) return;
+    const stored = raw.slice(0, 1200);
+    const preview = raw.replace(/\s+/g, " ");
+    patchState({ pendingQuote: { role, text: stored } });
+    $("quote-banner-text").textContent = preview.length > 90 ? preview.slice(0, 90) + "…" : preview;
     $("quote-banner").hidden = false;
     $("prompt-input").focus();
   }
@@ -273,6 +293,94 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
   }
 
   $("quote-clear-btn").addEventListener("click", clearPendingQuote);
+
+  // Floating "引用选中" button when user selects text inside any chat message
+  (() => {
+    const thread = $("chat-thread");
+    if (!thread) return;
+    let pop = null;
+    let activeSel = null;
+
+    const ensurePop = () => {
+      if (pop) return pop;
+      pop = document.createElement("button");
+      pop.type = "button";
+      pop.className = "quote-sel-popover";
+      pop.hidden = true;
+      pop.innerHTML = `<span>“</span><span>引用选中</span>`;
+      pop.addEventListener("mousedown", (e) => {
+        // Keep browser text selection alive until click fires
+        e.preventDefault();
+      });
+      pop.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (activeSel && activeSel.text) {
+          setPendingQuote(activeSel.role, activeSel.text);
+        }
+        window.getSelection?.()?.removeAllRanges();
+        hidePop();
+      });
+      document.body.append(pop);
+      return pop;
+    };
+
+    const hidePop = () => {
+      activeSel = null;
+      if (pop) pop.hidden = true;
+    };
+
+    const updateFromSelection = () => {
+      const sel = window.getSelection?.();
+      if (!sel || sel.isCollapsed || !sel.rangeCount) {
+        hidePop();
+        return;
+      }
+      const text = String(sel.toString() || "").trim();
+      if (!text) {
+        hidePop();
+        return;
+      }
+      const range = sel.getRangeAt(0);
+      const startEl = range.startContainer?.nodeType === 1 ? range.startContainer : range.startContainer?.parentElement;
+      const msgEl = startEl?.closest?.("#chat-thread .msg");
+      if (!msgEl || !thread.contains(msgEl)) {
+        hidePop();
+        return;
+      }
+      // Do not offer selection quote from inside our own quote block / footer buttons
+      if (startEl?.closest?.(".msg-foot")) {
+        hidePop();
+        return;
+      }
+      const role = msgEl.classList.contains("msg--user") ? "user" : "assistant";
+      const rect = range.getBoundingClientRect();
+      if (!rect || (rect.width === 0 && rect.height === 0)) {
+        hidePop();
+        return;
+      }
+      const btn = ensurePop();
+      activeSel = { role, text };
+      const top = Math.max(46, rect.top - 8);
+      const left = Math.min(window.innerWidth - 64, Math.max(64, rect.left + rect.width / 2));
+      btn.style.top = `${top}px`;
+      btn.style.left = `${left}px`;
+      btn.hidden = false;
+    };
+
+    thread.addEventListener("mouseup", () => setTimeout(updateFromSelection, 0));
+    thread.addEventListener("keyup", () => setTimeout(updateFromSelection, 0));
+    thread.addEventListener("scroll", hidePop, { passive: true });
+    thread.addEventListener("click", (e) => {
+      const q = e.target.closest?.(".msg__quote");
+      if (q && !String(window.getSelection?.()?.toString() || "").trim()) {
+        q.classList.toggle("is-expanded");
+      }
+    });
+    document.addEventListener("mousedown", (e) => {
+      if (pop && !pop.hidden && !pop.contains(e.target)) hidePop();
+    });
+    window.addEventListener("resize", hidePop);
+  })();
 
   export async function branchConversationAt(entryIdx) {
     if (appState.busy) return;
@@ -301,10 +409,11 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
     }
     if (userIdx < 0) return;
     const promptText = conv.entries[userIdx].text || "";
+    const promptQuote = conv.entries[userIdx].quote || null;
     conv.entries = conv.entries.slice(0, userIdx);
     saveConversations();
     await switchConversation(conv.id);
-    await dispatchPromptSubmission(promptText, []);
+    await dispatchPromptSubmission(promptText, [], promptQuote);
   }
 
   export function buildMessageFooter(ent, idx) {
@@ -339,7 +448,9 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
         btn.classList.add("is-ok");
         setTimeout(() => btn.classList.remove("is-ok"), 1200);
       } else if (act === "quote") {
-        setPendingQuote(ent.role, ent.text || "");
+        const msgEl = foot.closest(".msg");
+        const selected = getSelectedTextWithin(msgEl);
+        setPendingQuote(ent.role, selected || ent.text || "");
       } else if (act === "branch") {
         branchConversationAt(idx);
       } else if (act === "retry") {
@@ -371,10 +482,11 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
         const userMsg = document.createElement("div");
         userMsg.className = "msg msg--user";
         const steerHtml = ent.interjected ? `<div class="msg__steer-tag">中途插话</div>` : "";
+        const quoteHtml = renderUserQuoteHtml(ent.quote);
         const attHtml = Array.isArray(ent.attachments) && ent.attachments.length
           ? `<div class="msg__atts">${ent.attachments.map((a) => `<span class="msg__att-tag">${esc(a.name)}</span>`).join("")}</div>`
           : "";
-        userMsg.innerHTML = `${steerHtml}${attHtml}<div class="msg__bubble">${esc(ent.text || "(已附加文件)")}</div>`;
+        userMsg.innerHTML = `${steerHtml}${quoteHtml}${attHtml}<div class="msg__bubble">${esc(ent.text || "(已附加文件)")}</div>`;
         userMsg.append(buildMessageFooter(ent, idx));
         thread.append(userMsg);
       } else {

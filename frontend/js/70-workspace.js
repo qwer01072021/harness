@@ -1,5 +1,5 @@
 // Personal Harness — workspace folder explorer
-import { $, appConfirm, appPrompt, appState, esc, invoke, patchState, stripWinPrefix, toast } from "./00-core.js";
+import { $, appConfirm, appPrompt, appState, esc, invoke, patchState, stripWinPrefix, toast, uiIcon } from "./00-core.js";
 import { buildCodePreviewEl } from "./10-highlight.js";
 import { fmtBytes } from "./30-conversations.js";
 import { revealPath } from "./50-configs-prompt.js";
@@ -53,7 +53,21 @@ import { revealPath } from "./50-configs-prompt.js";
           invoke("open_file_external", { path: res.abs_path || ent.abs_path }).catch((err) => toast(String(err)));
         });
       } else {
-        body.append(buildCodePreviewEl(res.content || "", res.ext || ent.name));
+        const targetPath = stripWinPrefix(res.abs_path || ent.abs_path || "");
+        body.append(buildCodePreviewEl(res.content ?? "", res.ext || ent.name, {
+          editable: Boolean(targetPath),
+          truncated: Boolean(res.truncated),
+          confirmDiscard: () => appConfirm({ title: "放弃未保存的更改？", msg: "当前文件有未保存的修改，确定返回预览吗？", okText: "放弃更改", cancelText: "继续编辑" }),
+          onSave: async (nextContent) => {
+            try {
+              await invoke("save_preview_file", { path: targetPath, content: nextContent });
+              toast(`已保存：${ent.name}`);
+            } catch (err) {
+              toast("保存失败: " + String(err));
+              throw err;
+            }
+          },
+        }));
       }
     } catch (err) {
       toast("无法预览文件: " + err);
@@ -80,7 +94,7 @@ import { revealPath } from "./50-configs-prompt.js";
         row.draggable = true;
         row.innerHTML = `
           <button type="button" class="ws-entry-main ${ent.is_dir ? "ws-entry-main--dir" : ""}">
-            <span>${ent.is_dir ? "📁" : "📄"}</span>
+            <span>${uiIcon(ent.is_dir ? "folder" : "file", ent.is_dir ? "" : "ui-ico--muted")}</span>
             <span class="ws-entry-name" title="${esc(ent.abs_path)}">${esc(ent.name)}</span>
           </button>
           <span class="ws-entry-size">${ent.is_dir ? "文件夹" : esc(fmtBytes(ent.size))}</span>

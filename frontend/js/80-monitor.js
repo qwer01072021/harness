@@ -49,15 +49,20 @@ import { disconnectCloudMode, getActiveCloudMeta, revealPath, updateComposerMode
     $("top-perf-speed").textContent = isKnowledge
       ? `${tokS.toFixed(1)} 词元/秒`
       : `${tokS.toFixed(1)} tok/s · ${Math.round(ppts)} ppts`;
+    const ctxLevel = ctxPct >= 88 ? "danger" : ctxPct >= 70 ? "warn" : "ok";
     $("top-perf-ctx").textContent = `${fmtTokens(promptTokens)} / ${fmtTokens(ctxLimit)}`;
-    $("top-ctx-fill").style.width = `${ctxPct.toFixed(1)}%`;
+    const topCtxFill = $("top-ctx-fill");
+    topCtxFill.style.width = `${ctxPct.toFixed(1)}%`;
+    topCtxFill.dataset.level = ctxLevel;
 
     $("cs-turns-text").textContent = isKnowledge
       ? `${turns} 轮对话 · ${tokS.toFixed(1)} 词元/秒`
       : `${turns} 轮 ${steps} 步 · ${tokS.toFixed(1)} tok/s`;
     $("cs-cache-text").textContent = `${fmtTokens(promptTokens)} · 缓存 ${cachePct}%`;
     $("cs-pct-text").textContent = `${ctxPct.toFixed(1)}%`;
-    $("cs-ring-fg").style.strokeDashoffset = (31.42 - (31.42 * ctxPct) / 100).toFixed(2);
+    const csRingFg = $("cs-ring-fg");
+    csRingFg.style.strokeDashoffset = (31.42 - (31.42 * ctxPct) / 100).toFixed(2);
+    csRingFg.dataset.level = ctxLevel;
     $("cs-daily-text").textContent = `今日 ${fmtTokens(daily)} · 会话 ${fmtTokens(sessionTokens)}`;
   }
 
@@ -203,7 +208,12 @@ import { disconnectCloudMode, getActiveCloudMeta, revealPath, updateComposerMode
       const vramTotalGb = Math.max(0.1, (hw.gpu_mem_total || 1) / (1024 ** 3));
       const ramUsedGb = (hw.ram_used || 0) / (1024 ** 3);
       const ramTotalGb = Math.max(0.1, (hw.ram_total || 1) / (1024 ** 3));
-      const expSlots = eng.expert_slots ?? "-";
+      const vramInfo = eng.vram || {};
+      const expSlotsNum = Number(eng.expert_slots ?? vramInfo.expert_slots ?? 0) || 0;
+      const expTotalNum = Number(eng.experts ?? vramInfo.expert_slots_full ?? 0) || 0;
+      const expMibNum = Number(eng.expert_cache_mib ?? vramInfo.expert_cache_mib ?? 0) || 0;
+      const expFullNum = Number(eng.expert_cache_full_mib ?? vramInfo.expert_cache_full_mib ?? 0) || 0;
+      const expSlots = expSlotsNum > 0 ? expSlotsNum : "-";
 
       const cards = [
         {
@@ -284,10 +294,26 @@ import { disconnectCloudMode, getActiveCloudMeta, revealPath, updateComposerMode
       $("mon-ctx-frac").textContent = `${fmtTokens(activePrompt)} / ${fmtTokens(ctxMax)}`;
       $("mon-ctx-arc").style.strokeDashoffset = (289.03 - (289.03 * ctxPct) / 100).toFixed(2);
 
-      const expMib = eng.expert_cache_mib;
-      const expFull = eng.expert_cache_full_mib;
-      $("mon-experts-val").textContent = expSlots !== "-" && expMib != null ? `${expSlots} · ${(expMib / 1024).toFixed(1)} GB` : "-";
-      const expPct = expFull ? Math.min(100, (expMib / expFull) * 100) : 0;
+      if (expSlotsNum > 0 && expMibNum > 0) {
+        const slotPart = expTotalNum > 0 ? `${expSlotsNum} / ${expTotalNum}` : `${expSlotsNum}`;
+        $("mon-experts-val").textContent = `${slotPart} · ${(expMibNum / 1024).toFixed(1)} GB`;
+      } else if (expSlotsNum > 0 && expTotalNum > 0) {
+        $("mon-experts-val").textContent = `${expSlotsNum} / ${expTotalNum}`;
+      } else if (expSlotsNum > 0) {
+        $("mon-experts-val").textContent = `${expSlotsNum} 个`;
+      } else if (expMibNum > 0) {
+        $("mon-experts-val").textContent = `${(expMibNum / 1024).toFixed(1)} GB`;
+      } else {
+        $("mon-experts-val").textContent = "-";
+      }
+      // Match Strata monitor formula: expert_slots / experts, then elastic full MiB, then cache share of VRAM
+      const expPct = (expSlotsNum > 0 && expTotalNum > 0)
+        ? Math.min(100, (expSlotsNum / expTotalNum) * 100)
+        : (expMibNum > 0 && expFullNum > 0)
+          ? Math.min(100, (expMibNum / expFullNum) * 100)
+          : (expMibNum > 0 && hw.gpu_mem_total > 0)
+            ? Math.min(100, ((expMibNum * 1048576) / hw.gpu_mem_total) * 100)
+            : 0;
       $("mon-experts-bar").style.width = `${expPct.toFixed(1)}%`;
 
       const ramPct = Math.min(100, (ramUsedGb / ramTotalGb) * 100);

@@ -1,6 +1,6 @@
 // Personal Harness — 上下文洞察与管理
 // 概览 · 洞察（首页合并） / 时间线 / 浏览器 / 事件 / 文件活动 / 命令执行 + /context 命令
-import { $, appState, esc, fmtTokens, invoke, toast } from "./00-core.js";
+import { $, appState, esc, fmtTokens, invoke, toast, uiIcon } from "./00-core.js";
 import { activeConv, switchConversation } from "./30-conversations.js";
 import { renderMarkdown } from "./10-highlight.js";
 
@@ -405,8 +405,8 @@ function renderEvents(body, d) {
   evs.sort((a, b) => Number(b.ts || 0) - Number(a.ts || 0));
   const filters = [["all", "全部"], ["compact", "压缩"], ["inject", "注入"], ["model_switch", "模型切换"]];
   const shown = ctxEventFilter === "all" ? evs : evs.filter((e) => e.kind === ctxEventFilter);
-  const icons = { compact: "🗜️", inject: "💉", model_switch: "🔀", longest: "⏱️", most_added: "📈" };
-  const typeMeta = { compact: ["压缩", "#a855f7"], inject: ["注入", "#06b6d4"], model_switch: ["模型切换", "#f59e0b"], longest: ["最长步骤", "#3b82f6"], most_added: ["新增最多", "#10b981"] };
+  const icons = { compact: uiIcon("compact", "ui-ico--muted"), inject: uiIcon("inject", "ui-ico--muted"), model_switch: uiIcon("shuffle", "ui-ico--muted"), longest: uiIcon("timer", "ui-ico--muted"), most_added: uiIcon("trending", "ui-ico--muted") };
+  const typeMeta = { compact: ["压缩", "#818cf8"], inject: ["注入", "#38bdf8"], model_switch: ["模型切换", "#f59e0b"], longest: ["最长步骤", "#60a5fa"], most_added: ["新增最多", "#10b981"] };
   body.innerHTML = `
     <div class="ctx-toolbar"><div class="ctx-pills">${filters.map(([k, l]) => `<button data-evf="${k}" class="${ctxEventFilter === k ? "is-active" : ""}">${l}</button>`).join("")}</div></div>
     <div class="ctx-card">${shown.length ? shown.map((e) => `

@@ -1,5 +1,5 @@
 // Personal Harness — navigation, popovers, attachments, composer, slash commands
-import { $, EFFORT_LABELS, PERM_LABELS, appPrompt, appState, applyThemeChoice, esc, invoke, patchState, stripWinPrefix, tauriDialog, tauriEvent, toast } from "./00-core.js";
+import { $, EFFORT_LABELS, PERM_LABELS, appPrompt, appState, applyThemeChoice, esc, invoke, patchState, stripWinPrefix, tauriDialog, tauriEvent, toast, uiIcon } from "./00-core.js";
 import { activeConv, appendCompactNoticeCard, renderConversations, saveConversations } from "./30-conversations.js";
 import { applyAppearanceSettings, closeSettingsModal, openCloudApiSettings, openSettingsModal } from "./100-settings.js";
 import { closePreviewDrawer, openPreviewDrawer, openRightDock } from "./20-preview-dock.js";
@@ -179,7 +179,7 @@ import { isCloudModeActive, renderComposerModelMenu, updateWorkdirUI } from "./5
       if (a.kind === "image" && a.data_url) {
         return `<span class="att-chip att-chip--img" title="${esc(a.path || a.name)}"><img class="att-chip__thumb" src="${esc(a.data_url)}" alt="${esc(a.name)}"><button class="att-chip__rm" type="button" data-idx="${idx}" title="移除">×</button></span>`;
       }
-      return `<span class="att-chip" title="${esc(a.path || a.name)}"><span>${a.kind === "folder" ? "📁" : "📎"}</span><span>${esc(a.name)}</span><button class="att-chip__rm" type="button" data-idx="${idx}">×</button></span>`;
+      return `<span class="att-chip" title="${esc(a.path || a.name)}"><span>${uiIcon(a.kind === "folder" ? "folder" : "paperclip", "ui-ico--xs ui-ico--muted")}</span><span>${esc(a.name)}</span><button class="att-chip__rm" type="button" data-idx="${idx}">×</button></span>`;
     }).join("");
   }
 
@@ -394,7 +394,7 @@ import { isCloudModeActive, renderComposerModelMenu, updateWorkdirUI } from "./5
     }
     stopLoopCommand(true);
     const labelMs = spec.intervalMs >= 60_000 ? `${Math.round(spec.intervalMs / 60_000)} 分钟` : `${Math.round(spec.intervalMs / 1000)} 秒`;
-    $("loop-banner-text").textContent = `🔄 定时循环中（每 ${labelMs}）: ${spec.prompt}`;
+    $("loop-banner-text").textContent = `定时循环中（每 ${labelMs}）：${spec.prompt}`;
     $("loop-banner").hidden = false;
     activeLoop = {
       prompt: spec.prompt,
@@ -460,6 +460,7 @@ import { isCloudModeActive, renderComposerModelMenu, updateWorkdirUI } from "./5
         html: res.kind === "html" || res.kind === "svg" ? res.content : null,
         text: res.kind === "text" ? res.content : null,
         binary: res.kind === "binary",
+        truncated: Boolean(res.truncated),
       });
     } catch (err) {
       toast("无法预览文件: " + err);

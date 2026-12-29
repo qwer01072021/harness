@@ -26,6 +26,24 @@ import { esc } from "./00-core.js";
   ]);
   export const HL_SQL_KW = /^(?:SELECT|FROM|WHERE|INSERT|INTO|VALUES|UPDATE|SET|DELETE|CREATE|DROP|ALTER|TABLE|INDEX|JOIN|LEFT|RIGHT|INNER|OUTER|ON|AS|ORDER|BY|GROUP|HAVING|LIMIT|OFFSET|DISTINCT|UNION|ALL|AND|OR|NOT|NULL|TRUE|FALSE|CASE|WHEN|THEN|ELSE|END|IN|IS|LIKE|EXISTS|COUNT|SUM|AVG|MIN|MAX)$/i;
 
+  export const PLAIN_TEXT_LANGS = new Set([
+    "md", "markdown", "mdx", "txt", "text", "log", "csv", "tsv", "rst", "adoc", "org", "plain", "plaintext",
+  ]);
+  export const CODE_LANGS = new Set([
+    "js", "mjs", "cjs", "jsx", "ts", "tsx", "rs", "rust", "py", "python",
+    "html", "htm", "xml", "svg", "css", "scss", "less", "sass",
+    "json", "jsonc", "yaml", "yml", "toml", "ini", "conf", "env",
+    "sh", "bash", "zsh", "ps1", "powershell", "bat", "cmd",
+    "sql", "c", "h", "cpp", "hpp", "cc", "cs", "java", "kt", "go",
+    "php", "rb", "lua", "r", "swift", "dart", "vue", "svelte",
+  ]);
+
+  export function isPlainTextLang(hint = "") {
+    const clean = String(hint || "").toLowerCase().replace(/^.*\./, "").trim();
+    if (!clean) return false;
+    return PLAIN_TEXT_LANGS.has(clean) || !CODE_LANGS.has(clean);
+  }
+
   export function detectCodeLang(hint = "", code = "") {
     const clean = String(hint || "").toLowerCase().replace(/^.*\./, "").trim();
     if (clean) return clean;
@@ -366,28 +384,143 @@ import { esc } from "./00-core.js";
 
   export function highlightCodeHtml(code, langHint = "") {
     const src = String(code || "");
+    if (isPlainTextLang(langHint)) return esc(src);
     const lang = detectCodeLang(langHint, src);
+    if (isPlainTextLang(lang)) return esc(src);
     if (lang === "html" || lang === "htm" || lang === "xml" || lang === "svg") return highlightHtml(src);
     if (lang === "css" || lang === "scss" || lang === "less") return highlightCss(src);
     return highlightCodeTokens(src, lang);
   }
 
-  export function buildCodePreviewEl(code, langHint = "") {
-    const lang = detectCodeLang(langHint, code);
+  export function buildCodePreviewEl(code, langHint = "", opts = {}) {
+    let currentCode = String(code ?? "");
+    const cleanHint = String(langHint || "").toLowerCase().replace(/^.*\./, "").trim();
+    const isPlain = cleanHint ? isPlainTextLang(cleanHint) : false;
+    const lang = cleanHint ? cleanHint : detectCodeLang("", currentCode);
+    const labelPrefix = /^(?:md|markdown|mdx|rst|adoc|org)$/.test(lang)
+      ? "文档预览"
+      : isPlain
+        ? "文本预览"
+        : "代码预览";
+    const editable = Boolean(opts.editable && typeof opts.onSave === "function");
+    const truncated = Boolean(opts.truncated);
+
     const wrap = document.createElement("div");
     wrap.className = "code-preview-wrap";
-    wrap.innerHTML = `
-      <div class="code-preview-head">
-        <span>代码预览 · ${esc(lang.toUpperCase())}</span>
-        <button class="st-btn st-btn--xs" type="button" style="background:#21262d;color:#e6edf3;border-color:#30363d;">复制代码</button>
-      </div>
-      <pre class="code-preview"><code>${highlightCodeHtml(code, lang)}</code></pre>`;
-    const btn = wrap.querySelector("button");
-    btn.addEventListener("click", () => {
-      navigator.clipboard?.writeText(code);
-      btn.textContent = "已复制";
-      setTimeout(() => { btn.textContent = "复制代码"; }, 1200);
-    });
+
+    let editing = false;
+    let dirty = false;
+    let saving = false;
+
+    const renderView = () => {
+      const langTag = lang ? ` · ${esc(lang.toUpperCase())}` : "";
+      const editTitle = truncated ? "文件超过 512 KB 已截断预览，请点击“打开”用外部编辑器修改" : "编辑此文件";
+      const editBtnHtml = editable
+        ? `<button class="st-btn st-btn--xs code-preview-btn" type="button" data-cp-edit ${truncated ? "disabled" : ""} title="${esc(editTitle)}">编辑</button>`
+        : "";
+      const truncHint = truncated
+        ? `<div class="code-preview-hint">文件超过 512 KB，当前为只读截断预览，请使用外部编辑器修改。</div>`
+        : "";
+      wrap.innerHTML = `
+        <div class="code-preview-head">
+          <span class="code-preview-title">${labelPrefix}${langTag}</span>
+          <div class="code-preview-actions">
+            ${editBtnHtml}
+            <button class="st-btn st-btn--xs code-preview-btn" type="button" data-cp-copy>${isPlain ? "复制" : "复制代码"}</button>
+          </div>
+        </div>
+        ${truncHint}
+        <pre class="code-preview${isPlain ? " code-preview--plain" : ""}"><code>${highlightCodeHtml(currentCode, isPlain ? lang : langHint)}</code></pre>`;
+      const copyBtn = wrap.querySelector("[data-cp-copy]");
+      copyBtn?.addEventListener("click", () => {
+        navigator.clipboard?.writeText(currentCode);
+        copyBtn.textContent = "已复制";
+        setTimeout(() => { copyBtn.textContent = isPlain ? "复制" : "复制代码"; }, 1200);
+      });
+      wrap.querySelector("[data-cp-edit]")?.addEventListener("click", () => {
+        if (truncated) return;
+        editing = true;
+        dirty = false;
+        opts.onEditingChange?.(true);
+        renderEditor();
+      });
+    };
+
+    const renderEditor = () => {
+      const langTag = lang ? ` · ${esc(lang.toUpperCase())}` : "";
+      wrap.innerHTML = `
+        <div class="code-preview-head">
+          <span class="code-preview-title">编辑中${langTag}<span class="code-preview-dirty" data-cp-dirty hidden>• 未保存</span></span>
+          <div class="code-preview-actions">
+            <button class="st-btn st-btn--xs st-btn--primary" type="button" data-cp-save title="保存 (Ctrl+S)">保存</button>
+            <button class="st-btn st-btn--xs code-preview-btn" type="button" data-cp-cancel>返回</button>
+          </div>
+        </div>
+        <textarea class="code-editor${isPlain ? " code-editor--plain" : ""}" spellcheck="false" data-cp-textarea></textarea>`;
+      const ta = wrap.querySelector("[data-cp-textarea]");
+      const dirtyEl = wrap.querySelector("[data-cp-dirty]");
+      const saveBtn = wrap.querySelector("[data-cp-save]");
+      const cancelBtn = wrap.querySelector("[data-cp-cancel]");
+      ta.value = currentCode;
+
+      const syncDirty = () => {
+        dirty = ta.value !== currentCode;
+        if (dirtyEl) dirtyEl.hidden = !dirty;
+      };
+
+      const doSave = async () => {
+        if (saving) return;
+        saving = true;
+        const nextVal = ta.value;
+        saveBtn.disabled = true;
+        saveBtn.textContent = "保存中…";
+        try {
+          await opts.onSave(nextVal);
+          currentCode = nextVal;
+          syncDirty();
+          saveBtn.textContent = "已保存";
+          setTimeout(() => {
+            if (saveBtn.isConnected) saveBtn.textContent = "保存";
+          }, 1200);
+        } catch (err) {
+          saveBtn.textContent = "保存";
+        } finally {
+          saving = false;
+          if (saveBtn.isConnected) saveBtn.disabled = false;
+        }
+      };
+
+      ta.addEventListener("input", syncDirty);
+      ta.addEventListener("keydown", (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+          e.preventDefault();
+          doSave();
+          return;
+        }
+        if (e.key === "Tab") {
+          e.preventDefault();
+          const start = ta.selectionStart;
+          const end = ta.selectionEnd;
+          ta.value = ta.value.slice(0, start) + "  " + ta.value.slice(end);
+          ta.selectionStart = ta.selectionEnd = start + 2;
+          syncDirty();
+        }
+      });
+      saveBtn.addEventListener("click", doSave);
+      cancelBtn.addEventListener("click", async () => {
+        if (dirty && typeof opts.confirmDiscard === "function") {
+          const ok = await opts.confirmDiscard();
+          if (!ok) return;
+        }
+        editing = false;
+        dirty = false;
+        opts.onEditingChange?.(false);
+        renderView();
+      });
+      ta.focus();
+    };
+
+    renderView();
     return wrap;
   }
 
