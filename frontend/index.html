@@ -193,6 +193,23 @@
               <path d="M7 5.5h9M7 10h9M7 14.5h9M3.5 5.5h.01M3.5 10h.01M3.5 14.5h.01"/>
             </svg>
           </button>
+          <button class="dock-icon-btn" id="open-palette-btn" type="button" title="命令面板 (Ctrl+K)">
+            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7">
+              <circle cx="9" cy="9" r="5.5"/><path d="m13.2 13.2 3.3 3.3"/>
+            </svg>
+          </button>
+          <div class="export-menu-wrap" style="position:relative;display:inline-flex;">
+            <button class="dock-icon-btn" id="export-conv-btn" type="button" title="导出当前对话">
+              <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7">
+                <path d="M10 3v9.5M6.5 9l3.5 3.5L13.5 9"/><path d="M4 13.5V16a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-2.5"/>
+              </svg>
+            </button>
+            <div class="popover-menu export-conv-menu" id="export-conv-menu" hidden>
+              <button class="popover-item" type="button" data-export-fmt="md">导出 Markdown (.md)</button>
+              <button class="popover-item" type="button" data-export-fmt="html">导出网页 (.html)</button>
+              <button class="popover-item" type="button" data-export-fmt="json">导出 JSON (.json)</button>
+            </div>
+          </div>
           <button class="dock-icon-btn eng-only" data-dock="terminal" type="button" title="内置 PowerShell 终端">
             <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7">
               <path d="m4.5 6.5 4 3.5-4 3.5M10 14h5.5"/>
@@ -1498,6 +1515,10 @@
             <svg class="ui-ico ui-ico--xs" viewBox="0 0 24 24" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></svg>
             <span>命令执行</span>
           </button>
+          <button data-ctxtab="memory" type="button" role="tab" title="管理工作区与全局项目笔记">
+            <svg class="ui-ico ui-ico--xs" viewBox="0 0 24 24" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+            <span>项目笔记</span>
+          </button>
         </div>
         <div class="ctx-body" id="ctx-body"></div>
         <div class="ctx-modal" id="ctx-cmd-modal" hidden>
@@ -2286,7 +2307,20 @@
   </div>
 </div>
 
+<!-- Ctrl+K Command Palette -->
+<div class="modal-backdrop" id="palette-modal" hidden style="z-index:120;align-items:flex-start;padding-top:11vh;">
+  <div class="palette-card" role="dialog" aria-modal="true" aria-label="命令面板">
+    <div class="palette-input-wrap">
+      <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" class="muted"><circle cx="9" cy="9" r="5.5"/><path d="m13.2 13.2 3.3 3.3"/></svg>
+      <input id="palette-input" type="text" placeholder="搜索操作、切换历史对话、导出或压缩上下文… (Esc 关闭)" autocomplete="off">
+      <kbd class="palette-kbd">Esc</kbd>
+    </div>
+    <div class="palette-list" id="palette-list"></div>
+  </div>
+</div>
+
 <script type="module" src="js/00-core.js"></script>
+<script type="module" src="js/05-pure-helpers.js"></script>
 <script type="module" src="js/10-highlight.js"></script>
 <script type="module" src="js/20-preview-dock.js"></script>
 <script type="module" src="js/30-conversations.js"></script>
@@ -2298,6 +2332,7 @@
 <script type="module" src="js/85-model-config.js"></script>
 <script type="module" src="js/90-chat-serving.js"></script>
 <script type="module" src="js/100-settings.js"></script>
+<script type="module" src="js/105-palette.js"></script>
 <script type="module" src="js/110-init.js"></script>
 </body>
 </html>

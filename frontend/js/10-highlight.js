@@ -650,7 +650,8 @@ import { esc } from "./00-core.js";
     const blocks = [];
     let text = String(raw || "").replace(/\r\n?/g, "\n").replace(/```([\w.-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
       const idx = blocks.length;
-      blocks.push(`<pre><button class="copy-btn" type="button">复制</button><code>${highlightCodeHtml(code, lang)}</code></pre>`);
+      const langLbl = (lang || "").trim().toUpperCase() || "CODE";
+      blocks.push(`<pre><div class="code-head"><span class="code-lang">${esc(langLbl)}</span><span class="code-head__acts"><button class="wrap-btn" type="button">换行</button><button class="copy-btn" type="button">复制</button></span></div><code>${highlightCodeHtml(code, lang)}</code></pre>`);
       return `\n\n\u0000BLOCK_${idx}\u0000\n\n`;
     });
 

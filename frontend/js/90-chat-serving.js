@@ -1,10 +1,10 @@
 // Personal Harness — new conversation, serving view, assistant card, chat dispatch
 import { activeConv, appendCompactNoticeCard, buildMessageFooter, clearApprovalDock, clearPendingQuote, makeConv, renderConversations, renderEmptyState, renderTodoStages, renderUserQuoteHtml, saveConversations } from "./30-conversations.js";
-import { $, appPrompt, appState, esc, fmtSecs, fmtTokens, invoke, patchState, runRefresh, stripWinPrefix, tauriDialog, toast, uiIcon } from "./00-core.js";
+import { $, appConfirm, appPrompt, appState, esc, fmtSecs, fmtTokens, invoke, patchState, runRefresh, stripWinPrefix, tauriDialog, toast, uiIcon } from "./00-core.js";
 import { applyAppearanceSettings, openSettingsModal, renderSettingsTools } from "./100-settings.js";
 import { autoResizePrompt, closeAllPopovers, exportActiveConversation, openWebsitePreview, pickFolderForWorkdir, pickPreviewLocalFile, renderAttachments, runCompactCommand, showSlashHelpCard, startLoopCommand, stopLoopCommand, switchTab, updateEffortUI, updatePermissionUI } from "./40-nav-composer.js";
 import { fillPromptPanel } from "./50-configs-prompt.js";
-import { openRightDock, isAbsPath } from "./20-preview-dock.js";
+import { openPreviewDrawer, openRightDock, isAbsPath, refreshDockChanges } from "./20-preview-dock.js";
 import { refreshRuntime, updateTelemetryDisplays } from "./80-monitor.js";
 import { renderPlugins } from "./60-plugins-mcp.js";
 
@@ -179,13 +179,55 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     await invoke("stop_chat");
   });
 
-  $("chat-thread").addEventListener("click", (e) => {
+  $("chat-thread").addEventListener("click", async (e) => {
+    const wrapBtn = e.target.closest(".wrap-btn");
+    if (wrapBtn) {
+      const pre = wrapBtn.closest("pre");
+      const wrapped = pre?.classList.toggle("is-wrapped");
+      wrapBtn.textContent = wrapped ? "不换行" : "换行";
+      return;
+    }
     const copyBtn = e.target.closest(".copy-btn");
     if (copyBtn) {
       const code = copyBtn.closest("pre")?.querySelector("code")?.textContent || "";
       navigator.clipboard?.writeText(code);
       copyBtn.textContent = "已复制";
       setTimeout(() => { copyBtn.textContent = "复制"; }, 1200);
+      return;
+    }
+    const tcDiffBtn = e.target.closest("[data-tc-diff]");
+    if (tcDiffBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const snapId = tcDiffBtn.dataset.tcDiff;
+      try {
+        const d = await invoke("get_file_snapshot_diff", { id: snapId });
+        openPreviewDrawer({
+          title: `Diff · ${(d.rel_path || "").split(/[\\/]/).pop() || d.rel_path}`,
+          url: stripWinPrefix(d.abs_path || d.rel_path),
+          absPath: d.abs_path || "",
+          diffText: d.diff || "",
+          diffSnapshotId: snapId,
+          diffAdded: d.added || 0,
+          diffRemoved: d.removed || 0,
+        });
+      } catch (err) { toast("读取 Diff 失败：" + String(err)); }
+      return;
+    }
+    const tcUndoBtn = e.target.closest("[data-tc-undo]");
+    if (tcUndoBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const snapId = tcUndoBtn.dataset.tcUndo;
+      const fname = tcUndoBtn.dataset.tcFile || "该文件";
+      const ok = await appConfirm({ title: "撤销此次改动？", msg: `将恢复 ${fname} 到修改前的快照状态。`, okText: "确认撤销", cancelText: "取消" });
+      if (!ok) return;
+      try {
+        await invoke("undo_file_snapshot", { id: snapId });
+        toast(`已撤销：${fname}`);
+        tcUndoBtn.remove();
+        refreshDockChanges();
+      } catch (err) { toast("撤销失败：" + String(err)); }
       return;
     }
     const fileChip = e.target.closest(".action-chip[data-reveal]");
@@ -294,10 +336,15 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     const shortPreview = fileLabel
       ? fileLabel
       : (t.args?.command || t.args?.query || t.args?.url || t.args?.pattern || argStr);
+    const snapId = !isRunning && t.result?.snapshot_id ? String(t.result.snapshot_id) : "";
+    const snapBtns = snapId
+      ? `<button class="st-btn st-btn--xs tool-snap-btn" type="button" data-tc-diff="${esc(snapId)}" title="查看逐行 Diff">Diff</button><button class="st-btn st-btn--xs tool-snap-btn" type="button" data-tc-undo="${esc(snapId)}" data-tc-file="${esc(String(fileLabel || ""))}" title="撤销此操作">撤销</button>`
+      : "";
     tc.innerHTML = `
       <div class="tool-card__head">
         <span class="tool-card__name">${esc(t.name)}</span>
         <span class="tool-card__preview">${esc(String(shortPreview))}</span>
+        ${snapBtns}
         <span class="tool-badge ${badgeCls}">${badgeTxt}</span>
       </div>
       <div class="tool-card__body">${esc(bodyTxt)}</div>`;

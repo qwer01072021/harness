@@ -1,6 +1,7 @@
 // Personal Harness — preview drawer, right utility dock, side chat
 import { $, appConfirm, appPrompt, appState, esc, fmtTokens, invoke, patchState, runRefresh, stripWinPrefix, toast, uiIcon } from "./00-core.js";
 import { buildCodePreviewEl } from "./10-highlight.js";
+import { parseUnifiedDiff } from "./05-pure-helpers.js";
 import { clampPaneWidths } from "./110-init.js";
 import { fmtBytes } from "./30-conversations.js";
 import { revealPath } from "./50-configs-prompt.js";
@@ -19,6 +20,10 @@ import { runCompactCommand } from "./40-nav-composer.js";
     truncated: false,
     rawMode: false,
     isBrowser: false,
+    diffText: null,
+    diffSnapshotId: "",
+    diffAdded: 0,
+    diffRemoved: 0,
     headed: false,
     action: "",
     cursor: null,
@@ -166,6 +171,72 @@ import { runCompactCommand } from "./40-nav-composer.js";
     }
 
     body.innerHTML = "";
+    if (previewState.diffText !== null) {
+      const wrap = document.createElement("div");
+      wrap.className = "diff-viewer";
+      const rows = parseUnifiedDiff(previewState.diffText);
+      const toolbar = document.createElement("div");
+      toolbar.className = "diff-viewer__bar";
+      toolbar.innerHTML = `
+        <span class="diff-viewer__stats">
+          <span class="diff-add">+${previewState.diffAdded || 0}</span>
+          <span class="diff-del">-${previewState.diffRemoved || 0}</span>
+        </span>
+        <span class="row-gap">
+          ${previewState.absPath ? `<button class="st-btn st-btn--xs" type="button" id="dv-open-file">打开文件</button>` : ""}
+          ${previewState.diffSnapshotId ? `<button class="st-btn st-btn--xs st-btn--danger" type="button" id="dv-undo-snap">撤销改动</button>` : ""}
+        </span>`;
+      toolbar.querySelector("#dv-open-file")?.addEventListener("click", async () => {
+        try {
+          const p = await invoke("read_preview_file", { relPath: previewState.absPath });
+          openPreviewDrawer({
+            title: previewState.title.replace(/^Diff · /, ""),
+            url: stripWinPrefix(p.abs_path || previewState.absPath),
+            absPath: p.abs_path || previewState.absPath,
+            image: p.kind === "image" ? p.data_url : null,
+            html: p.kind === "html" || p.kind === "svg" ? p.content : null,
+            text: p.kind === "text" ? p.content : null,
+            binary: p.kind === "binary",
+            truncated: Boolean(p.truncated),
+          });
+        } catch (err) { toast("打开文件失败：" + String(err)); }
+      });
+      toolbar.querySelector("#dv-undo-snap")?.addEventListener("click", async () => {
+        const ok = await appConfirm({ title: "撤销此文件改动？", msg: `将恢复 ${previewState.title.replace(/^Diff · /, "")} 到修改前的快照状态。`, okText: "确认撤销", cancelText: "取消" });
+        if (!ok) return;
+        try {
+          await invoke("undo_file_snapshot", { id: previewState.diffSnapshotId });
+          toast("已撤销文件改动");
+          previewState.diffSnapshotId = "";
+          previewState.diffText = "";
+          await refreshDockChanges();
+          renderPreviewDrawerBody();
+        } catch (err) { toast("撤销失败：" + String(err)); }
+      });
+      wrap.append(toolbar);
+      if (!rows.length) {
+        const empty = document.createElement("div");
+        empty.className = "muted";
+        empty.style.padding = "20px 14px";
+        empty.textContent = "当前没有可显示的逐行差异（可能文件内容已一致或为二进制文件）。";
+        wrap.append(empty);
+      } else {
+        const table = document.createElement("div");
+        table.className = "diff-viewer__lines";
+        table.innerHTML = rows.map((r) => {
+          const sign = r.kind === "add" ? "+" : r.kind === "del" ? "-" : r.kind === "hunk" ? "@@" : " ";
+          return `<div class="diff-line diff-line--${r.kind}">
+            <span class="diff-line__ln">${r.oldLn === "" ? "" : r.oldLn}</span>
+            <span class="diff-line__ln">${r.newLn === "" ? "" : r.newLn}</span>
+            <span class="diff-line__sign">${r.kind === "hunk" ? "" : sign}</span>
+            <span class="diff-line__code">${esc(r.text)}</span>
+          </div>`;
+        }).join("");
+        wrap.append(table);
+      }
+      body.append(wrap);
+      return;
+    }
     if (previewState.frame || previewState.image) {
       const img = document.createElement("img");
       img.className = "preview-frame-img";
@@ -279,20 +350,77 @@ import { runCompactCommand } from "./40-nav-composer.js";
 
   export async function refreshDockChanges() {
     try {
-      const res = await invoke("get_workspace_changes");
+      const [res, snapRes] = await Promise.all([
+        invoke("get_workspace_changes"),
+        invoke("list_file_snapshots").catch(() => ({ snapshots: [] })),
+      ]);
       const files = res.files || [];
-      $("dock-changes-summary").textContent = files.length
-        ? `${res.is_git ? "Git 仓库 + 本会话" : "本会话修改"} · 共 ${files.length} 个文件`
-        : "当前工作区暂无未提交或本会话修改的文件";
+      const snaps = Array.isArray(snapRes?.snapshots) ? snapRes.snapshots : [];
+      const snapByRel = new Map();
+      const snapByAbs = new Map();
+      for (const s of snaps) {
+        const relKey = String(s.rel_path || "").replace(/\\/g, "/").toLowerCase();
+        const absKey = String(s.abs_path || "").toLowerCase();
+        if (relKey && !snapByRel.has(relKey)) snapByRel.set(relKey, s);
+        if (absKey && !snapByAbs.has(absKey)) snapByAbs.set(absKey, s);
+      }
+
+      const undoableCount = snaps.filter((s) => s.can_undo).length;
+      $("dock-changes-summary").innerHTML = files.length
+        ? `${res.is_git ? "Git 仓库 + 本会话" : "本会话修改"} · 共 ${files.length} 个文件${undoableCount ? ` · <button class="st-btn st-btn--xs" type="button" id="dock-undo-latest-btn">撤销最近</button>` : ""}`
+        : (undoableCount ? `可撤销快照 ${undoableCount} 条 · <button class="st-btn st-btn--xs" type="button" id="dock-undo-latest-btn">撤销最近</button>` : "当前工作区暂无未提交或本会话修改的文件");
+      $("dock-undo-latest-btn")?.addEventListener("click", async () => {
+        const latest = snaps.find((s) => s.can_undo);
+        if (!latest) return;
+        const ok = await appConfirm({ title: "撤销最近一次文件改动？", msg: `将恢复 ${latest.rel_path}（${latest.op}）至改动前状态。`, okText: "确认撤销", cancelText: "取消" });
+        if (!ok) return;
+        try {
+          await invoke("undo_file_snapshot", { id: latest.id });
+          toast(`已撤销：${latest.rel_path}`);
+          refreshDockChanges();
+        } catch (err) { toast("撤销失败：" + String(err)); }
+      });
+
       const wrap = $("dock-changes-list");
       wrap.innerHTML = "";
       for (const f of files) {
         const row = document.createElement("div");
         row.className = "dock-item-row";
+        const snap = snapByRel.get(String(f.rel_path || "").replace(/\\/g, "/").toLowerCase())
+          || snapByAbs.get(String(f.abs_path || "").toLowerCase())
+          || null;
         const diffTxt = (f.added || f.removed)
           ? `<span class="diff-add">+${f.added}</span> <span class="diff-del">-${f.removed}</span>`
           : `<span class="muted">${esc(f.status || "M")}</span>`;
-        row.innerHTML = `<span class="dock-item-row__name" title="${esc(f.abs_path)}">${esc(f.rel_path)}</span><span class="row-gap"><span>${diffTxt}</span><button class="st-btn st-btn--xs" type="button" data-dock-reveal title="在资源管理器中定位">定位</button></span>`;
+        row.innerHTML = `<span class="dock-item-row__name" title="${esc(f.abs_path)}">${esc(f.rel_path)}</span><span class="row-gap" style="gap:4px;"><span>${diffTxt}</span><button class="st-btn st-btn--xs" type="button" data-dock-diff title="查看逐行 Diff">Diff</button>${snap?.can_undo ? `<button class="st-btn st-btn--xs" type="button" data-dock-undo title="撤销此文件改动">撤销</button>` : ""}<button class="st-btn st-btn--xs" type="button" data-dock-reveal title="在资源管理器中定位">定位</button></span>`;
+        row.querySelector("[data-dock-diff]")?.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          try {
+            const d = snap
+              ? await invoke("get_file_snapshot_diff", { id: snap.id })
+              : await invoke("get_git_file_diff", { relPath: f.rel_path });
+            openPreviewDrawer({
+              title: `Diff · ${f.rel_path.split(/[\\/]/).pop() || f.rel_path}`,
+              url: stripWinPrefix(f.abs_path || f.rel_path),
+              absPath: f.abs_path || "",
+              diffText: d?.diff ?? "",
+              diffSnapshotId: snap?.can_undo ? snap.id : "",
+              diffAdded: d?.added ?? f.added ?? 0,
+              diffRemoved: d?.removed ?? f.removed ?? 0,
+            });
+          } catch (err) { toast("无法读取 Diff：" + String(err)); }
+        });
+        row.querySelector("[data-dock-undo]")?.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          if (!snap) return;
+          const ok = await appConfirm({ title: "撤销此文件改动？", msg: `将恢复 ${f.rel_path} 至修改前快照状态。`, okText: "确认撤销", cancelText: "取消" });
+          if (!ok) return;
+          try {
+            await invoke("undo_file_snapshot", { id: snap.id });
+            toast(`已撤销：${f.rel_path}`);
+            refreshDockChanges();
+          } catch (err) { toast("撤销失败：" + String(err)); }
+        });
         row.querySelector("[data-dock-reveal]")?.addEventListener("click", (e) => {
           e.stopPropagation();
           revealPath(f.abs_path || f.rel_path);
@@ -589,6 +717,10 @@ import { runCompactCommand } from "./40-nav-composer.js";
       truncated: Boolean(opts.truncated),
       rawMode: false,
       isBrowser: false,
+      diffText: opts.diffText !== undefined ? opts.diffText : null,
+      diffSnapshotId: opts.diffSnapshotId || "",
+      diffAdded: Number(opts.diffAdded || 0),
+      diffRemoved: Number(opts.diffRemoved || 0),
     });
     openRightDock("preview");
     $("preview-drawer-title").textContent = previewState.title;

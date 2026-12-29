@@ -42,7 +42,17 @@ use crate::runtime::{
     collect_monitor_snapshot, fetch_json, read_log_tail, EngineManager, MonitorCollector, RuntimeSnapshot,
 };
 use crate::serving::{build_serving_snapshot, start_or_restart_gateway, ServingManager, ServingSnapshot};
-use crate::tools::{execute_builtin_tool, normalize_display_path, resolve_safe_path, TrackedJob};
+use crate::tools::{
+    delete_memory_note as tools_delete_memory_note, execute_builtin_tool,
+    get_file_snapshot_diff as tools_get_file_snapshot_diff,
+    get_git_file_diff as tools_get_git_file_diff,
+    list_file_snapshots as tools_list_file_snapshots,
+    list_memory_notes as tools_list_memory_notes,
+    normalize_display_path, resolve_safe_path,
+    save_memory_note as tools_save_memory_note,
+    undo_file_snapshot as tools_undo_file_snapshot,
+    TrackedJob,
+};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -320,6 +330,221 @@ impl AppSettings {
     }
 }
 
+// ---- Windows DPAPI Secret Storage (zero external crates) ----
+
+fn hex_encode(bytes: &[u8]) -> String {
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut s, "{b:02x}");
+    }
+    s
+}
+
+fn hex_decode(hex: &str) -> Option<Vec<u8>> {
+    if hex.len() % 2 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(hex.len() / 2);
+    for i in (0..hex.len()).step_by(2) {
+        out.push(u8::from_str_radix(&hex[i..i + 2], 16).ok()?);
+    }
+    Some(out)
+}
+
+#[cfg(windows)]
+mod win_sys {
+    use std::ffi::c_void;
+    #[repr(C)]
+    pub struct DataBlob {
+        pub cb_data: u32,
+        pub pb_data: *mut u8,
+    }
+    #[link(name = "crypt32")]
+    extern "system" {
+        pub fn CryptProtectData(
+            data_in: *const DataBlob,
+            data_descr: *const u16,
+            optional_entropy: *const DataBlob,
+            reserved: *mut c_void,
+            prompt_struct: *mut c_void,
+            flags: u32,
+            data_out: *mut DataBlob,
+        ) -> i32;
+        pub fn CryptUnprotectData(
+            data_in: *const DataBlob,
+            data_descr: *mut *mut u16,
+            optional_entropy: *const DataBlob,
+            reserved: *mut c_void,
+            prompt_struct: *mut c_void,
+            flags: u32,
+            data_out: *mut DataBlob,
+        ) -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        pub fn LocalFree(hmem: *mut c_void) -> *mut c_void;
+        pub fn CreateMutexW(attrs: *mut c_void, initial_owner: i32, name: *const u16) -> *mut c_void;
+        pub fn GetLastError() -> u32;
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        pub fn FindWindowW(class_name: *const u16, window_name: *const u16) -> *mut c_void;
+        pub fn ShowWindow(hwnd: *mut c_void, cmd_show: i32) -> i32;
+        pub fn SetForegroundWindow(hwnd: *mut c_void) -> i32;
+    }
+}
+
+fn protect_secret(plain: &str) -> String {
+    if plain.is_empty() || plain.starts_with("dpapi:") {
+        return plain.to_string();
+    }
+    #[cfg(windows)]
+    unsafe {
+        let mut bytes = plain.as_bytes().to_vec();
+        let in_blob = win_sys::DataBlob {
+            cb_data: bytes.len() as u32,
+            pb_data: bytes.as_mut_ptr(),
+        };
+        let mut out_blob = win_sys::DataBlob {
+            cb_data: 0,
+            pb_data: std::ptr::null_mut(),
+        };
+        if win_sys::CryptProtectData(
+            &in_blob,
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            0x01, // CRYPTPROTECT_UI_FORBIDDEN
+            &mut out_blob,
+        ) != 0
+            && !out_blob.pb_data.is_null()
+        {
+            let slice = std::slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize);
+            let encoded = format!("dpapi:{}", hex_encode(slice));
+            win_sys::LocalFree(out_blob.pb_data as *mut _);
+            return encoded;
+        }
+    }
+    plain.to_string()
+}
+
+fn unprotect_secret(stored: &str) -> String {
+    let Some(hex) = stored.strip_prefix("dpapi:") else {
+        return stored.to_string();
+    };
+    #[cfg(windows)]
+    if let Some(mut enc) = hex_decode(hex) {
+        unsafe {
+            let in_blob = win_sys::DataBlob {
+                cb_data: enc.len() as u32,
+                pb_data: enc.as_mut_ptr(),
+            };
+            let mut out_blob = win_sys::DataBlob {
+                cb_data: 0,
+                pb_data: std::ptr::null_mut(),
+            };
+            if win_sys::CryptUnprotectData(
+                &in_blob,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                0x01,
+                &mut out_blob,
+            ) != 0
+                && !out_blob.pb_data.is_null()
+            {
+                let slice = std::slice::from_raw_parts(out_blob.pb_data, out_blob.cb_data as usize);
+                let plain = String::from_utf8_lossy(slice).to_string();
+                win_sys::LocalFree(out_blob.pb_data as *mut _);
+                return plain;
+            }
+        }
+    }
+    String::new()
+}
+
+fn acquire_single_instance_lock() -> Option<usize> {
+    #[cfg(windows)]
+    unsafe {
+        let name: Vec<u16> = "Local\\PersonalHarness_SingleInstance_v1\0".encode_utf16().collect();
+        let h = win_sys::CreateMutexW(std::ptr::null_mut(), 0, name.as_ptr());
+        if !h.is_null() && win_sys::GetLastError() == 183 {
+            // ERROR_ALREADY_EXISTS: focus existing window and exit cleanly.
+            let title: Vec<u16> = "Personal Harness\0".encode_utf16().collect();
+            let hwnd = win_sys::FindWindowW(std::ptr::null(), title.as_ptr());
+            if !hwnd.is_null() {
+                win_sys::ShowWindow(hwnd, 9); // SW_RESTORE
+                win_sys::SetForegroundWindow(hwnd);
+            }
+            return None;
+        }
+        return Some(h as usize);
+    }
+    #[cfg(not(windows))]
+    {
+        Some(1)
+    }
+}
+
+// ---- Window geometry persistence ----
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct SavedWindowState {
+    width: u32,
+    height: u32,
+    x: Option<i32>,
+    y: Option<i32>,
+    maximized: bool,
+}
+
+fn window_state_file() -> PathBuf {
+    let base = std::env::var("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."));
+    base.join("PersonalHarness").join("window_state.json")
+}
+
+fn restore_window_state(win: &tauri::WebviewWindow) {
+    let Ok(raw) = std::fs::read_to_string(window_state_file()) else { return };
+    let Ok(ws) = serde_json::from_str::<SavedWindowState>(&raw) else { return };
+    if ws.width >= 800 && ws.width <= 4096 && ws.height >= 540 && ws.height <= 2600 {
+        let _ = win.set_size(tauri::PhysicalSize::new(ws.width, ws.height));
+    }
+    if let (Some(x), Some(y)) = (ws.x, ws.y) {
+        if x > -2000 && x < 8000 && y > -2000 && y < 6000 {
+            let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+        }
+    }
+    if ws.maximized {
+        let _ = win.maximize();
+    }
+}
+
+fn save_window_state(win: &tauri::Window) {
+    let maximized = win.is_maximized().unwrap_or(false);
+    if win.is_minimized().unwrap_or(false) {
+        return;
+    }
+    let size = win.inner_size().ok();
+    let pos = win.outer_position().ok();
+    let prev = std::fs::read_to_string(window_state_file())
+        .ok()
+        .and_then(|s| serde_json::from_str::<SavedWindowState>(&s).ok());
+    let ws = SavedWindowState {
+        width: if maximized { prev.as_ref().map(|p| p.width).unwrap_or(1280) } else { size.map(|s| s.width).unwrap_or(1280) },
+        height: if maximized { prev.as_ref().map(|p| p.height).unwrap_or(840) } else { size.map(|s| s.height).unwrap_or(840) },
+        x: if maximized { prev.as_ref().and_then(|p| p.x) } else { pos.map(|p| p.x) },
+        y: if maximized { prev.as_ref().and_then(|p| p.y) } else { pos.map(|p| p.y) },
+        maximized,
+    };
+    if let Ok(raw) = serde_json::to_string(&ws) {
+        let _ = std::fs::write(window_state_file(), raw);
+    }
+}
+
 fn load_app_settings() -> AppSettings {
     let obj = read_settings_json();
     let mut cfg: AppSettings = obj
@@ -329,13 +554,24 @@ fn load_app_settings() -> AppSettings {
     cfg.language = "zh-CN".into();
     cfg.max_tool_rounds = permissions::normalize_max_tool_rounds(cfg.max_tool_rounds);
     cfg.auto_compact_mode = normalize_auto_compact_mode(&cfg.auto_compact_mode);
+    cfg.serving_api_key = unprotect_secret(&cfg.serving_api_key);
+    cfg.cloud_api_key = unprotect_secret(&cfg.cloud_api_key);
+    for p in &mut cfg.cloud_profiles {
+        p.api_key = unprotect_secret(&p.api_key);
+    }
     cfg.normalize_cloud();
     cfg
 }
 
 fn save_app_settings_disk(settings: &AppSettings) -> Result<(), String> {
     let mut obj = read_settings_json();
-    obj["app_settings"] = serde_json::to_value(settings).map_err(|e| format!("Serialize settings failed: {e}"))?;
+    let mut disk_cfg = settings.clone();
+    disk_cfg.serving_api_key = protect_secret(&disk_cfg.serving_api_key);
+    disk_cfg.cloud_api_key = protect_secret(&disk_cfg.cloud_api_key);
+    for p in &mut disk_cfg.cloud_profiles {
+        p.api_key = protect_secret(&p.api_key);
+    }
+    obj["app_settings"] = serde_json::to_value(&disk_cfg).map_err(|e| format!("Serialize settings failed: {e}"))?;
     write_settings_json(&obj)
 }
 
@@ -2185,6 +2421,159 @@ async fn reveal_in_explorer(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn list_file_snapshots(state: tauri::State<'_, Arc<SharedState>>) -> Result<Value, String> {
+    let wd = state.session.lock().await.workdir.clone();
+    Ok(tools_list_file_snapshots(&wd))
+}
+
+#[tauri::command]
+async fn get_file_snapshot_diff(
+    state: tauri::State<'_, Arc<SharedState>>,
+    id: String,
+) -> Result<Value, String> {
+    let wd = state.session.lock().await.workdir.clone();
+    tools_get_file_snapshot_diff(&wd, &id)
+}
+
+#[tauri::command]
+async fn undo_file_snapshot(
+    state: tauri::State<'_, Arc<SharedState>>,
+    id: String,
+) -> Result<Value, String> {
+    let wd = state.session.lock().await.workdir.clone();
+    tools_undo_file_snapshot(&wd, &id)
+}
+
+#[tauri::command]
+async fn get_git_file_diff(
+    state: tauri::State<'_, Arc<SharedState>>,
+    rel_path: String,
+) -> Result<Value, String> {
+    let wd = state.session.lock().await.workdir.clone();
+    tools_get_git_file_diff(&wd, &rel_path)
+}
+
+#[tauri::command]
+async fn list_memory_notes(state: tauri::State<'_, Arc<SharedState>>) -> Result<Value, String> {
+    let wd = state.session.lock().await.workdir.clone();
+    Ok(tools_list_memory_notes(&wd))
+}
+
+#[tauri::command]
+async fn save_memory_note(
+    state: tauri::State<'_, Arc<SharedState>>,
+    scope: String,
+    key: String,
+    content: String,
+) -> Result<Value, String> {
+    let wd = state.session.lock().await.workdir.clone();
+    Ok(tools_save_memory_note(&wd, &scope, &key, &content))
+}
+
+#[tauri::command]
+async fn delete_memory_note(
+    state: tauri::State<'_, Arc<SharedState>>,
+    scope: String,
+    key: String,
+) -> Result<Value, String> {
+    let wd = state.session.lock().await.workdir.clone();
+    Ok(tools_delete_memory_note(&wd, &scope, &key))
+}
+
+#[tauri::command]
+async fn export_text_to_downloads(filename: String, content: String) -> Result<String, String> {
+    let safe_name: String = filename
+        .chars()
+        .map(|c| match c {
+            '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            _ => c,
+        })
+        .collect();
+    let safe_name = safe_name.trim().trim_matches('.').to_string();
+    let final_name = if safe_name.is_empty() {
+        "conversation.md".to_string()
+    } else {
+        safe_name
+    };
+    let dl_dir = std::env::var("USERPROFILE")
+        .map(|u| PathBuf::from(u).join("Downloads"))
+        .unwrap_or_else(|_| std::env::temp_dir());
+    let _ = std::fs::create_dir_all(&dl_dir);
+    let mut target = dl_dir.join(&final_name);
+    if target.exists() {
+        let stem = target.file_stem().and_then(|s| s.to_str()).unwrap_or("export").to_string();
+        let ext = target.extension().and_then(|s| s.to_str()).unwrap_or("txt").to_string();
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        target = dl_dir.join(format!("{stem}_{ts}.{ext}"));
+    }
+    std::fs::write(&target, content.as_bytes()).map_err(|e| format!("Export failed: {e}"))?;
+    Ok(target.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+async fn export_config_bundle(state: tauri::State<'_, Arc<SharedState>>) -> Result<String, String> {
+    let wd = state.session.lock().await.workdir.clone();
+    let mut cfg = load_app_settings();
+    // Never export plaintext API keys in portable backup bundles.
+    cfg.cloud_api_key.clear();
+    cfg.serving_api_key.clear();
+    for p in &mut cfg.cloud_profiles {
+        p.api_key.clear();
+    }
+    let bundle = json!({
+        "format": "personal-harness-backup-v1",
+        "exported_at": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+        "api_keys_included": false,
+        "app_settings": cfg,
+        "custom_system_prompt": load_custom_prompt(),
+        "memory_notes": tools_list_memory_notes(&wd),
+        "mcp_servers": McpManager::load_configs(),
+    });
+    let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let dl_dir = std::env::var("USERPROFILE")
+        .map(|u| PathBuf::from(u).join("Downloads"))
+        .unwrap_or_else(|_| std::env::temp_dir());
+    let _ = std::fs::create_dir_all(&dl_dir);
+    let target = dl_dir.join(format!("personal-harness-backup-{ts}.json"));
+    let text = serde_json::to_string_pretty(&bundle).map_err(|e| e.to_string())?;
+    std::fs::write(&target, text.as_bytes()).map_err(|e| format!("Export backup failed: {e}"))?;
+    Ok(target.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+async fn import_config_bundle(state: tauri::State<'_, Arc<SharedState>>, path: String) -> Result<Value, String> {
+    let raw = std::fs::read_to_string(&path).map_err(|e| format!("Cannot read backup file: {e}"))?;
+    let bundle: Value = serde_json::from_str(&raw).map_err(|e| format!("Invalid backup JSON: {e}"))?;
+    if bundle.get("format").and_then(|v| v.as_str()) != Some("personal-harness-backup-v1") {
+        return Err("Unrecognized backup file format.".into());
+    }
+    let mut restored_notes = 0usize;
+    if let Some(prompt) = bundle.get("custom_system_prompt").and_then(|v| v.as_str()) {
+        save_custom_prompt(prompt)?;
+    }
+    let wd = state.session.lock().await.workdir.clone();
+    if let Some(mem) = bundle.get("memory_notes") {
+        for scope in ["workspace", "global"] {
+            if let Some(arr) = mem.get(scope).and_then(|v| v.as_array()) {
+                for item in arr {
+                    if let (Some(k), Some(c)) = (
+                        item.get("key").and_then(|v| v.as_str()),
+                        item.get("content").and_then(|v| v.as_str()),
+                    ) {
+                        let _ = tools_save_memory_note(&wd, scope, k, c);
+                        restored_notes += 1;
+                    }
+                }
+            }
+        }
+    }
+    Ok(json!({ "ok": true, "restored_notes": restored_notes }))
+}
+
+#[tauri::command]
 async fn open_in_explorer(path: String) -> Result<(), String> {
     let p = normalize_display_path(&PathBuf::from(path.trim()));
     if !p.exists() {
@@ -2413,6 +2802,10 @@ async fn refresh_mcp_server(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let _instance_guard = match acquire_single_instance_lock() {
+        Some(h) => h,
+        None => return,
+    };
     let shared = Arc::new(SharedState::new());
     let app_state = shared.clone();
 
@@ -2428,6 +2821,9 @@ pub fn run() {
                 if killed > 0 {
                     eprintln!("proc_registry: swept {killed} orphaned process(es) from a previous session");
                 }
+            }
+            if let Some(main_win) = app.get_webview_window("main") {
+                restore_window_state(&main_win);
             }
             let state = app.state::<Arc<SharedState>>();
             let init_theme = load_app_settings().theme;
@@ -2481,14 +2877,21 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                let state = window.state::<Arc<SharedState>>();
-                if state.minimize_to_tray_flag.load(Ordering::Relaxed)
-                    && !state.exiting_flag.load(Ordering::Relaxed)
-                {
-                    api.prevent_close();
-                    let _ = window.hide();
+            match event {
+                WindowEvent::CloseRequested { api, .. } => {
+                    save_window_state(window);
+                    let state = window.state::<Arc<SharedState>>();
+                    if state.minimize_to_tray_flag.load(Ordering::Relaxed)
+                        && !state.exiting_flag.load(Ordering::Relaxed)
+                    {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
                 }
+                WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
+                    save_window_state(window);
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -2520,6 +2923,16 @@ pub fn run() {
             ws_move_entry,
             ws_delete_entry,
             get_workspace_changes,
+            list_file_snapshots,
+            get_file_snapshot_diff,
+            undo_file_snapshot,
+            get_git_file_diff,
+            list_memory_notes,
+            save_memory_note,
+            delete_memory_note,
+            export_text_to_downloads,
+            export_config_bundle,
+            import_config_bundle,
             run_terminal_command,
             get_context_breakdown,
             run_side_chat,

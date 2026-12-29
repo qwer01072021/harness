@@ -6,6 +6,28 @@ import { openPreviewDrawer } from "./20-preview-dock.js";
 import { renderMarkdown } from "./10-highlight.js";
 import { updateTelemetryDisplays } from "./80-monitor.js";
 import { updateWorkdirUI } from "./50-configs-prompt.js";
+import { formatConversationHtml, formatConversationJson, formatConversationMarkdown, sanitizeExportFilename } from "./05-pure-helpers.js";
+
+  export async function exportConversation(fmt = "md") {
+    const conv = activeConv();
+    if (!conv || !conv.entries?.length) {
+      toast("当前对话为空，暂无可导出内容");
+      return;
+    }
+    const ext = fmt === "html" ? "html" : fmt === "json" ? "json" : "md";
+    const content = ext === "html"
+      ? formatConversationHtml(conv)
+      : ext === "json"
+        ? formatConversationJson(conv)
+        : formatConversationMarkdown(conv);
+    const filename = sanitizeExportFilename(conv.title, ext);
+    try {
+      const savedPath = await invoke("export_text_to_downloads", { filename, content });
+      toast(`已导出到下载目录：${savedPath.split(/[\\/]/).pop() || filename}`);
+    } catch (e) {
+      toast("导出失败：" + String(e));
+    }
+  }
 
   // ---- Conversations Persistence ----
   export function makeConv(workdir) {
@@ -61,17 +83,25 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
     return c;
   }
 
+  let showArchivedConvs = false;
+
   export function renderConversations() {
     const list = $("conv-list");
     const q = appState.searchQuery.trim().toLowerCase();
-    const filtered = appState.conversations.filter((c) => !q || (c.title || "").toLowerCase().includes(q));
+    const matches = appState.conversations.filter((c) => !q || (c.title || "").toLowerCase().includes(q));
+    const sortFn = (a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
+    const activeList = matches.filter((c) => !c.archived).sort(sortFn);
+    const archivedList = matches.filter((c) => c.archived).sort(sortFn);
     list.innerHTML = "";
-    for (const c of filtered) {
+
+    const renderRow = (c) => {
       const row = document.createElement("div");
-      row.className = "conv-item" + (c.id === appState.activeConvId ? " is-active" : "");
+      row.className = "conv-item" + (c.id === appState.activeConvId ? " is-active" : "") + (c.pinned ? " is-pinned" : "");
       row.innerHTML = `
-        <span class="conv-item__title" title="${esc(c.title)}（双击重命名）">${esc(c.title || "新对话")}</span>
+        <span class="conv-item__title" title="${esc(c.title)}（双击重命名）">${c.pinned ? "📌 " : ""}${esc(c.title || "新对话")}</span>
         <span class="conv-item__age">${esc(fmtAge(c.updatedAt))}</span>
+        <button class="conv-item__act conv-item__pin" type="button" title="${c.pinned ? "取消置顶" : "置顶对话"}">${c.pinned ? "★" : "☆"}</button>
+        <button class="conv-item__act conv-item__arch" type="button" title="${c.archived ? "取消归档" : "归档对话"}">${c.archived ? "↩" : "▤"}</button>
         <button class="conv-item__del" type="button" title="删除对话">${uiIcon("x", "ui-ico--xs")}</button>`;
       const titleSpan = row.querySelector(".conv-item__title");
       titleSpan?.addEventListener("dblclick", async (e) => {
@@ -90,6 +120,21 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
         renderConversations();
       });
       row.addEventListener("click", async (e) => {
+        if (e.target.closest(".conv-item__pin")) {
+          e.stopPropagation();
+          c.pinned = !c.pinned;
+          saveConversations();
+          renderConversations();
+          return;
+        }
+        if (e.target.closest(".conv-item__arch")) {
+          e.stopPropagation();
+          c.archived = !c.archived;
+          if (c.archived) c.pinned = false;
+          saveConversations();
+          renderConversations();
+          return;
+        }
         if (e.target.closest(".conv-item__del")) {
           e.stopPropagation();
           if (appState.busy) return;
@@ -121,6 +166,22 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
         switchTab("chat");
       });
       list.append(row);
+    };
+
+    for (const c of activeList) renderRow(c);
+    if (archivedList.length) {
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "conv-archive-toggle";
+      toggle.textContent = `${showArchivedConvs ? "▾" : "▸"} 已归档 (${archivedList.length})`;
+      toggle.addEventListener("click", () => {
+        showArchivedConvs = !showArchivedConvs;
+        renderConversations();
+      });
+      list.append(toggle);
+      if (showArchivedConvs) {
+        for (const c of archivedList) renderRow(c);
+      }
     }
     const topTitle = $("topbar-conv-title");
     if (topTitle) {
@@ -488,13 +549,15 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
         <button class="msg-act-btn" data-mact="quote" type="button" title="引用回复">${quoteSvg}</button>
         <button class="msg-act-btn" data-mact="branch" type="button" title="从此处分支新对话">${branchSvg}</button>`;
     } else {
+      const editSvg = `<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M13.5 3.5 16.5 6.5 7 16H4v-3l9.5-9.5Z"/></svg>`;
       actions.innerHTML = `
         <button class="msg-act-btn" data-mact="copy" type="button" title="复制消息">${copySvg}</button>
+        <button class="msg-act-btn" data-mact="edit" type="button" title="编辑并重发">${editSvg}</button>
         <button class="msg-act-btn" data-mact="quote" type="button" title="引用该消息">${quoteSvg}</button>
         <button class="msg-act-btn" data-mact="branch" type="button" title="从此处分支新对话">${branchSvg}</button>`;
     }
 
-    actions.addEventListener("click", (e) => {
+    actions.addEventListener("click", async (e) => {
       const btn = e.target.closest("[data-mact]");
       if (!btn) return;
       const act = btn.dataset.mact;
@@ -502,6 +565,20 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
         navigator.clipboard?.writeText(ent.text || "");
         btn.classList.add("is-ok");
         setTimeout(() => btn.classList.remove("is-ok"), 1200);
+      } else if (act === "edit") {
+        if (appState.busy) return;
+        const edited = await appPrompt({
+          title: "编辑并重发消息",
+          msg: "修改内容后，将从此条消息起重新生成后续回复：",
+          defaultValue: ent.text || "",
+          okText: "重发",
+        });
+        if (!edited || !edited.trim()) return;
+        const conv = activeConv();
+        conv.entries = (conv.entries || []).slice(0, idx);
+        saveConversations();
+        await switchConversation(conv.id);
+        await dispatchPromptSubmission(edited.trim(), ent.attachments || [], ent.quote || null);
       } else if (act === "quote") {
         const msgEl = foot.closest(".msg");
         const selected = getSelectedTextWithin(msgEl);
@@ -582,7 +659,28 @@ import { updateWorkdirUI } from "./50-configs-prompt.js";
         card.footEl.replaceWith(buildMessageFooter(ent, idx));
       }
     });
+    renderTurnNavigator(conv);
     scrollBottom();
+  }
+
+  function renderTurnNavigator() {
+    const scrollWrap = $("chat-scroll");
+    if (!scrollWrap) return;
+    scrollWrap.querySelector(".turn-nav")?.remove();
+    const userEls = [...scrollWrap.querySelectorAll(".msg--user")];
+    if (userEls.length < 3) return;
+    const nav = document.createElement("div");
+    nav.className = "turn-nav";
+    userEls.forEach((el, i) => {
+      const txt = (el.querySelector(".msg__bubble")?.textContent || "").trim().slice(0, 48);
+      const dot = document.createElement("button");
+      dot.type = "button";
+      dot.className = "turn-nav__dot";
+      dot.title = `第 ${i + 1} 轮：${txt}`;
+      dot.addEventListener("click", () => el.scrollIntoView({ behavior: "smooth", block: "center" }));
+      nav.append(dot);
+    });
+    scrollWrap.append(nav);
   }
 
   export function clearApprovalDock() {

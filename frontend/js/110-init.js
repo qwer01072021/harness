@@ -1,6 +1,6 @@
 // Personal Harness — init(), resizers, boot
 import { activeConv, appendCompactNoticeCard, loadConversations, renderConversationThread, renderConversations, renderTodoStages, saveConversations, switchConversation, upsertPreviewArtifact } from "./30-conversations.js";
-import { $, addDailyTokens, appState, applyThemeChoice, esc, invoke, notifyBackground, patchState, playDoneChime, stripWinPrefix, tauriEvent } from "./00-core.js";
+import { $, addDailyTokens, appState, applyThemeChoice, esc, invoke, notifyBackground, patchState, playDoneChime, stripWinPrefix, tauriEvent, toast } from "./00-core.js";
 import { applyAppearanceSettings, renderUpdateSection, runUpdateCheck } from "./100-settings.js";
 import { autoResizePrompt, updateEffortUI, updatePermissionUI } from "./40-nav-composer.js";
 import { buildToolCardElement, commitAssistantToConv, dispatchPromptSubmission, ensureTextSegment, ensureToolGroupSegment, handleInterjectedEvent, handleSteerCancelledEvent, maybeGenerateAutoTitle, maybeGenerateSuggestion, popNextAutoQueuedMessage, refreshServingView, renderActionGroupHeader, renderQueueDock, scrollBottom, setBusy, updateThinkingIndicator } from "./90-chat-serving.js";
@@ -10,16 +10,36 @@ import { queueTelemetryDisplays, refreshRuntime, updateTelemetryDisplays } from 
 import { renderMarkdown } from "./10-highlight.js";
 import { renderMcpServers, renderPlugins } from "./60-plugins-mcp.js";
 import { initContextModule } from "./95-context.js";
+import { initPalette } from "./105-palette.js";
 import { applyBackground, bindBackgroundControls, restoreBackground } from "./96-background.js";
 
   export async function init() {
     initContextModule();
+    initPalette();
     if (tauriEvent?.listen) {
       await tauriEvent.listen("chat:reasoning", ({ payload }) => {
         const a = appState.activeAssistant;
         if (!a) return;
         a.thinkingText += payload.delta || "";
         updateThinkingIndicator(a);
+      });
+      let streamRenderRaf = 0;
+      let pendingStreamSeg = null;
+      const flushStreamRender = () => {
+        if (streamRenderRaf) {
+          cancelAnimationFrame(streamRenderRaf);
+          streamRenderRaf = 0;
+        }
+        if (pendingStreamSeg && pendingStreamSeg.el) {
+          pendingStreamSeg.el.innerHTML = renderMarkdown(pendingStreamSeg.text);
+          if (pendingStreamSeg.text) pendingStreamSeg.el.hidden = false;
+          pendingStreamSeg = null;
+          scrollBottom();
+        }
+      };
+      await tauriEvent.listen("chat:retrying", ({ payload }) => {
+        if (!payload) return;
+        toast(`请求遇到 ${payload.reason || "短暂波动"}，正在第 ${payload.attempt}/${payload.max_retries} 次重试（${payload.delay_secs || 2}s 后）…`);
       });
       await tauriEvent.listen("chat:content", ({ payload }) => {
         const a = appState.activeAssistant;
@@ -29,6 +49,7 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
         const step = payload.step || 0;
         const isNewStep = step !== a.lastStep;
         if (isNewStep) {
+          flushStreamRender();
           a.lastStep = step;
           if (a.answerText.trim()) a.answerText += "\n\n";
           if (a.activeTextSeg && a.activeTextSeg.text.trim()) a.activeTextSeg.text += "\n\n";
@@ -37,12 +58,22 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
         if (delta.trim() || a.activeTextSeg) {
           const seg = ensureTextSegment(a);
           seg.text += delta;
-          seg.el.innerHTML = renderMarkdown(seg.text);
-          if (seg.text) seg.el.hidden = false;
+          pendingStreamSeg = seg;
+          if (!streamRenderRaf) {
+            streamRenderRaf = requestAnimationFrame(() => {
+              streamRenderRaf = 0;
+              if (pendingStreamSeg && pendingStreamSeg.el) {
+                pendingStreamSeg.el.innerHTML = renderMarkdown(pendingStreamSeg.text);
+                if (pendingStreamSeg.text) pendingStreamSeg.el.hidden = false;
+                pendingStreamSeg = null;
+                scrollBottom();
+              }
+            });
+          }
         }
-        scrollBottom();
       });
       await tauriEvent.listen("chat:step_think_flush", ({ payload }) => {
+        flushStreamRender();
         const a = appState.activeAssistant;
         if (!a) return;
         const moved = String(payload.moved || "");
@@ -335,6 +366,7 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
         handleSteerCancelledEvent(payload);
       });
       await tauriEvent.listen("chat:done", async ({ payload }) => {
+        flushStreamRender();
         commitAssistantToConv(payload?.elapsed_ms);
         patchState({ activeAssistant: null });
         setBusy(false);

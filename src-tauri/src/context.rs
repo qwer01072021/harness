@@ -39,7 +39,25 @@ fn log_path() -> PathBuf {
     base.join("PersonalHarness").join("context_logs")
 }
 
-/// 追加一条事件（自动补 ts / kind / conv 字段）。
+const EVENTS_MAX_BYTES: u64 = 10 * 1024 * 1024;
+const EVENTS_KEEP_LINES: usize = 8_000;
+
+fn maybe_rotate_events(path: &std::path::Path) {
+    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    if size <= EVENTS_MAX_BYTES {
+        return;
+    }
+    let Ok(raw) = std::fs::read_to_string(path) else { return };
+    let lines: Vec<&str> = raw.lines().collect();
+    let keep_from = lines.len().saturating_sub(EVENTS_KEEP_LINES);
+    let compacted = lines[keep_from..].join("\n") + "\n";
+    let tmp = path.with_extension("jsonl.tmp");
+    if std::fs::write(&tmp, compacted.as_bytes()).is_ok() {
+        let _ = std::fs::rename(&tmp, path);
+    }
+}
+
+/// 追加一条事件（自动补 ts / kind / conv 字段，超 10 MB 自动轮转）。
 pub fn log_event(kind: &str, mut extra: Value) {
     let dir = log_path();
     let _ = std::fs::create_dir_all(&dir);
@@ -49,7 +67,9 @@ pub fn log_event(kind: &str, mut extra: Value) {
         map.insert("conv".into(), json!(current_conv()));
     }
     let Ok(line) = serde_json::to_string(&extra) else { return };
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(dir.join("events.jsonl")) {
+    let events_file = dir.join("events.jsonl");
+    maybe_rotate_events(&events_file);
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&events_file) {
         let _ = writeln!(f, "{line}");
     }
 }

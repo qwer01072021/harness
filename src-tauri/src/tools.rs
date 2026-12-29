@@ -1498,13 +1498,15 @@ pub async fn execute_builtin_tool_with_cancel(
                     return json!({ "ok": false, "error": format!("mkdir failed: {e}") });
                 }
             }
-            let prev_content = fs::read(&target).map(|b| decode_text_bytes(&b).0).unwrap_or_default();
+            let prev_bytes = fs::read(&target).ok();
+            let prev_content = prev_bytes.as_ref().map(|b| decode_text_bytes(b).0).unwrap_or_default();
             let new_lines = content.lines().count();
             let (added_lines, removed_lines) = if prev_content.is_empty() {
                 (new_lines, 0)
             } else {
                 line_diff_counts(&prev_content, content)
             };
+            let snap_id = record_file_backup(workdir, &target, "write_file", None);
             match atomic_write_string(&target, content) {
                 Ok(()) => json!({
                     "ok": true,
@@ -1514,6 +1516,7 @@ pub async fn execute_builtin_tool_with_cancel(
                     "lines": new_lines,
                     "added_lines": added_lines,
                     "removed_lines": removed_lines,
+                    "snapshot_id": snap_id,
                 }),
                 Err(e) => json!({ "ok": false, "error": format!("Write failed: {e}") }),
             }
@@ -1571,6 +1574,7 @@ pub async fn execute_builtin_tool_with_cancel(
             }
             let (added_lines, removed_lines) = line_diff_counts(&original, &updated);
             let total_bytes = updated.len();
+            let snap_id = record_file_backup(workdir, &target, "edit_file", None);
             match atomic_write_string(&target, &updated) {
                 Ok(()) => json!({
                     "ok": true,
@@ -1581,6 +1585,7 @@ pub async fn execute_builtin_tool_with_cancel(
                     "hunks": hunks.len(),
                     "added_lines": added_lines,
                     "removed_lines": removed_lines,
+                    "snapshot_id": snap_id,
                 }),
                 Err(e) => json!({ "ok": false, "error": format!("Write failed: {e}") }),
             }
@@ -1597,6 +1602,11 @@ pub async fn execute_builtin_tool_with_cancel(
             if !target.exists() {
                 return json!({ "ok": false, "error": format!("Path does not exist: {}", target.display()) });
             }
+            let snap_id = if target.is_file() {
+                record_file_backup(workdir, &target, "delete_file", None)
+            } else {
+                None
+            };
             let res = if target.is_dir() {
                 if recursive {
                     fs::remove_dir_all(&target)
@@ -1607,7 +1617,7 @@ pub async fn execute_builtin_tool_with_cancel(
                 fs::remove_file(&target)
             };
             match res {
-                Ok(()) => json!({ "ok": true, "deleted": target.to_string_lossy(), "rel_path": rel }),
+                Ok(()) => json!({ "ok": true, "deleted": target.to_string_lossy(), "rel_path": rel, "snapshot_id": snap_id }),
                 Err(e) => json!({ "ok": false, "error": format!("Delete failed: {e}") }),
             }
         }
@@ -1634,8 +1644,13 @@ pub async fn execute_builtin_tool_with_cancel(
                     return json!({ "ok": false, "error": format!("mkdir failed: {e}") });
                 }
             }
+            let snap_id = if src.is_file() {
+                record_file_backup(workdir, &src, "move_file", Some(&dst))
+            } else {
+                None
+            };
             match fs::rename(&src, &dst) {
-                Ok(()) => json!({ "ok": true, "from": src.to_string_lossy(), "to": dst.to_string_lossy() }),
+                Ok(()) => json!({ "ok": true, "from": src.to_string_lossy(), "to": dst.to_string_lossy(), "snapshot_id": snap_id }),
                 Err(e) => json!({ "ok": false, "error": format!("Move failed: {e}") }),
             }
         }
@@ -2478,6 +2493,517 @@ pub fn memory_catalog_text(workdir: &Path) -> String {
     }
 }
 
+pub fn list_memory_notes(workdir: &Path) -> Value {
+    let map_to_vec = |scope: &str| -> Vec<Value> {
+        load_memory_map(&memory_file_for(workdir, scope))
+            .into_iter()
+            .map(|(k, v)| {
+                json!({
+                    "key": k,
+                    "content": v.as_str().unwrap_or(""),
+                })
+            })
+            .collect()
+    };
+    json!({
+        "ok": true,
+        "workspace": map_to_vec("workspace"),
+        "global": map_to_vec("global"),
+    })
+}
+
+pub fn save_memory_note(workdir: &Path, scope: &str, key: &str, content: &str) -> Value {
+    let sc = if scope == "global" { "global" } else { "workspace" };
+    handle_memory(workdir, "save", sc, key, content)
+}
+
+pub fn delete_memory_note(workdir: &Path, scope: &str, key: &str) -> Value {
+    let sc = if scope == "global" { "global" } else { "workspace" };
+    handle_memory(workdir, "delete", sc, key, "")
+}
+
+// ---- File mutation snapshots, undo, and unified diff ----
+
+const MAX_SNAPSHOT_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_SNAPSHOTS_PER_WS: usize = 40;
+static SNAP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn workspace_hash(workdir: &Path) -> String {
+    let norm = normalize_display_path(workdir).to_string_lossy().to_ascii_lowercase();
+    let mut hash: u64 = 14695981039346656037;
+    for b in norm.as_bytes() {
+        hash ^= *b as u64;
+        hash = hash.wrapping_mul(1099511628211);
+    }
+    format!("{hash:016x}")
+}
+
+fn backup_dir_for(workdir: &Path) -> PathBuf {
+    let base = std::env::var("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."));
+    base.join("PersonalHarness")
+        .join("backups")
+        .join(workspace_hash(workdir))
+}
+
+fn load_snapshot_index(dir: &Path) -> Vec<Value> {
+    let idx = dir.join("manifest.json");
+    fs::read_to_string(idx)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+}
+
+fn save_snapshot_index(dir: &Path, entries: &[Value]) {
+    let _ = fs::create_dir_all(dir);
+    let idx = dir.join("manifest.json");
+    if let Ok(raw) = serde_json::to_string_pretty(&Value::Array(entries.to_vec())) {
+        let _ = atomic_write_string(&idx, &raw);
+    }
+}
+
+fn record_file_backup_in_dir(
+    dir: &Path,
+    workdir: &Path,
+    target: &Path,
+    op: &str,
+    moved_to: Option<&Path>,
+) -> Option<String> {
+    let existed = target.exists();
+    if existed && !target.is_file() {
+        return None;
+    }
+    let size = if existed {
+        fs::metadata(target).map(|m| m.len()).unwrap_or(u64::MAX)
+    } else {
+        0
+    };
+    if size > MAX_SNAPSHOT_BYTES {
+        return None;
+    }
+    if fs::create_dir_all(dir).is_err() {
+        return None;
+    }
+    let ts_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let seq = SNAP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let id = format!("{ts_ms}_{seq}");
+
+    let before_file = if existed {
+        let bak_name = format!("{id}.bak");
+        let bak_path = dir.join(&bak_name);
+        if fs::copy(target, &bak_path).is_err() {
+            return None;
+        }
+        Some(bak_name)
+    } else {
+        None
+    };
+
+    let dst_before_file = moved_to.and_then(|dst| {
+        if dst.is_file() && fs::metadata(dst).map(|m| m.len()).unwrap_or(u64::MAX) <= MAX_SNAPSHOT_BYTES {
+            let bak_name = format!("{id}.dst.bak");
+            if fs::copy(dst, dir.join(&bak_name)).is_ok() {
+                return Some(bak_name);
+            }
+        }
+        None
+    });
+
+    let norm_abs = normalize_display_path(target);
+    let norm_ws = normalize_display_path(workdir);
+    let rel_path = norm_abs
+        .strip_prefix(&norm_ws)
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_else(|_| norm_abs.to_string_lossy().to_string());
+
+    let mut entries = load_snapshot_index(dir);
+    entries.push(json!({
+        "id": id,
+        "ts": ts_ms / 1000,
+        "op": op,
+        "rel_path": rel_path,
+        "abs_path": norm_abs.to_string_lossy(),
+        "existed": existed,
+        "before_file": before_file,
+        "moved_to": moved_to.map(|p| normalize_display_path(p).to_string_lossy().to_string()),
+        "dst_before_file": dst_before_file,
+        "undone": false,
+    }));
+
+    while entries.len() > MAX_SNAPSHOTS_PER_WS {
+        let oldest = entries.remove(0);
+        if let Some(f) = oldest.get("before_file").and_then(|v| v.as_str()) {
+            let _ = fs::remove_file(dir.join(f));
+        }
+        if let Some(f) = oldest.get("dst_before_file").and_then(|v| v.as_str()) {
+            let _ = fs::remove_file(dir.join(f));
+        }
+    }
+    save_snapshot_index(dir, &entries);
+    Some(id)
+}
+
+fn record_file_backup(workdir: &Path, target: &Path, op: &str, moved_to: Option<&Path>) -> Option<String> {
+    let dir = backup_dir_for(workdir);
+    record_file_backup_in_dir(&dir, workdir, target, op, moved_to)
+}
+
+/// Compute a clean unified diff (`@@ -a,b +c,d @@`) with bounded DP for fast interactive review.
+pub fn compute_unified_diff(rel_path: &str, old_text: &str, new_text: &str, context: usize) -> (String, usize, usize) {
+    let old_lines: Vec<&str> = if old_text.is_empty() {
+        Vec::new()
+    } else {
+        old_text.lines().collect()
+    };
+    let new_lines: Vec<&str> = if new_text.is_empty() {
+        Vec::new()
+    } else {
+        new_text.lines().collect()
+    };
+    if old_lines == new_lines {
+        return (String::new(), 0, 0);
+    }
+
+    let mut prefix = 0usize;
+    while prefix < old_lines.len() && prefix < new_lines.len() && old_lines[prefix] == new_lines[prefix] {
+        prefix += 1;
+    }
+    let mut suffix = 0usize;
+    while suffix < old_lines.len() - prefix
+        && suffix < new_lines.len() - prefix
+        && old_lines[old_lines.len() - 1 - suffix] == new_lines[new_lines.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+
+    let old_mid = &old_lines[prefix..old_lines.len() - suffix];
+    let new_mid = &new_lines[prefix..new_lines.len() - suffix];
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Op {
+        Eq(usize, usize),
+        Del(usize),
+        Add(usize),
+    }
+
+    let mut ops: Vec<Op> = Vec::with_capacity(old_lines.len() + new_lines.len());
+    for i in 0..prefix {
+        ops.push(Op::Eq(i, i));
+    }
+
+    let m = old_mid.len();
+    let n = new_mid.len();
+    if m.saturating_mul(n) <= 250_000 {
+        let cols = n + 1;
+        let mut dp = vec![0u32; (m + 1) * cols];
+        for i in (0..m).rev() {
+            for j in (0..n).rev() {
+                dp[i * cols + j] = if old_mid[i] == new_mid[j] {
+                    dp[(i + 1) * cols + j + 1] + 1
+                } else {
+                    dp[(i + 1) * cols + j].max(dp[i * cols + j + 1])
+                };
+            }
+        }
+        let (mut i, mut j) = (0usize, 0usize);
+        while i < m && j < n {
+            if old_mid[i] == new_mid[j] {
+                ops.push(Op::Eq(prefix + i, prefix + j));
+                i += 1;
+                j += 1;
+            } else if dp[(i + 1) * cols + j] >= dp[i * cols + j + 1] {
+                ops.push(Op::Del(prefix + i));
+                i += 1;
+            } else {
+                ops.push(Op::Add(prefix + j));
+                j += 1;
+            }
+        }
+        while i < m {
+            ops.push(Op::Del(prefix + i));
+            i += 1;
+        }
+        while j < n {
+            ops.push(Op::Add(prefix + j));
+            j += 1;
+        }
+    } else {
+        for i in 0..m {
+            ops.push(Op::Del(prefix + i));
+        }
+        for j in 0..n {
+            ops.push(Op::Add(prefix + j));
+        }
+    }
+
+    let old_tail_start = old_lines.len() - suffix;
+    let new_tail_start = new_lines.len() - suffix;
+    for k in 0..suffix {
+        ops.push(Op::Eq(old_tail_start + k, new_tail_start + k));
+    }
+
+    let mut added = 0usize;
+    let mut removed = 0usize;
+    let mut changed_idxs: Vec<usize> = Vec::new();
+    for (idx, op) in ops.iter().enumerate() {
+        match op {
+            Op::Add(_) => {
+                added += 1;
+                changed_idxs.push(idx);
+            }
+            Op::Del(_) => {
+                removed += 1;
+                changed_idxs.push(idx);
+            }
+            Op::Eq(_, _) => {}
+        }
+    }
+    if changed_idxs.is_empty() {
+        return (String::new(), 0, 0);
+    }
+
+    let mut hunks: Vec<(usize, usize)> = Vec::new();
+    let mut cur_s = changed_idxs[0].saturating_sub(context);
+    let mut cur_e = (changed_idxs[0] + context + 1).min(ops.len());
+    for &ci in &changed_idxs[1..] {
+        let s = ci.saturating_sub(context);
+        let e = (ci + context + 1).min(ops.len());
+        if s <= cur_e {
+            cur_e = cur_e.max(e);
+        } else {
+            hunks.push((cur_s, cur_e));
+            cur_s = s;
+            cur_e = e;
+        }
+    }
+    hunks.push((cur_s, cur_e));
+
+    let mut out = format!("--- a/{rel_path}\n+++ b/{rel_path}\n");
+    for (s, e) in hunks {
+        let mut old_start = 1usize;
+        let mut new_start = 1usize;
+        let mut old_cnt = 0usize;
+        let mut new_cnt = 0usize;
+        let mut got_start = false;
+        let mut o_cur = 1usize;
+        let mut n_cur = 1usize;
+        for (idx, op) in ops.iter().enumerate() {
+            if idx == s && !got_start {
+                old_start = o_cur;
+                new_start = n_cur;
+                got_start = true;
+            }
+            match op {
+                Op::Eq(_, _) => {
+                    if idx >= s && idx < e {
+                        old_cnt += 1;
+                        new_cnt += 1;
+                    }
+                    o_cur += 1;
+                    n_cur += 1;
+                }
+                Op::Del(_) => {
+                    if idx >= s && idx < e {
+                        old_cnt += 1;
+                    }
+                    o_cur += 1;
+                }
+                Op::Add(_) => {
+                    if idx >= s && idx < e {
+                        new_cnt += 1;
+                    }
+                    n_cur += 1;
+                }
+            }
+        }
+        out.push_str(&format!("@@ -{old_start},{old_cnt} +{new_start},{new_cnt} @@\n"));
+        for op in &ops[s..e] {
+            match *op {
+                Op::Eq(oi, _) => {
+                    out.push(' ');
+                    out.push_str(old_lines[oi]);
+                    out.push('\n');
+                }
+                Op::Del(oi) => {
+                    out.push('-');
+                    out.push_str(old_lines[oi]);
+                    out.push('\n');
+                }
+                Op::Add(ni) => {
+                    out.push('+');
+                    out.push_str(new_lines[ni]);
+                    out.push('\n');
+                }
+            }
+        }
+    }
+    (out, added, removed)
+}
+
+fn list_file_snapshots_in_dir(dir: &Path) -> Value {
+    let entries = load_snapshot_index(dir);
+    let mut rev: Vec<Value> = entries
+        .into_iter()
+        .rev()
+        .filter(|e| !e.get("undone").and_then(|v| v.as_bool()).unwrap_or(false))
+        .collect();
+    for e in &mut rev {
+        let existed = e.get("existed").and_then(|v| v.as_bool()).unwrap_or(false);
+        let has_bak = e
+            .get("before_file")
+            .and_then(|v| v.as_str())
+            .map(|f| dir.join(f).is_file())
+            .unwrap_or(false);
+        if let Some(obj) = e.as_object_mut() {
+            obj.insert("can_undo".into(), json!(!existed || has_bak));
+        }
+    }
+    json!({ "ok": true, "snapshots": rev })
+}
+
+pub fn list_file_snapshots(workdir: &Path) -> Value {
+    list_file_snapshots_in_dir(&backup_dir_for(workdir))
+}
+
+fn get_file_snapshot_diff_in_dir(dir: &Path, id: &str) -> Result<Value, String> {
+    let entries = load_snapshot_index(dir);
+    let entry = entries
+        .iter()
+        .find(|e| e.get("id").and_then(|v| v.as_str()) == Some(id))
+        .ok_or_else(|| format!("Snapshot '{id}' not found."))?;
+    let rel_path = entry.get("rel_path").and_then(|v| v.as_str()).unwrap_or("");
+    let abs_path = entry.get("abs_path").and_then(|v| v.as_str()).unwrap_or("");
+    let op = entry.get("op").and_then(|v| v.as_str()).unwrap_or("edit_file");
+    let old_text = entry
+        .get("before_file")
+        .and_then(|v| v.as_str())
+        .and_then(|f| fs::read(dir.join(f)).ok())
+        .map(|b| decode_text_bytes(&b).0)
+        .unwrap_or_default();
+    let new_text = if op == "move_file" {
+        entry
+            .get("moved_to")
+            .and_then(|v| v.as_str())
+            .and_then(|p| fs::read(p).ok())
+            .map(|b| decode_text_bytes(&b).0)
+            .unwrap_or_default()
+    } else {
+        fs::read(abs_path)
+            .ok()
+            .map(|b| decode_text_bytes(&b).0)
+            .unwrap_or_default()
+    };
+    let (diff, added, removed) = compute_unified_diff(rel_path, &old_text, &new_text, 3);
+    Ok(json!({
+        "ok": true,
+        "id": id,
+        "rel_path": rel_path,
+        "abs_path": abs_path,
+        "op": op,
+        "diff": diff,
+        "added": added,
+        "removed": removed,
+    }))
+}
+
+pub fn get_file_snapshot_diff(workdir: &Path, id: &str) -> Result<Value, String> {
+    get_file_snapshot_diff_in_dir(&backup_dir_for(workdir), id)
+}
+
+fn undo_file_snapshot_in_dir(dir: &Path, id: &str) -> Result<Value, String> {
+    let mut entries = load_snapshot_index(dir);
+    let pos = entries
+        .iter()
+        .position(|e| e.get("id").and_then(|v| v.as_str()) == Some(id))
+        .ok_or_else(|| format!("Snapshot '{id}' not found."))?;
+    let entry = entries[pos].clone();
+    if entry.get("undone").and_then(|v| v.as_bool()).unwrap_or(false) {
+        return Err("Snapshot was already undone.".into());
+    }
+    let abs_path = PathBuf::from(entry.get("abs_path").and_then(|v| v.as_str()).unwrap_or(""));
+    let rel_path = entry.get("rel_path").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let op = entry.get("op").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let existed = entry.get("existed").and_then(|v| v.as_bool()).unwrap_or(false);
+
+    if op == "move_file" {
+        if let Some(moved_to) = entry.get("moved_to").and_then(|v| v.as_str()) {
+            let dst = PathBuf::from(moved_to);
+            if let Some(parent) = abs_path.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            if dst.exists() {
+                fs::rename(&dst, &abs_path).map_err(|e| format!("Restore move failed: {e}"))?;
+            } else if let Some(bak) = entry.get("before_file").and_then(|v| v.as_str()) {
+                fs::copy(dir.join(bak), &abs_path).map_err(|e| format!("Restore copy failed: {e}"))?;
+            }
+            if let Some(dst_bak) = entry.get("dst_before_file").and_then(|v| v.as_str()) {
+                let _ = fs::copy(dir.join(dst_bak), &dst);
+            }
+        }
+    } else if existed {
+        let bak_name = entry
+            .get("before_file")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "Backup file missing.".to_string())?;
+        let bak_path = dir.join(bak_name);
+        if !bak_path.is_file() {
+            return Err("Backup file no longer exists.".into());
+        }
+        if let Some(parent) = abs_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        fs::copy(&bak_path, &abs_path).map_err(|e| format!("Restore failed: {e}"))?;
+    } else if abs_path.is_file() {
+        fs::remove_file(&abs_path).map_err(|e| format!("Remove created file failed: {e}"))?;
+    }
+
+    if let Some(obj) = entries[pos].as_object_mut() {
+        obj.insert("undone".into(), json!(true));
+    }
+    save_snapshot_index(dir, &entries);
+    Ok(json!({
+        "ok": true,
+        "id": id,
+        "rel_path": rel_path,
+        "abs_path": abs_path.to_string_lossy(),
+        "op": op,
+    }))
+}
+
+pub fn undo_file_snapshot(workdir: &Path, id: &str) -> Result<Value, String> {
+    undo_file_snapshot_in_dir(&backup_dir_for(workdir), id)
+}
+
+pub fn get_git_file_diff(workdir: &Path, rel_path: &str) -> Result<Value, String> {
+    let mut cmd = Command::new("git");
+    cmd.arg("diff").arg("--").arg(rel_path).current_dir(workdir);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let out = cmd.output().map_err(|e| format!("git diff failed: {e}"))?;
+    let diff = String::from_utf8_lossy(&out.stdout).to_string();
+    let mut added = 0usize;
+    let mut removed = 0usize;
+    for l in diff.lines() {
+        if l.starts_with('+') && !l.starts_with("+++") {
+            added += 1;
+        } else if l.starts_with('-') && !l.starts_with("---") {
+            removed += 1;
+        }
+    }
+    Ok(json!({
+        "ok": out.status.success(),
+        "rel_path": rel_path,
+        "diff": diff,
+        "added": added,
+        "removed": removed,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2602,6 +3128,41 @@ mod tests {
         assert_eq!(list["count"], 1);
         let del = handle_memory_file(&mem_file, "delete", "workspace", "build_cmd", "");
         assert_eq!(del["deleted"], true);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn snapshot_diff_and_undo_roundtrip() {
+        let tmp = std::env::temp_dir().join(format!("strata_snap_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let ws = tmp.join("ws");
+        let bak_dir = tmp.join("bak");
+        fs::create_dir_all(&ws).unwrap();
+        let target = ws.join("hello.txt");
+        fs::write(&target, "line1\nline2\nline3\n").unwrap();
+
+        let id = record_file_backup_in_dir(&bak_dir, &ws, &target, "edit_file", None).unwrap();
+        fs::write(&target, "line1\nLINE2\nline3\nline4\n").unwrap();
+
+        let listed = list_file_snapshots_in_dir(&bak_dir);
+        assert_eq!(listed["snapshots"].as_array().unwrap().len(), 1);
+
+        let diff = get_file_snapshot_diff_in_dir(&bak_dir, &id).unwrap();
+        assert_eq!(diff["added"], 2);
+        assert_eq!(diff["removed"], 1);
+        assert!(diff["diff"].as_str().unwrap().contains("-line2"));
+        assert!(diff["diff"].as_str().unwrap().contains("+LINE2"));
+
+        let undone = undo_file_snapshot_in_dir(&bak_dir, &id).unwrap();
+        assert_eq!(undone["ok"], true);
+        assert_eq!(fs::read_to_string(&target).unwrap(), "line1\nline2\nline3\n");
+
+        let created = ws.join("new.txt");
+        let id2 = record_file_backup_in_dir(&bak_dir, &ws, &created, "write_file", None).unwrap();
+        fs::write(&created, "temp").unwrap();
+        undo_file_snapshot_in_dir(&bak_dir, &id2).unwrap();
+        assert!(!created.exists());
+
         let _ = fs::remove_dir_all(&tmp);
     }
 }

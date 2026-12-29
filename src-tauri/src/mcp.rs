@@ -133,6 +133,7 @@ struct McpConn {
     connected: bool,
     /// sanitized id used inside exposed tool names (`mcp__<server_id>__<tool>`)
     server_id: String,
+    stderr_buf: std::sync::Arc<std::sync::Mutex<String>>,
     /// exposed OpenAI tool name -> (server id, original MCP tool name)
     name_map: HashMap<String, (String, String)>,
 }
@@ -152,6 +153,7 @@ impl McpConn {
             last_error: String::new(),
             connected: false,
             server_id: String::new(),
+            stderr_buf: std::sync::Arc::new(std::sync::Mutex::new(String::new())),
             name_map: HashMap::new(),
         }
     }
@@ -187,16 +189,26 @@ impl McpConn {
         stdin.write_all(b"\n").await.map_err(|e| format!("MCP stdin write failed: {e}"))?;
         stdin.flush().await.map_err(|e| format!("MCP stdin flush failed: {e}"))?;
 
+        let stderr_buf = std::sync::Arc::clone(&self.stderr_buf);
+        let fmt_stderr = || {
+            let raw = stderr_buf.lock().map(|g| g.clone()).unwrap_or_default();
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                String::new()
+            } else {
+                format!(" | stderr: {}", trimmed.chars().rev().take(400).collect::<String>().chars().rev().collect::<String>())
+            }
+        };
         let reader = self.reader.as_mut().ok_or("MCP stdio reader is not open.")?;
         let mut buf = String::new();
         loop {
             buf.clear();
             let n = tokio::time::timeout(Duration::from_secs(timeout_secs), reader.read_line(&mut buf))
                 .await
-                .map_err(|_| format!("MCP server timed out after {timeout_secs}s waiting for '{method}'."))?
-                .map_err(|e| format!("MCP read error: {e}"))?;
+                .map_err(|_| format!("MCP server timed out after {timeout_secs}s waiting for '{method}'{}.", fmt_stderr()))?
+                .map_err(|e| format!("MCP read error: {e}{}", fmt_stderr()))?;
             if n == 0 {
-                return Err("MCP server closed the connection.".into());
+                return Err(format!("MCP server closed the connection{}.", fmt_stderr()));
             }
             let trimmed = buf.trim();
             if trimmed.is_empty() || !trimmed.starts_with('{') {
@@ -313,7 +325,7 @@ impl McpConn {
             cmd.args(&cfg.args)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
-                .stderr(Stdio::null());
+                .stderr(Stdio::piped());
             if !cfg.cwd.trim().is_empty() {
                 cmd.current_dir(cfg.cwd.trim());
             }
@@ -330,6 +342,26 @@ impl McpConn {
             })?;
             let stdin = child.stdin.take().ok_or("MCP server stdin unavailable.")?;
             let stdout = child.stdout.take().ok_or("MCP server stdout unavailable.")?;
+            if let Some(stderr) = child.stderr.take() {
+                let buf_clone = std::sync::Arc::clone(&self.stderr_buf);
+                tokio::spawn(async move {
+                    let mut sr = BufReader::new(stderr);
+                    let mut line = String::new();
+                    while let Ok(n) = sr.read_line(&mut line).await {
+                        if n == 0 { break; }
+                        if let Ok(mut g) = buf_clone.lock() {
+                            g.push_str(&line);
+                            if g.len() > 4096 {
+                                let keep_from = g.len() - 4096;
+                                let mut cut = keep_from;
+                                while !g.is_char_boundary(cut) { cut += 1; }
+                                g.drain(..cut);
+                            }
+                        }
+                        line.clear();
+                    }
+                });
+            }
             self.child = Some(child);
             crate::proc_registry::register(self.child.as_ref().unwrap().id().unwrap_or(0), cfg.command.trim(), "mcp");
             self.stdin = Some(stdin);

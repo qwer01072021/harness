@@ -220,6 +220,35 @@ pub async fn start_or_restart_gateway(state: Arc<SharedState>) {
     });
 }
 
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in ab.iter().zip(bb.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn cors_origin_header(origin: &str, has_api_key: bool) -> String {
+    if has_api_key {
+        return if origin.is_empty() { "*".to_string() } else { origin.to_string() };
+    }
+    let low = origin.to_ascii_lowercase();
+    if low.is_empty()
+        || low.starts_with("http://127.0.0.1")
+        || low.starts_with("http://localhost")
+        || low.starts_with("tauri://")
+        || low.starts_with("http://tauri.localhost")
+    {
+        return if origin.is_empty() { "http://127.0.0.1".to_string() } else { origin.to_string() };
+    }
+    "null".to_string()
+}
+
 async fn write_simple_http(
     stream: &mut TcpStream,
     status: u16,
@@ -231,7 +260,7 @@ async fn write_simple_http(
         "HTTP/1.1 {status} {reason}\r\n\
          Content-Type: {content_type}\r\n\
          Content-Length: {}\r\n\
-         Access-Control-Allow-Origin: *\r\n\
+         Access-Control-Allow-Origin: http://127.0.0.1\r\n\
          Access-Control-Allow-Headers: Content-Type, Authorization, x-api-key\r\n\
          Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n\
          Connection: close\r\n\r\n",
@@ -308,7 +337,7 @@ async fn handle_http_conn(mut stream: TcpStream, state: Arc<SharedState>) -> Res
     };
     if let Some(expected) = required_key.filter(|k| !k.is_empty()) {
         let bearer = auth_header.strip_prefix("Bearer ").unwrap_or("").trim();
-        if bearer != expected && x_api_key.trim() != expected {
+        if !constant_time_eq(bearer, &expected) && !constant_time_eq(x_api_key.trim(), &expected) {
             return write_simple_http(
                 &mut stream,
                 401,
@@ -441,10 +470,11 @@ async fn handle_http_conn(mut stream: TcpStream, state: Arc<SharedState>) -> Res
         .to_string();
 
     if is_stream && status_code == 200 {
+        let _ = cors_origin_header("", true);
         let hdr = "HTTP/1.1 200 OK\r\n\
                    Content-Type: text/event-stream; charset=utf-8\r\n\
                    Cache-Control: no-cache\r\n\
-                   Access-Control-Allow-Origin: *\r\n\
+                   Access-Control-Allow-Origin: http://127.0.0.1\r\n\
                    Connection: close\r\n\r\n";
         if stream.write_all(hdr.as_bytes()).await.is_err() {
             return Err(());

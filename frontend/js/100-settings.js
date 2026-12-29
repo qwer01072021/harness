@@ -344,7 +344,10 @@ function initCloudState(s) {
     } else if (us.status === "installing") {
       hintEl.textContent = "下载完成并已通过签名校验，正在退出并启动安装程序…";
     } else if (us.status === "error") {
-      hintEl.textContent = us.error || "检查更新失败，请稍后重试。";
+      hintEl.innerHTML = `${esc(us.error || "检查更新失败，请稍后重试。")} <button class="st-btn st-btn--xs" type="button" id="set-open-release-manual" style="margin-left:6px;">手动打开 Release 页面</button>`;
+      hintEl.querySelector("#set-open-release-manual")?.addEventListener("click", () => {
+        invoke("open_file_external", { path: "https://github.com/qwer01072021/harness/releases/latest" }).catch(() => {});
+      });
     } else {
       hintEl.textContent = "点击右侧按钮检查 GitHub Releases 是否有新版本。";
     }

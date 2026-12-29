@@ -1155,31 +1155,74 @@ async fn stream_one_completion(
             ..Default::default()
         });
     }
-    let mut req = client.post(&url).json(&body);
-    if let Some(h) = cloud_auth {
-        req = req.header("Authorization", h);
-    }
-    let resp = tokio::select! {
-        res = req.send() => {
-            res.map_err(|e| format!("Cannot reach model service at {url}: {e}"))?
+    let max_retries: u32 = 2;
+    let mut attempt: u32 = 0;
+    let resp = loop {
+        let mut req = client.post(&url).json(&body);
+        if let Some(ref h) = cloud_auth {
+            req = req.header("Authorization", h.as_str());
         }
-        _ = cancel.notify.notified() => {
-            return Err("Cancelled by user".into());
-        }
-        _ = cancel.steer_notify.notified() => {
-            return Ok(StreamCollected {
-                steered: true,
-                finish_reason: "steered".into(),
-                ..Default::default()
-            });
+        let send_res = tokio::select! {
+            res = req.send() => res,
+            _ = cancel.notify.notified() => {
+                return Err("Cancelled by user".into());
+            }
+            _ = cancel.steer_notify.notified() => {
+                return Ok(StreamCollected {
+                    steered: true,
+                    finish_reason: "steered".into(),
+                    ..Default::default()
+                });
+            }
+        };
+        match send_res {
+            Ok(resp) => {
+                let code = resp.status();
+                if code.is_success() {
+                    break resp;
+                }
+                let retryable = matches!(code.as_u16(), 429 | 502 | 503 | 504);
+                let retry_after_secs = resp
+                    .headers()
+                    .get("retry-after")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| s.trim().parse::<u64>().ok())
+                    .map(|s| s.clamp(1, 10));
+                let text = resp.text().await.unwrap_or_default();
+                if retryable && attempt < max_retries {
+                    attempt += 1;
+                    let delay_secs = retry_after_secs.unwrap_or(1u64 << attempt).min(10);
+                    let _ = app.emit(
+                        "chat:retrying",
+                        json!({ "attempt": attempt, "max_retries": max_retries, "reason": format!("HTTP {code}"), "delay_secs": delay_secs }),
+                    );
+                    tokio::select! {
+                        _ = tokio::time::sleep(Duration::from_secs(delay_secs)) => continue,
+                        _ = cancel.notify.notified() => return Err("Cancelled by user".into()),
+                        _ = cancel.steer_notify.notified() => return Ok(StreamCollected { steered: true, finish_reason: "steered".into(), ..Default::default() }),
+                    }
+                }
+                return Err(format!("HTTP {code} from {url}: {text}"));
+            }
+            Err(e) => {
+                let retryable = e.is_connect() || e.is_timeout();
+                if retryable && attempt < max_retries {
+                    attempt += 1;
+                    let delay_secs = (1u64 << attempt).min(8);
+                    let _ = app.emit(
+                        "chat:retrying",
+                        json!({ "attempt": attempt, "max_retries": max_retries, "reason": "网络抖动", "delay_secs": delay_secs }),
+                    );
+                    tokio::select! {
+                        _ = tokio::time::sleep(Duration::from_secs(delay_secs)) => continue,
+                        _ = cancel.notify.notified() => return Err("Cancelled by user".into()),
+                        _ = cancel.steer_notify.notified() => return Ok(StreamCollected { steered: true, finish_reason: "steered".into(), ..Default::default() }),
+                    }
+                }
+                return Err(format!("Cannot reach model service at {url}: {e}"));
+            }
         }
     };
-
-    if !resp.status().is_success() {
-        let code = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        return Err(format!("HTTP {code} from {url}: {text}"));
-    }
 
     let mut out = StreamCollected::default();
     let mut by_idx: BTreeMap<usize, ToolCallAcc> = BTreeMap::new();
@@ -1213,7 +1256,12 @@ async fn stream_one_completion(
             return Ok(out);
         }
         let next_chunk = tokio::select! {
-            item = stream.next() => item,
+            item = tokio::time::timeout(Duration::from_secs(90), stream.next()) => {
+                match item {
+                    Ok(v) => v,
+                    Err(_) => return Err("Stream idle timeout (90s without new tokens)".into()),
+                }
+            }
             _ = cancel.notify.notified() => {
                 return Err("Cancelled by user".into());
             }
@@ -3225,11 +3273,12 @@ pub async fn run_chat_turn(
 
                 crate::context::log_tool(&tname, &parsed_args, &tool_res, tool_t0.elapsed().as_millis() as u64, step);
                 let _ = app.emit("chat:tool_result", json!({ "id": call.id, "name": tname, "result": tool_res }));
+                let capped_content = cap_tool_result_for_context(&tname, &tool_res.to_string());
                 let mut sess = state.session.lock().await;
                 sess.messages.push(json!({
                     "role": "tool",
                     "tool_call_id": call.id,
-                    "content": tool_res.to_string(),
+                    "content": capped_content,
                 }));
                 if steered_during_tools {
                     break;
@@ -3302,6 +3351,31 @@ pub async fn run_chat_turn(
         let _ = app.emit("chat:steer_cancelled", json!({ "items": undelivered }));
     }
     result
+}
+
+const MAX_TOOL_RESULT_CHARS: usize = 24_000;
+
+fn cap_tool_result_for_context(tool_name: &str, raw: &str) -> String {
+    let char_count = raw.chars().count();
+    if char_count <= MAX_TOOL_RESULT_CHARS {
+        return raw.to_string();
+    }
+    let dir = std::env::temp_dir().join("personal_harness_tool_out");
+    let _ = std::fs::create_dir_all(&dir);
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let safe_name: String = tool_name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+    let spill_path = dir.join(format!("{safe_name}_{ts}.txt"));
+    let saved_note = if std::fs::write(&spill_path, raw.as_bytes()).is_ok() {
+        format!("Full output ({char_count} chars) saved to: {}", spill_path.display())
+    } else {
+        format!("Output ({char_count} chars) truncated to fit context budget.")
+    };
+    let head: String = raw.chars().take(16_000).collect();
+    let tail: String = raw.chars().skip(char_count.saturating_sub(4_000)).collect();
+    format!("{head}\n\n... [TRUNCATED: {saved_note}] ...\n\n{tail}")
 }
 
 #[cfg(test)]

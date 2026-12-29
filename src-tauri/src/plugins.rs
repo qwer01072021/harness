@@ -169,7 +169,7 @@ pub fn is_pack_enabled(id: &str) -> bool {
     load_pack_states().get(id).copied().unwrap_or(true)
 }
 
-/// Seed two lightweight starter plugins on first launch (disabled tool plugin costs 0 tokens).
+/// Seed starter UI plugins on first launch (git tools are now built-in natively).
 pub fn ensure_starter_plugins() {
     let root = plugins_root_dir();
     if root.exists() {
@@ -177,48 +177,7 @@ pub fn ensure_starter_plugins() {
     }
     let _ = fs::create_dir_all(&root);
 
-    // 1) Disabled-by-default Git status/diff tool plugin (0 prompt tokens until enabled!)
-    let git_dir = root.join("git-inspector");
-    if fs::create_dir_all(&git_dir).is_ok() {
-        let script = r#"import json, subprocess, sys
-req = json.loads(sys.stdin.read() or "{}")
-workdir = req.get("workdir") or "."
-tool = req.get("tool")
-cmd = ["git", "status", "--short"] if tool == "git_status" else ["git", "diff", "--stat"]
-p = subprocess.run(cmd, cwd=workdir, capture_output=True, text=True, encoding="utf-8", errors="replace")
-print(json.dumps({"ok": p.returncode == 0, "stdout": p.stdout[:6000], "stderr": p.stderr[:1000]}, ensure_ascii=False))
-"#;
-        let _ = fs::write(git_dir.join("run.py"), script);
-        let manifest = json!({
-            "id": "git-inspector",
-            "name": "Git 仓库检查插件",
-            "version": "0.1.0",
-            "description": "按需提供 git_status 与 git_diff_stat 工具；关闭时不占用任何模型 Token。",
-            "kind": "tool",
-            "enabled": false,
-            "tools": [
-                {
-                    "name": "git_status",
-                    "description": "Show concise git working tree status in the active workspace.",
-                    "parameters": { "type": "object", "properties": {} },
-                    "command": "python",
-                    "args": ["run.py"]
-                },
-                {
-                    "name": "git_diff_stat",
-                    "description": "Show changed files summary via git diff --stat.",
-                    "parameters": { "type": "object", "properties": {} },
-                    "command": "python",
-                    "args": ["run.py"]
-                }
-            ]
-        });
-        if let Ok(pretty) = serde_json::to_string_pretty(&manifest) {
-            let _ = fs::write(git_dir.join("manifest.json"), pretty);
-        }
-    }
-
-    // 2) UI quick-prompt preset plugin (0 prompt tokens!)
+    // UI quick-prompt preset plugin (0 prompt tokens!)
     let ui_dir = root.join("prompt-presets");
     if fs::create_dir_all(&ui_dir).is_ok() {
         let manifest = json!({

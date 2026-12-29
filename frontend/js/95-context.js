@@ -3,6 +3,7 @@
 import { $, appState, esc, fmtTokens, invoke, toast, uiIcon } from "./00-core.js";
 import { activeConv, switchConversation } from "./30-conversations.js";
 import { renderMarkdown } from "./10-highlight.js";
+import { buildTurnBars, computeEffectiveCap } from "./05-pure-helpers.js";
 
 // 克制、低饱和且适配深/浅双主题的分类配色
 const CAT_META = {
@@ -77,6 +78,7 @@ const TL_COLORS = {
   reused: "#64748b",
   fresh: "#6366f1",
   out: "#14b8a6",
+  line: "#f59e0b",
   up: "#6366f1",
   down: "#10b981",
 };
@@ -188,7 +190,7 @@ function getToolShortDesc(name) {
 let ctxData = null;
 let ctxInsights = null;
 let ctxTab = "overview";
-let ctxTlMode = "total"; // total | delta
+let ctxTlMode = "dual"; // dual | total | delta
 let ctxTlFit = "fit"; // fit | scroll
 let ctxSelectedTurn = null; // 当前选中的轮次号
 let ctxSelectedStepIdx = null; // 当前轮内选中的步索引
@@ -225,7 +227,12 @@ export async function refreshContextView() {
 
 function renderCtxTab() {
   const body = $("ctx-body");
-  if (!body || !ctxData) return;
+  if (!body) return;
+  if (ctxTab === "memory") {
+    renderMemoryTab(body);
+    return;
+  }
+  if (!ctxData) return;
   const d = ctxData;
   if (ctxTab === "overview") renderOverviewInsights(body, d);
   else if (ctxTab === "timeline") renderTimeline(body, d);
@@ -235,6 +242,114 @@ function renderCtxTab() {
   else if (ctxTab === "commands") renderCommands(body, d);
   const sub = $("ctx-sub");
   if (sub) sub.textContent = `${d.model || "未加载模型"}${d.workdir ? ` · ${d.workdir}` : ""}`;
+}
+
+export async function openContextTab(tab) {
+  const { switchTab } = await import("./40-nav-composer.js");
+  ctxTab = tab || "overview";
+  switchTab("context");
+  document.querySelectorAll("[data-ctxtab]").forEach((x) => x.classList.toggle("is-active", x.dataset.ctxtab === ctxTab));
+  if (ctxTab === "memory") {
+    const body = $("ctx-body");
+    if (body) renderMemoryTab(body);
+  } else {
+    renderCtxTab();
+  }
+}
+
+async function renderMemoryTab(body) {
+  body.innerHTML = `<div class="ctx-inner"><div class="ctx-card"><div class="muted" style="padding:18px;text-align:center;">正在加载项目笔记…</div></div></div>`;
+  try {
+    const res = await invoke("list_memory_notes");
+    const wsNotes = Array.isArray(res?.workspace) ? res.workspace : [];
+    const glNotes = Array.isArray(res?.global) ? res.global : [];
+    const renderGroup = (title, scope, items) => `
+      <div class="ctx-card">
+        <div class="ctx-tl-head">
+          <h4>${esc(title)} <span class="muted">共 ${items.length} 条</span></h4>
+          <button class="st-btn st-btn--xs st-btn--primary" type="button" data-mem-new="${scope}">新建笔记</button>
+        </div>
+        ${items.length ? `<div class="mem-list">${items.map((it) => `
+          <div class="mem-card" data-mem-scope="${scope}" data-mem-key="${esc(it.key)}">
+            <div class="mem-card__head">
+              <strong class="mem-card__key">${esc(it.key)}</strong>
+              <span class="row-gap">
+                <button class="st-btn st-btn--xs" type="button" data-mem-edit>编辑</button>
+                <button class="st-btn st-btn--xs st-btn--danger" type="button" data-mem-del>删除</button>
+              </span>
+            </div>
+            <pre class="mem-card__body">${esc(it.content)}</pre>
+          </div>`).join("")}</div>` : `<div class="muted" style="font-size:12.5px;padding:10px 2px;">暂无笔记。模型调用 <code>memory</code> 工具保存后也会显示在这里。</div>`}
+      </div>`;
+
+    body.innerHTML = `<div class="ctx-inner">
+      <div class="ctx-card mem-editor" id="mem-editor" hidden>
+        <div class="ctx-tl-head">
+          <h4 id="mem-editor-title">新建笔记</h4>
+          <button class="st-btn st-btn--xs" type="button" id="mem-cancel-btn">取消</button>
+        </div>
+        <div class="row-gap" style="margin-bottom:8px;">
+          <select class="st-input st-input--ctrl" id="mem-scope-input" style="width:130px;">
+            <option value="workspace">当前工作区</option>
+            <option value="global">全局偏好</option>
+          </select>
+          <input class="st-input" id="mem-key-input" type="text" placeholder="笔记键名（如 build_cmd / conventions）" style="flex:1;">
+        </div>
+        <textarea class="st-input" id="mem-content-input" rows="4" placeholder="输入希望助手跨会话记住的内容…" style="width:100%;resize:vertical;font-family:var(--st-mono);font-size:12.5px;"></textarea>
+        <div class="row-gap" style="justify-content:flex-end;margin-top:8px;">
+          <button class="st-btn st-btn--sm st-btn--primary" type="button" id="mem-save-btn">保存笔记</button>
+        </div>
+      </div>
+      ${renderGroup("当前工作区笔记", "workspace", wsNotes)}
+      ${renderGroup("全局偏好笔记", "global", glNotes)}
+    </div>`;
+
+    const editor = $("mem-editor");
+    const scopeIn = $("mem-scope-input");
+    const keyIn = $("mem-key-input");
+    const contentIn = $("mem-content-input");
+    const openEditor = (scope, key = "", content = "") => {
+      editor.hidden = false;
+      $("mem-editor-title").textContent = key ? `编辑笔记：${key}` : "新建笔记";
+      scopeIn.value = scope;
+      keyIn.value = key;
+      keyIn.disabled = Boolean(key);
+      contentIn.value = content;
+      (key ? contentIn : keyIn).focus();
+      editor.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    };
+    $("mem-cancel-btn")?.addEventListener("click", () => { editor.hidden = true; });
+    body.querySelectorAll("[data-mem-new]").forEach((btn) => {
+      btn.addEventListener("click", () => openEditor(btn.dataset.memNew));
+    });
+    body.querySelectorAll("[data-mem-edit]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const card = btn.closest(".mem-card");
+        openEditor(card.dataset.memScope, card.dataset.memKey, card.querySelector(".mem-card__body")?.textContent || "");
+      });
+    });
+    body.querySelectorAll("[data-mem-del]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const card = btn.closest(".mem-card");
+        const scope = card.dataset.memScope;
+        const key = card.dataset.memKey;
+        const r = await invoke("delete_memory_note", { scope, key });
+        if (r?.ok) { toast(`已删除笔记：${key}`); renderMemoryTab(body); }
+        else toast("删除失败：" + String(r?.error || "未知错误"));
+      });
+    });
+    $("mem-save-btn")?.addEventListener("click", async () => {
+      const scope = scopeIn.value;
+      const key = keyIn.value.trim();
+      const content = contentIn.value;
+      if (!key) { toast("请填写笔记键名"); return; }
+      const r = await invoke("save_memory_note", { scope, key, content });
+      if (r?.ok) { toast(`已保存笔记：${key}`); renderMemoryTab(body); }
+      else toast("保存失败：" + String(r?.error || "未知错误"));
+    });
+  } catch (e) {
+    body.innerHTML = `<div class="ctx-inner"><div class="ctx-card"><div class="muted" style="padding:18px;">加载失败：${esc(String(e))}</div></div></div>`;
+  }
 }
 
 // ---- 概览 · 洞察（合并首页） ----
@@ -376,29 +491,6 @@ function legendRow(p, total, mode, valOverride) {
 
 // ---- 时间线（响应式铺满 + 下方双栏明细/清单，避免长会话横向失控与底部留空） ----
 
-function buildTurnBars(allSteps) {
-  const byTurn = new Map();
-  for (const r of allSteps) {
-    const k = r.turn ?? 0;
-    if (!byTurn.has(k)) {
-      byTurn.set(k, {
-        turn: k, prompt_tokens: 0, reused: 0, output_tokens: 0,
-        model_ms: 0, model: r.model, step: r.step, ts: r.ts,
-        count: 0, firstSeq: r.seq, lastSeq: r.seq, peakPrompt: 0,
-      });
-    }
-    const t = byTurn.get(k);
-    t.prompt_tokens += Number(r.prompt_tokens || 0);
-    t.reused += Number(r.reused || 0);
-    t.output_tokens += Number(r.output_tokens || 0);
-    t.model_ms += Number(r.model_ms || 0);
-    t.lastSeq = r.seq;
-    t.peakPrompt = Math.max(t.peakPrompt, Number(r.prompt_tokens || 0));
-    t.count += 1;
-  }
-  return [...byTurn.values()].sort((a, b) => a.turn - b.turn);
-}
-
 function buildTimelineSvg(bars, {
   isTurn = false,
   selectedIdx = -1,
@@ -407,8 +499,8 @@ function buildTimelineSvg(bars, {
   compacts = [],
   dataAttr = "data-tl-step",
 } = {}) {
-  const padL = 46;
-  const padR = 14;
+  const padL = 48;
+  const padR = ctxTlMode === "dual" ? 52 : 14;
   const padT = 18;
   const padB = 26;
   const plotH = chartH - padT - padB;
@@ -420,6 +512,15 @@ function buildTimelineSvg(bars, {
   const barW = Math.max(4, Math.min(isTurn ? 44 : 28, slotW * 0.62));
   const labelEvery = Math.max(1, Math.ceil(bars.length / (isScroll ? 40 : 14)));
 
+  const effVals = bars.map((b) => {
+    const p = Number(b.prompt_tokens || 0);
+    const reused = Math.min(p, Number(b.reused || 0));
+    return (p - reused) + Number(b.output_tokens || 0);
+  });
+  const effCapInfo = computeEffectiveCap(effVals);
+  const lineVals = bars.map((b) => Number(isTurn ? (b.peakPrompt || b.prompt_tokens || 0) : (b.prompt_tokens || 0)));
+  const maxLine = Math.max(...lineVals, 1);
+
   const totals = bars.map((b) => Number(b.prompt_tokens || 0) + Number(b.output_tokens || 0));
   const deltas = bars.map((b, j) => Number(b.prompt_tokens || 0) - (j > 0 ? Number(bars[j - 1].prompt_tokens || 0) : 0));
   const maxTotal = Math.max(...totals, 1);
@@ -428,7 +529,14 @@ function buildTimelineSvg(bars, {
 
   let svg = `<svg class="ctx-timeline" viewBox="0 0 ${viewW} ${chartH}" ${isScroll ? `style="width:${viewW}px;height:${chartH}px;"` : `preserveAspectRatio="xMidYMid meet" style="width:100%;height:auto;max-height:${chartH + 20}px;"`}>`;
 
-  if (ctxTlMode === "total") {
+  if (ctxTlMode === "dual") {
+    for (const frac of [0, 0.5, 1]) {
+      const y = base - plotH * frac;
+      svg += `<line class="${frac === 0 ? "ctx-tl-axis" : "ctx-tl-grid"}" x1="${padL}" y1="${y.toFixed(1)}" x2="${viewW - padR}" y2="${y.toFixed(1)}"/>`;
+      svg += `<text class="ctx-tl-label" x="${padL - 6}" y="${(y + 3.5).toFixed(1)}" text-anchor="end">${esc(fmtTokens(effCapInfo.cap * frac))}</text>`;
+      svg += `<text class="ctx-tl-label" x="${viewW - padR + 6}" y="${(y + 3.5).toFixed(1)}" text-anchor="start" style="fill:${TL_COLORS.line};opacity:.85;">${esc(fmtTokens(maxLine * frac))}</text>`;
+    }
+  } else if (ctxTlMode === "total") {
     for (const frac of [0, 0.5, 1]) {
       const y = base - plotH * frac;
       svg += `<line class="${frac === 0 ? "ctx-tl-axis" : "ctx-tl-grid"}" x1="${padL}" y1="${y.toFixed(1)}" x2="${viewW - padR}" y2="${y.toFixed(1)}"/>`;
@@ -483,16 +591,43 @@ function buildTimelineSvg(bars, {
     const isSel = i === selectedIdx;
     const hitPct = p > 0 ? ((reused / p) * 100).toFixed(0) : "0";
     const stepLbl = isTurn ? `T${r.turn}` : `#${r.seq ?? r.step}`;
-    const tip = isTurn
-      ? `第 ${r.turn} 轮（共 ${r.count} 步：#${r.firstSeq}~#${r.lastSeq}） · 累计提示词 ${fmtTokens(p)}（复用 ${fmtTokens(reused)} / ${hitPct}%，新读 ${fmtTokens(fresh)}） · 输出 ${fmtTokens(out)}`
+    const effTotal = fresh + out;
+    const isCappedBar = ctxTlMode === "dual" && effCapInfo.isCapped && effTotal > effCapInfo.cap;
+    const tipBase = isTurn
+      ? `第 ${r.turn} 轮（共 ${r.count} 步：#${r.firstSeq}~#${r.lastSeq}） · 峰值上下文 ${fmtTokens(r.peakPrompt || p)} · 累计新读 ${fmtTokens(fresh)} · 累计输出 ${fmtTokens(out)}（复用 ${fmtTokens(reused)} / ${hitPct}%）`
       : `${stepLbl}（轮 ${r.turn}） · 提示词 ${fmtTokens(p)}（复用 ${fmtTokens(reused)} / ${hitPct}%，新读 ${fmtTokens(fresh)}） · 输出 ${fmtTokens(out)}`;
+    const tip = isCappedBar ? `${tipBase} · [柱高已封顶，实际有效消耗 ${fmtTokens(effTotal)}]` : tipBase;
     const clickVal = isTurn ? r.turn : i;
 
     if (isSel) {
       svg += `<rect class="ctx-tl-sel" x="${(cx - slotW / 2 + 1).toFixed(1)}" y="${padT - 4}" width="${Math.max(6, slotW - 2).toFixed(1)}" height="${plotH + 8}" rx="4"/>`;
     }
 
-    if (ctxTlMode === "total") {
+    if (ctxTlMode === "dual") {
+      const cap = effCapInfo.cap;
+      const ratio = effTotal > cap ? cap / Math.max(1, effTotal) : 1;
+      const drawFresh = fresh * ratio;
+      const drawOut = out * ratio;
+      const scale = plotH / cap;
+      let y = base;
+      const segs = [
+        [drawFresh, TL_COLORS.fresh],
+        [drawOut, TL_COLORS.out],
+      ];
+      const topIdx = segs.reduce((last, s, idx) => (s[0] > 0 ? idx : last), -1);
+      segs.forEach(([v, color], sIdx) => {
+        if (v <= 0) return;
+        const h = Math.max(1.5, v * scale);
+        y -= h;
+        const rad = !isCappedBar && sIdx === topIdx && barW >= 5 ? Math.min(3, barW / 3) : 0;
+        svg += `<rect class="ctx-tl-bar" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="${rad}" fill="${color}" ${dataAttr}="${clickVal}" opacity="${isSel ? 1 : 0.86}"><title>${esc(tip)}</title></rect>`;
+      });
+      if (isCappedBar) {
+        const capY = padT;
+        svg += `<line x1="${(x - 1).toFixed(1)}" y1="${(capY + 1).toFixed(1)}" x2="${(x + barW + 1).toFixed(1)}" y2="${(capY - 2).toFixed(1)}" stroke="var(--st-bg, #0d1017)" stroke-width="2.2"/>`;
+        svg += `<polygon points="${cx.toFixed(1)},${(capY - 7).toFixed(1)} ${(cx - 3.5).toFixed(1)},${(capY - 1.5).toFixed(1)} ${(cx + 3.5).toFixed(1)},${(capY - 1.5).toFixed(1)}" fill="${TL_COLORS.line}" opacity="0.95"><title>${esc(tip)}</title></polygon>`;
+      }
+    } else if (ctxTlMode === "total") {
       const scale = plotH / maxTotal;
       let y = base;
       const segs = [
@@ -531,8 +666,26 @@ function buildTimelineSvg(bars, {
       svg += `<text class="ctx-tl-label" x="${cx.toFixed(1)}" y="${base + 15}" text-anchor="middle"${isSel ? ' style="fill:var(--st-accent-text);font-weight:700;"' : ""}>${stepLbl}</text>`;
     }
   });
+
+  if (ctxTlMode === "dual" && bars.length > 0) {
+    const pts = bars.map((b, i) => {
+      const cx = padL + slotW * i + slotW / 2;
+      const y = base - (lineVals[i] / maxLine) * plotH;
+      return { cx, y, b, val: lineVals[i] };
+    });
+    if (pts.length > 1) {
+      svg += `<polyline points="${pts.map((pt) => `${pt.cx.toFixed(1)},${pt.y.toFixed(1)}`).join(" ")}" fill="none" stroke="${TL_COLORS.line}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" opacity="0.92" style="pointer-events:none;"/>`;
+    }
+    pts.forEach((pt, i) => {
+      const isSel = i === selectedIdx;
+      if (isSel || isTurn || bars.length <= 24) {
+        svg += `<circle cx="${pt.cx.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${isSel ? 4.2 : 2.6}" fill="${TL_COLORS.line}" stroke="var(--st-surface, #151924)" stroke-width="1.4" style="pointer-events:none;"/>`;
+      }
+    });
+  }
+
   svg += `</svg>`;
-  return { svg, maxTotal };
+  return { svg, maxTotal, effCapInfo };
 }
 
 function renderTimeline(body, d) {
@@ -557,18 +710,23 @@ function renderTimeline(body, d) {
 
   const compacts = (d.other_events || []).filter((e) => e.kind === "compact");
   const isScroll = ctxTlFit === "scroll" && turnSteps.length > 24;
-  const legendHtml = ctxTlMode === "total"
-    ? `<span><i class="ctx-dot" style="background:${TL_COLORS.reused};"></i>已复用缓存</span><span><i class="ctx-dot" style="background:${TL_COLORS.fresh};"></i>新读取</span><span><i class="ctx-dot" style="background:${TL_COLORS.out};"></i>模型输出</span>`
-    : `<span><i class="ctx-dot" style="background:${TL_COLORS.up};"></i>上下文增加</span><span><i class="ctx-dot" style="background:${TL_COLORS.down};"></i>上下文回落/压缩</span>`;
+  const turnLegendHtml = ctxTlMode === "dual"
+    ? `<span><i class="ctx-dot" style="background:${TL_COLORS.fresh};"></i>本轮新读取</span><span><i class="ctx-dot" style="background:${TL_COLORS.out};"></i>本轮输出</span><span><i class="ctx-line-swatch" style="background:${TL_COLORS.line};"></i>峰值上下文（右轴）</span>`
+    : ctxTlMode === "total"
+      ? `<span><i class="ctx-dot" style="background:${TL_COLORS.reused};"></i>已复用缓存</span><span><i class="ctx-dot" style="background:${TL_COLORS.fresh};"></i>新读取</span><span><i class="ctx-dot" style="background:${TL_COLORS.out};"></i>模型输出</span>`
+      : `<span><i class="ctx-dot" style="background:${TL_COLORS.up};"></i>上下文增加</span><span><i class="ctx-dot" style="background:${TL_COLORS.down};"></i>上下文回落/压缩</span>`;
+  const stepLegendHtml = ctxTlMode === "dual"
+    ? `<span><i class="ctx-dot" style="background:${TL_COLORS.fresh};"></i>新读取</span><span><i class="ctx-dot" style="background:${TL_COLORS.out};"></i>模型输出</span><span><i class="ctx-line-swatch" style="background:${TL_COLORS.line};"></i>总上下文（右轴）</span>`
+    : turnLegendHtml;
 
-  const { svg: turnSvg } = buildTimelineSvg(allTurns, {
+  const { svg: turnSvg, effCapInfo: turnCapInfo } = buildTimelineSvg(allTurns, {
     isTurn: true,
     selectedIdx: selectedTurnIdx,
     chartH: 146,
     isScroll: false,
     dataAttr: "data-tl-turn",
   });
-  const { svg: stepSvg, maxTotal: stepMaxTotal } = buildTimelineSvg(turnSteps, {
+  const { svg: stepSvg, effCapInfo: stepCapInfo } = buildTimelineSvg(turnSteps, {
     isTurn: false,
     selectedIdx: ctxSelectedStepIdx,
     chartH: 186,
@@ -579,7 +737,7 @@ function renderTimeline(body, d) {
 
   const pinned = turnSteps[ctxSelectedStepIdx] || null;
   const prevPinned = ctxSelectedStepIdx > 0 ? turnSteps[ctxSelectedStepIdx - 1] : null;
-  const listMaxTotal = Math.max(1, stepMaxTotal);
+  const listEffCap = Math.max(1, stepCapInfo.cap);
 
   const rowsHtml = turnSteps
     .map((r, i) => ({ r, i }))
@@ -589,15 +747,17 @@ function renderTimeline(body, d) {
       const reused = Math.min(p, Number(r.reused || 0));
       const fresh = p - reused;
       const out = Number(r.output_tokens || 0);
+      const effTotal = fresh + out;
+      const isRowCapped = stepCapInfo.isCapped && effTotal > listEffCap;
+      const scaleRatio = isRowCapped ? listEffCap / Math.max(1, effTotal) : 1;
+      const fw = ((fresh * scaleRatio) / listEffCap) * 100;
+      const ow = ((out * scaleRatio) / listEffCap) * 100;
       const hitPct = p > 0 ? Math.round((reused / p) * 100) : 0;
       const stepLbl = `#${r.seq ?? r.step}`;
-      const rw = (reused / listMaxTotal) * 100;
-      const fw = (fresh / listMaxTotal) * 100;
-      const ow = (out / listMaxTotal) * 100;
-      return `<button type="button" class="ctx-step-row${i === ctxSelectedStepIdx ? " is-selected" : ""}" data-tl-row="${i}">
+      const rowTip = `${stepLbl} · 提示词 ${fmtTokens(p)}（复用 ${fmtTokens(reused)} / ${hitPct}%，新读 ${fmtTokens(fresh)}） · 输出 ${fmtTokens(out)}${isRowCapped ? " · 进度条已封顶" : ""}`;
+      return `<button type="button" class="ctx-step-row${i === ctxSelectedStepIdx ? " is-selected" : ""}" data-tl-row="${i}" title="${esc(rowTip)}">
         <span class="ctx-step-row__id">${stepLbl}</span>
-        <span class="ctx-step-row__bar">
-          ${reused > 0 ? `<span style="width:${rw.toFixed(1)}%;background:${TL_COLORS.reused};"></span>` : ""}
+        <span class="ctx-step-row__bar${isRowCapped ? " is-capped" : ""}">
           ${fresh > 0 ? `<span style="width:${fw.toFixed(1)}%;background:${TL_COLORS.fresh};"></span>` : ""}
           ${out > 0 ? `<span style="width:${ow.toFixed(1)}%;background:${TL_COLORS.out};"></span>` : ""}
         </span>
@@ -613,11 +773,14 @@ function renderTimeline(body, d) {
       ? `#${selectedTurnObj.firstSeq}`
       : `#${selectedTurnObj.firstSeq} ~ #${selectedTurnObj.lastSeq}`)
     : "";
+  const turnCapNote = ctxTlMode === "dual" && turnCapInfo.isCapped ? " · 尖峰已封顶" : "";
+  const stepCapNote = ctxTlMode === "dual" && stepCapInfo.isCapped ? " · 尖峰已封顶" : "";
 
   body.innerHTML = `<div class="ctx-inner">
     <div class="ctx-toolbar">
       <div class="ctx-pills">
-        <button data-tl-mode="total" class="${ctxTlMode === "total" ? "is-active" : ""}">累计组成</button>
+        <button data-tl-mode="dual" class="${ctxTlMode === "dual" ? "is-active" : ""}">双层叠加</button>
+        <button data-tl-mode="total" class="${ctxTlMode === "total" ? "is-active" : ""}">含缓存全量</button>
         <button data-tl-mode="delta" class="${ctxTlMode === "delta" ? "is-active" : ""}">逐次增量</button>
       </div>
       ${turnSteps.length > 24 ? `<div class="ctx-pills">
@@ -629,16 +792,16 @@ function renderTimeline(body, d) {
 
     <div class="ctx-card">
       <div class="ctx-tl-head">
-        <h4>轮级演进曲线 <span class="muted">共 ${allTurns.length} 轮 · 点击某轮在下方展开该轮全部步骤</span></h4>
-        <div class="ctx-tl-legend">${legendHtml}</div>
+        <h4>轮级演进曲线 <span class="muted">共 ${allTurns.length} 轮 · 点击某轮在下方展开该轮全部步骤${turnCapNote}</span></h4>
+        <div class="ctx-tl-legend">${turnLegendHtml}</div>
       </div>
       ${turnSvg}
     </div>
 
     <div class="ctx-card">
       <div class="ctx-tl-head">
-        <h4>第 ${ctxSelectedTurn} 轮 · 步级演进曲线 <span class="muted">共 ${turnSteps.length} 步（${rangeTag}）· 点击柱条切换明细</span></h4>
-        <div class="ctx-tl-legend">${legendHtml}</div>
+        <h4>第 ${ctxSelectedTurn} 轮 · 步级演进曲线 <span class="muted">共 ${turnSteps.length} 步（${rangeTag}）· 点击柱条切换明细${stepCapNote}</span></h4>
+        <div class="ctx-tl-legend">${stepLegendHtml}</div>
       </div>
       <div class="${isScroll ? "ctx-scroll" : ""}">${stepSvg}</div>
     </div>
@@ -646,8 +809,17 @@ function renderTimeline(body, d) {
     <div class="ctx-tl-bottom">
       ${pinned ? pinnedDetail(pinned, pricing, prevPinned) : ""}
       <div class="ctx-card">
-        <h4>第 ${ctxSelectedTurn} 轮请求清单 <span class="muted">提示词 / 输出 · 命中率 · 耗时</span></h4>
-        <div class="ctx-step-list" id="ctx-step-list">${rowsHtml}</div>
+        <h4>第 ${ctxSelectedTurn} 轮请求清单 <span class="muted">进度条=新读取+输出${stepCapInfo.isCapped ? "（已封顶）" : ""}</span></h4>
+        <div class="ctx-step-list" id="ctx-step-list">
+          <div class="ctx-step-head">
+            <span>步骤</span>
+            <span>有效消耗</span>
+            <span class="ctx-step-head__nums">提示词 / 输出</span>
+            <span class="ctx-step-head__hit">命中率</span>
+            <span class="ctx-step-head__dur">耗时</span>
+          </div>
+          ${rowsHtml}
+        </div>
       </div>
     </div>
   </div>`;
@@ -685,7 +857,7 @@ function pinnedDetail(r, pricing, prev) {
     <div class="muted" style="font-size:11.5px;margin:-4px 0 10px;">${esc(r.model || "未知模型")} · ${esc(fmtTimeShort(r.ts))}</div>
     <div class="ctx-pinned-metrics">
       <div class="ctx-metric-mini"><span>提示词（实际）</span><strong>${fmtTokens(p)}</strong></div>
-      <div class="ctx-metric-mini"><span>模型输出</span><strong>${fmtTokens(o)}${tps ? ` <small class="muted" style="font-weight:500;">${tps} tok/s</small>` : ""}</strong></div>
+      <div class="ctx-metric-mini"><span>模型输出</span><strong>${fmtTokens(o)}${tps ? ` <small class="muted" style="font-weight:500;">${tps} 词元/秒</small>` : ""}</strong></div>
       <div class="ctx-metric-mini"><span>缓存命中率</span><strong>${hitRate}%</strong></div>
       <div class="ctx-metric-mini"><span>耗时 / 预估费用</span><strong>${fmtDurShort(r.model_ms)} · ¥${costOf(r, pricing).toFixed(3)}</strong></div>
     </div>
