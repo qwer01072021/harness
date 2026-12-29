@@ -21,15 +21,21 @@ const TOOL_CN_META = {
   // 文件与代码
   list_dir: { cat: "文件", cls: "read", desc: "列出工作区目录中的文件与子文件夹。" },
   glob_files: { cat: "文件", cls: "search", desc: "按通配符（如 *.html、src/*.rs）在工作区查找文件路径。" },
-  read_file: { cat: "文件", cls: "read", desc: "按行号读取 UTF-8 文本文件内容。" },
+  read_file: { cat: "文件", cls: "read", desc: "按行号读取文本文件内容（自动识别 UTF-8 / GBK，整行截断不丢行号）。" },
+  batch_read: { cat: "文件", cls: "read", desc: "一次并行读取多个文件的指定行范围，减少往返次数。" },
+  file_outline: { cat: "文件", cls: "read", desc: "快速提取代码/Markdown/JSON 的符号与章节行号大纲，大文件先看大纲再按行读取。" },
+  read_image: { cat: "文件", cls: "read", desc: "读取工作区本地图片（PNG/JPG/WebP/GIF）并提供给视觉模型查看。" },
   write_file: { cat: "文件", cls: "write", desc: "创建新文件或覆盖写入完整文件内容。" },
-  edit_file: { cat: "文件", cls: "write", desc: "在已有文件中精确匹配并替换唯一文本片段。" },
-  search_text: { cat: "搜索", cls: "search", desc: "在工作区文件中跨文件搜索指定文本子串。" },
+  edit_file: { cat: "文件", cls: "write", desc: "在已有文件中精确替换一处或多处唯一文本片段（支持批量 edits 与 replace_all）。" },
+  delete_file: { cat: "文件", cls: "write", desc: "安全删除工作区内的文件（或指定 recursive 删除目录）。" },
+  move_file: { cat: "文件", cls: "write", desc: "重命名或移动工作区内的文件与目录。" },
+  search_text: { cat: "搜索", cls: "search", desc: "在工作区文件中跨文件搜索（支持字面/正则、忽略大小写、glob 与上下文行）。" },
   reveal_in_explorer: { cat: "文件", cls: "read", desc: "在系统文件资源管理器中定位并高亮显示路径。" },
   open_path: { cat: "文件", cls: "read", desc: "使用系统默认程序打开指定文件或路径。" },
   // 终端与后台任务
-  run_command: { cat: "终端", cls: "term", desc: "在工作区执行 PowerShell 命令；可设 background=true 启动后台任务。" },
-  job_status: { cat: "终端", cls: "term", desc: "查询正在运行的后台命令状态与输出日志。" },
+  run_command: { cat: "终端", cls: "term", desc: "在工作区（或指定 cwd）执行 PowerShell 命令；background=true 后台运行并捕获日志。" },
+  run_checks: { cat: "终端", cls: "term", desc: "并行运行多个构建/测试/检查命令，返回精简汇总与失败日志。" },
+  job_status: { cat: "终端", cls: "term", desc: "查询后台命令状态、退出码与最近 stdout/stderr 日志。" },
   stop_job: { cat: "终端", cls: "term", desc: "终止指定的后台命令任务。" },
   // 联网与浏览器
   web_search: { cat: "搜索", cls: "search", desc: "免 Key 联网检索（Bing / DuckDuckGo Lite），返回标题、链接与摘要。" },
@@ -52,8 +58,12 @@ const TOOL_CN_META = {
   subagent: { cat: "协作", cls: "agent", desc: "委派独立子助手执行只读/搜索/调研任务，并收回精简报告。" },
   run_subagent_task: { cat: "协作", cls: "agent", desc: "委派独立子助手执行子任务并收回精简报告。" },
   // 内置插件
-  git_status: { cat: "Git", cls: "term", desc: "查看当前工作区的精简 Git 工作树状态。" },
+  git_status: { cat: "Git", cls: "term", desc: "原生只读查看当前工作区的精简 Git 状态（免弹窗）。" },
+  git_diff: { cat: "Git", cls: "term", desc: "原生只读查看 Git 变更 diff（支持 stat_only、staged 与指定路径）。" },
+  git_log: { cat: "Git", cls: "term", desc: "原生只读查看近期 Git 提交历史（单行精简格式）。" },
   git_diff_stat: { cat: "Git", cls: "term", desc: "查看变更文件统计摘要（git diff --stat）。" },
+  clipboard: { cat: "系统", cls: "agent", desc: "读取或写入 Windows 系统剪贴板内容（安全 stdin 传输）。" },
+  memory: { cat: "协作", cls: "agent", desc: "持久化保存/读取工作区或全局项目笔记（编译方式、约定、偏好）。" },
 };
 
 const FILE_KIND_META = {

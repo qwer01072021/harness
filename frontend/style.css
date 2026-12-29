@@ -504,6 +504,9 @@ body[data-layout="knowledge"] .eng-only { display: none !important; }
 .toast--error { background: #b3261e; color: #fff; }
 .confirm-bar__cmd { font-family: var(--st-font); font-size: 12px; color: var(--st-ink-muted); background: var(--st-surface-2); padding: 5px 8px; border-radius: 6px; max-height: 80px; overflow: auto; }
 .ask-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.ask-options > button.is-selected {
+  background: var(--st-accent-tint); border-color: var(--st-accent); color: var(--st-accent-text); font-weight: 600;
+}
 .ask-custom { display: flex; gap: 8px; align-items: center; }
 .ask-custom[hidden] { display: none; }
 .ask-custom-input { flex: 1; min-width: 0; }

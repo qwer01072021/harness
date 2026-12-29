@@ -26,7 +26,7 @@ pub fn max_tool_calls_for_rounds(max_rounds: usize) -> usize {
     max_rounds.saturating_mul(4).clamp(40, 200)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ToolRisk {
     /// Read-only inspection or pure UI helper with no side effects.
     Read,
@@ -470,6 +470,36 @@ fn extract_workspace_paths<'a>(tool_name: &str, args: &'a Value) -> Vec<&'a str>
     if let Some(p) = args.get("path").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
         paths.push(p);
     }
+    if tool_name == "move_file" {
+        for key in ["from", "to"] {
+            if let Some(p) = args.get(key).and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+                paths.push(p);
+            }
+        }
+    }
+    if tool_name == "run_command" || tool_name == "git_status" || tool_name == "git_diff" || tool_name == "git_log" {
+        if let Some(p) = args.get("cwd").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+            paths.push(p);
+        }
+    }
+    if tool_name == "batch_read" {
+        if let Some(arr) = args.get("requests").and_then(|v| v.as_array()) {
+            for item in arr {
+                if let Some(p) = item.get("path").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+                    paths.push(p);
+                }
+            }
+        }
+    }
+    if tool_name == "run_checks" {
+        if let Some(arr) = args.get("commands").and_then(|v| v.as_array()) {
+            for item in arr {
+                if let Some(p) = item.get("cwd").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+                    paths.push(p);
+                }
+            }
+        }
+    }
     if tool_name == "browser_update_html" {
         if let Some(p) = args.get("filePath").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
             paths.push(p);
@@ -504,7 +534,13 @@ pub fn is_readonly_tool(tool_name: &str, hint: &ToolHint) -> bool {
         "list_dir"
             | "glob_files"
             | "read_file"
+            | "batch_read"
+            | "file_outline"
+            | "read_image"
             | "search_text"
+            | "git_status"
+            | "git_diff"
+            | "git_log"
             | "job_status"
             | "todo_write"
             | "present_preview"
@@ -549,7 +585,13 @@ pub fn classify_tool_risk(tool_name: &str, args: &Value, hint: &ToolHint) -> (To
         "list_dir"
         | "glob_files"
         | "read_file"
+        | "batch_read"
+        | "file_outline"
+        | "read_image"
         | "search_text"
+        | "git_status"
+        | "git_diff"
+        | "git_log"
         | "job_status"
         | "todo_write"
         | "present_preview"
@@ -565,7 +607,9 @@ pub fn classify_tool_risk(tool_name: &str, args: &Value, hint: &ToolHint) -> (To
 
         "web_search" => (ToolRisk::Read, None),
 
-        "write_file" | "edit_file" => (ToolRisk::Write, None),
+        "write_file" | "edit_file" | "move_file" => (ToolRisk::Write, None),
+
+        "delete_file" => (ToolRisk::Destructive, Some("将删除文件或目录，请确认")),
 
         "browser_update_html" => {
             if args.get("filePath").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()).is_some() {
@@ -614,6 +658,41 @@ pub fn classify_tool_risk(tool_name: &str, args: &Value, hint: &ToolHint) -> (To
                 (ToolRisk::Execute, Some("将使用系统默认程序启动可执行或脚本文件，需确认"))
             } else {
                 (ToolRisk::External, Some("将使用系统默认程序打开文件，需确认"))
+            }
+        }
+
+        "clipboard" => {
+            if args.get("action").and_then(|v| v.as_str()) == Some("write") {
+                (ToolRisk::Write, None)
+            } else {
+                (ToolRisk::Read, None)
+            }
+        }
+
+        "memory" => {
+            match args.get("action").and_then(|v| v.as_str()).unwrap_or("list") {
+                "save" | "delete" => (ToolRisk::Write, None),
+                _ => (ToolRisk::Read, None),
+            }
+        }
+
+        "run_checks" => {
+            let mut worst = ToolRisk::Read;
+            let mut worst_reason: Option<&'static str> = None;
+            if let Some(arr) = args.get("commands").and_then(|v| v.as_array()) {
+                for item in arr {
+                    let c = item.get("command").and_then(|v| v.as_str()).unwrap_or("");
+                    let (r, reason) = analyze_shell_command(c);
+                    if r > worst {
+                        worst = r;
+                        worst_reason = reason;
+                    }
+                }
+            }
+            if worst == ToolRisk::Read {
+                (ToolRisk::Execute, None)
+            } else {
+                (worst, worst_reason)
             }
         }
 

@@ -1,6 +1,6 @@
 [package]
 name = "personal-harness"
-version = "0.3.5"
+version = "0.3.6"
 description = "Personal Harness — Local AI Workspace & Plugin Harness"
 authors = ["Local User"]
 edition = "2021"
@@ -22,4 +22,5 @@ tokio = { version = "1", features = ["full"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 base64 = "0.22"
 futures-util = "0.3"
+regex = "1"
 zip = "2"

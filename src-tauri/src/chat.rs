@@ -23,8 +23,8 @@ use crate::plugins::{
 };
 use crate::tools::{
     ask_user_tool_schema, execute_builtin_tool, execute_builtin_tool_with_cancel, fs_tool_schemas,
-    present_tool_schema, resolve_safe_path, shell_tool_schemas, skills_tool_schema,
-    subagent_tool_schema, todo_tool_schema,
+    memory_catalog_text, present_tool_schema, resolve_safe_path, shell_tool_schemas,
+    skills_tool_schema, subagent_tool_schema, todo_tool_schema, utility_tool_schemas,
 };
 use crate::{AttachmentPayload, CancelHandle, SharedState, SteerMessage};
 
@@ -293,6 +293,10 @@ pub fn build_dynamic_context(workdir: &Path, mcp: &McpManager) -> String {
     let mcp_instructions = mcp.instructions_block();
     if !mcp_instructions.trim().is_empty() {
         parts.push(mcp_instructions);
+    }
+    let mem_block = memory_catalog_text(workdir);
+    if !mem_block.trim().is_empty() {
+        parts.push(mem_block);
     }
     parts.join("\n\n")
 }
@@ -897,7 +901,53 @@ mod think_stripper_tests {
     }
 }
 
+fn should_mount_browser_tools(messages: &[Value]) -> bool {
+    if messages.is_empty() {
+        return true;
+    }
+    const HINTS: &[&str] = &[
+        "browser", "http://", "https://", "localhost", "127.0.0.1", ".html", ".htm", ".svg",
+        "webpage", "website", "screenshot", "click", "hover", "scroll", "viewport", "dom",
+        "网页", "页面", "浏览器", "预览", "截图", "点击", "悬停", "滚动", "网址", "链接", "前端",
+    ];
+    for m in messages {
+        let role = m.get("role").and_then(|v| v.as_str()).unwrap_or("");
+        if role == "assistant" {
+            if let Some(tcs) = m.get("tool_calls").and_then(|v| v.as_array()) {
+                if tcs.iter().any(|tc| {
+                    tc.pointer("/function/name")
+                        .and_then(|v| v.as_str())
+                        .map(|n| n.starts_with("browser_"))
+                        .unwrap_or(false)
+                }) {
+                    return true;
+                }
+            }
+        }
+        if role == "user" {
+            let text_low = match m.get("content") {
+                Some(Value::String(s)) => s.to_lowercase(),
+                Some(Value::Array(parts)) => parts
+                    .iter()
+                    .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .to_lowercase(),
+                _ => String::new(),
+            };
+            if HINTS.iter().any(|k| text_low.contains(k)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub fn build_active_tool_list(mcp: &McpManager) -> Vec<Value> {
+    build_active_tool_list_for_messages(mcp, &[])
+}
+
+pub fn build_active_tool_list_for_messages(mcp: &McpManager, messages: &[Value]) -> Vec<Value> {
     let mut tools = Vec::new();
     if is_pack_enabled("ph-core-fs") {
         tools.extend(fs_tool_schemas());
@@ -905,7 +955,7 @@ pub fn build_active_tool_list(mcp: &McpManager) -> Vec<Value> {
     if is_pack_enabled("ph-shell-jobs") {
         tools.extend(shell_tool_schemas());
     }
-    if is_pack_enabled("ph-visual-browser") {
+    if is_pack_enabled("ph-visual-browser") && should_mount_browser_tools(messages) {
         tools.extend(visual_browser_tool_schemas());
     }
     if is_pack_enabled("ph-todo") {
@@ -926,9 +976,18 @@ pub fn build_active_tool_list(mcp: &McpManager) -> Vec<Value> {
     if is_pack_enabled("ph-subagent") {
         tools.push(subagent_tool_schema());
     }
+    tools.extend(utility_tool_schemas());
     let plugins = load_plugins();
     tools.extend(active_plugin_tool_schemas(&plugins));
     tools.extend(mcp.openai_tool_schemas());
+    // Deduplicate by function name so native tools (e.g. git_status) take precedence over legacy plugin duplicates.
+    let mut seen = std::collections::HashSet::new();
+    tools.retain(|t| {
+        t.pointer("/function/name")
+            .and_then(|v| v.as_str())
+            .map(|n| seen.insert(n.to_string()))
+            .unwrap_or(true)
+    });
     tools
 }
 
@@ -1428,7 +1487,7 @@ fn tool_call_fingerprint(tool_name: &str, args: &Value) -> String {
 fn is_state_mutating_tool(tool_name: &str) -> bool {
     matches!(
         tool_name,
-        "write_file" | "edit_file" | "run_command" | "stop_job" | "browser_update_html" | "browser_click" | "browser_type" | "browser_press"
+        "write_file" | "edit_file" | "delete_file" | "move_file" | "run_command" | "stop_job" | "browser_update_html" | "browser_click" | "browser_type" | "browser_press"
     ) || tool_name.starts_with("mcp__")
 }
 
@@ -2152,8 +2211,9 @@ pub async fn get_context_breakdown_data(
     compact_pct: u16,
 ) -> Value {
     let (tools, mcp_tool_count) = {
+        let msgs_snap = state.session.lock().await.messages.clone();
         let mcp = state.mcp.lock().await;
-        let list = build_active_tool_list(&mcp);
+        let list = build_active_tool_list_for_messages(&mcp, &msgs_snap);
         let n = list.iter().filter(|t| {
             t.pointer("/function/name")
                 .and_then(|v| v.as_str())
@@ -2469,8 +2529,9 @@ pub async fn run_chat_turn(
     };
 
     let active_tools = {
+        let msgs_snap = state.session.lock().await.messages.clone();
         let mcp = state.mcp.lock().await;
-        build_active_tool_list(&mcp)
+        build_active_tool_list_for_messages(&mcp, &msgs_snap)
     };
     let tool_tokens_est: u64 = ((active_tools
         .iter()
@@ -2938,11 +2999,13 @@ pub async fn run_chat_turn(
                         let mut pq = state.pending_questions.lock().await;
                         pq.insert(ask_id.clone(), tx);
                     }
+                    let multi_select = parsed_args.get("multi_select").and_then(|v| v.as_bool()).unwrap_or(false);
                     let _ = app.emit("chat:ask_user", json!({
                         "ask_id": ask_id,
                         "call_id": call.id,
                         "question": question,
                         "options": options,
+                        "multi_select": multi_select,
                     }));
                     let mut ask_steered = false;
                     let ans = tokio::select! {

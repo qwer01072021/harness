@@ -163,9 +163,11 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
           return o == null ? "" : String(o).trim();
         };
         const opts = (Array.isArray(payload.options) ? payload.options : []).map(formatAskOption).filter(Boolean);
+        const isMulti = Boolean(payload.multi_select);
+        const selected = new Set();
         box.innerHTML = `
-          <div><strong>需要你的决定：</strong>${esc(payload.question || "")}</div>
-          <div class="ask-options">${opts.map((o) => `<button class="st-btn st-btn--sm" type="button">${esc(o)}</button>`).join("")}<button class="st-btn st-btn--sm ask-other-btn" type="button">其他…</button></div>
+          <div><strong>需要你的决定：</strong>${esc(payload.question || "")}${isMulti ? ' <span class="muted" style="font-size:12px;">（可多选）</span>' : ""}</div>
+          <div class="ask-options">${opts.map((o, idx) => `<button class="st-btn st-btn--sm" type="button" data-ask-opt="${idx}">${esc(o)}</button>`).join("")}${isMulti ? '<button class="st-btn st-btn--sm st-btn--primary ask-multi-send" type="button" disabled>确认选择</button>' : ""}<button class="st-btn st-btn--sm ask-other-btn" type="button">其他…</button></div>
           <div class="ask-custom" hidden>
             <input class="st-input ask-custom-input" type="text" placeholder="输入自定义回答，回车提交…">
             <button class="st-btn st-btn--sm st-btn--primary ask-custom-send" type="button">提交</button>
@@ -175,8 +177,29 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
           if (!dock.children.length) dock.hidden = true;
           await invoke("resolve_ask_user", { askId: payload.ask_id, answer: ans });
         };
-        box.querySelectorAll(".ask-options > button:not(.ask-other-btn)").forEach((btn) => {
-          btn.addEventListener("click", () => answer(btn.textContent));
+        const multiBtn = box.querySelector(".ask-multi-send");
+        box.querySelectorAll(".ask-options > button[data-ask-opt]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            if (!isMulti) {
+              answer(btn.textContent);
+              return;
+            }
+            const label = btn.textContent;
+            if (selected.has(label)) {
+              selected.delete(label);
+              btn.classList.remove("is-selected");
+            } else {
+              selected.add(label);
+              btn.classList.add("is-selected");
+            }
+            if (multiBtn) {
+              multiBtn.disabled = selected.size === 0;
+              multiBtn.textContent = selected.size > 0 ? `确认选择 (${selected.size})` : "确认选择";
+            }
+          });
+        });
+        multiBtn?.addEventListener("click", () => {
+          if (selected.size > 0) answer([...selected].join("、"));
         });
         const customWrap = box.querySelector(".ask-custom");
         const customInput = box.querySelector(".ask-custom-input");

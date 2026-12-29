@@ -1245,12 +1245,12 @@ pub fn visual_browser_tool_schemas() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "browser_open",
-                "description": "Open a URL, a workspace relative .html path (via 'url'), or 'current_html' in the headless live browser and capture DOM snapshot + screenshot.",
+                "description": "Open an http(s) URL, workspace .html path (via 'url'), or 'current_html' in the live browser and capture DOM + screenshot.",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "url": { "type": "string", "description": "http(s) URL, workspace relative .html file path (e.g. 'index.html'), or 'current_html'." },
-                        "html": { "type": "string", "description": "Optional raw HTML document markup starting with <!doctype html> or <html>. Do NOT pass a filename here; use 'url' for files." }
+                        "url": { "type": "string", "description": "http(s) URL, relative .html path, or 'current_html'." },
+                        "html": { "type": "string", "description": "Raw HTML markup (never a file path)." }
                     }
                 }
             }
@@ -1267,7 +1267,7 @@ pub fn visual_browser_tool_schemas() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "browser_click",
-                "description": "Smoothly move the visible mouse cursor to an element by @ref (e.g. 'e2') or (x, y) coordinates and perform a real click with ripple & tooltip.",
+                "description": "Move cursor to @ref or (x, y) and click.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -1282,7 +1282,7 @@ pub fn visual_browser_tool_schemas() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "browser_hover",
-                "description": "Smoothly move the visible mouse cursor onto an element by @ref or (x, y) coordinates to trigger real hover states.",
+                "description": "Move cursor onto @ref or (x, y) to trigger hover state.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -1361,13 +1361,13 @@ pub fn visual_browser_tool_schemas() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "browser_update_html",
-                "description": "Render complete HTML markup directly in browser, run design audit, and update preview.",
+                "description": "Render raw HTML in the live browser, run design audit, and update preview.",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "html": { "type": "string", "description": "Complete <!doctype html>...</html> HTML document markup (NEVER pass a filename here)." },
+                        "html": { "type": "string", "description": "Raw <!doctype html>...</html> markup (never a file path)." },
                         "title": { "type": "string" },
-                        "filePath": { "type": "string", "description": "Optional workspace-relative .html path to also save this HTML." }
+                        "filePath": { "type": "string", "description": "Optional relative .html path to also save to disk." }
                     },
                     "required": ["html"]
                 }
