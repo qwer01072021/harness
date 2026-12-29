@@ -2,13 +2,37 @@
 import { $, appConfirm, appState, esc, invoke, patchState, runRefresh, toast, uiIcon } from "./00-core.js";
 import { autoResizePrompt } from "./40-nav-composer.js";
 
-  // ---- Plugins (Collapsible Builtin Badge + Descriptions) ----
-  $("builtin-tools-toggle").addEventListener("click", () => {
-    const list = $("builtin-plugin-list");
-    const open = list.hidden;
-    list.hidden = !open;
-    $("builtin-tools-toggle").setAttribute("aria-expanded", String(open));
-    $("builtin-tools-chev").innerHTML = `${uiIcon(open ? "chevronDown" : "chevronRight", "ui-ico--xs")}<span>${open ? "收起" : "展开"}</span>`;
+  // ---- Plugins 3-Tab Switcher & Creation Modals ----
+  function switchPluginTab(tab) {
+    document.querySelectorAll("#plugin-tabs [data-pl-tab]").forEach((b) => {
+      b.classList.toggle("is-active", b.dataset.plTab === tab);
+    });
+    document.querySelectorAll("#view-plugins [data-pl-panel]").forEach((p) => {
+      const show = p.dataset.plPanel === tab;
+      p.hidden = !show;
+      p.classList.toggle("is-active", show);
+    });
+  }
+  document.querySelectorAll("#plugin-tabs [data-pl-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => switchPluginTab(btn.dataset.plTab));
+  });
+  const wirePluginModal = (openBtnId, modalId) => {
+    const modal = $(modalId);
+    if (!modal) return;
+    $(openBtnId)?.addEventListener("click", () => { modal.hidden = false; });
+    modal.addEventListener("click", (e) => { if (e.target === modal) modal.hidden = true; });
+    modal.querySelectorAll(`[data-close-modal="${modalId}"]`).forEach((b) => {
+      b.addEventListener("click", () => { modal.hidden = true; });
+    });
+  };
+  wirePluginModal("plugin-new-modal-btn", "new-plugin-modal");
+  wirePluginModal("mcp-new-modal-btn", "new-mcp-modal");
+  $("plugin-create-btn")?.addEventListener("click", () => {
+    setTimeout(() => { if ($("new-plugin-modal")) $("new-plugin-modal").hidden = true; }, 120);
+  });
+
+  $("builtin-tools-toggle")?.addEventListener("click", () => {
+    switchPluginTab("builtin");
   });
 
   export function renderPlugins() {
@@ -241,6 +265,8 @@ import { autoResizePrompt } from "./40-nav-composer.js";
     try {
       patchState({ mcpServers: await invoke("add_mcp_server", { server }) });
       ["mcp-new-id", "mcp-new-name", "mcp-new-command", "mcp-new-url", "mcp-new-args", "mcp-new-env"].forEach((k) => { $(k).value = ""; });
+      if ($("new-mcp-modal")) $("new-mcp-modal").hidden = true;
+      switchPluginTab("mcp");
     } catch (err) {
       toast(String(err));
       await refreshMcpList();

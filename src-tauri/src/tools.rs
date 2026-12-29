@@ -1315,7 +1315,9 @@ pub async fn execute_builtin_tool_with_cancel(
                     let t0 = Instant::now();
                     let mut cmd = if cfg!(windows) {
                         let shell_bin = preferred_shell();
-                        let wrapped = if shell_bin.eq_ignore_ascii_case("powershell.exe") {
+                        let is_ps = shell_bin.eq_ignore_ascii_case("powershell.exe")
+                            || shell_bin.to_ascii_lowercase().contains("pwsh");
+                        let wrapped = if is_ps {
                             format!("[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); $OutputEncoding=[System.Text.UTF8Encoding]::new($false); {cmd_owned}")
                         } else {
                             cmd_owned.clone()
@@ -1461,13 +1463,19 @@ pub async fn execute_builtin_tool_with_cancel(
             let has_more = actual_end < lines.len();
             let mut body = shown_lines.join("\n");
             if has_more {
+                let outline_tip = if lines.len() > 300 {
+                    " Tip: file >300 lines; prefer file_outline or search_text first to locate target lines."
+                } else {
+                    ""
+                };
                 body.push_str(&format!(
-                    "\n\n[Showing lines {}-{} of {}{}. Call read_file with start_line={} to continue.]",
+                    "\n\n[Showing lines {}-{} of {}{}. Call read_file with start_line={} to continue.{}]",
                     if lines.is_empty() { 0 } else { slice_start + 1 },
                     actual_end,
                     lines.len(),
                     if char_truncated { " (output cap reached)" } else { "" },
-                    actual_end + 1
+                    actual_end + 1,
+                    outline_tip
                 ));
             }
             json!({
@@ -1759,10 +1767,16 @@ pub async fn execute_builtin_tool_with_cancel(
                 workdir.to_path_buf()
             };
 
+            let pure_file_tip = if is_plain_file_shell_command(command) {
+                Some("Prefer dedicated read_file / list_dir / search_text / glob_files over shell commands for plain file inspection.")
+            } else {
+                None
+            };
             let mut cmd = if cfg!(windows) {
                 let shell_bin = preferred_shell();
-                let is_ps51 = shell_bin.eq_ignore_ascii_case("powershell.exe");
-                let wrapped = if is_ps51 {
+                let is_ps = shell_bin.eq_ignore_ascii_case("powershell.exe")
+                    || shell_bin.to_ascii_lowercase().contains("pwsh");
+                let wrapped = if is_ps {
                     format!(
                         "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); $OutputEncoding=[System.Text.UTF8Encoding]::new($false); {command}"
                     )
@@ -1858,12 +1872,18 @@ pub async fn execute_builtin_tool_with_cancel(
                     if res.stderr_truncated && !err_str.contains("truncated") {
                         err_str.push_str("\n... [stderr exceeded capture cap]");
                     }
-                    json!({
+                    let mut out_json = json!({
                         "ok": res.exit_code == 0,
                         "exit_code": res.exit_code,
                         "stdout": out_str,
                         "stderr": err_str,
-                    })
+                    });
+                    if let Some(tip) = pure_file_tip {
+                        if let Some(obj) = out_json.as_object_mut() {
+                            obj.insert("tip".into(), json!(tip));
+                        }
+                    }
+                    out_json
                 }
                 Ok(Err(e)) => json!({ "ok": false, "error": e }),
                 Err(e) => json!({ "ok": false, "error": format!("Command runner join error: {e}") }),
@@ -3004,6 +3024,22 @@ pub fn get_git_file_diff(workdir: &Path, rel_path: &str) -> Result<Value, String
     }))
 }
 
+pub(crate) fn is_plain_file_shell_command(cmd: &str) -> bool {
+    let t = cmd.trim();
+    if t.is_empty() || t.contains('|') || t.contains(';') || t.contains("&&") || t.contains('>') {
+        return false;
+    }
+    let first = t
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        first.as_str(),
+        "get-content" | "gc" | "cat" | "type" | "get-childitem" | "gci" | "ls" | "dir" | "select-string" | "head" | "tail"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3164,5 +3200,15 @@ mod tests {
         assert!(!created.exists());
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn plain_file_shell_command_detection() {
+        assert!(is_plain_file_shell_command("Get-Content src/main.rs"));
+        assert!(is_plain_file_shell_command("cat README.md"));
+        assert!(is_plain_file_shell_command("dir src"));
+        assert!(!is_plain_file_shell_command("Get-Content a.txt | Select-Object -First 5"));
+        assert!(!is_plain_file_shell_command("cargo test --lib"));
+        assert!(!is_plain_file_shell_command("npm run build"));
     }
 }

@@ -772,7 +772,9 @@ pub fn save_knobs_to_config(config_path: &Path, knobs: &EditableKnobs) -> Result
             }
             if !knobs.qwen4_mtp_path.trim().is_empty() {
                 obj.insert("qwen4_mtp".into(), json!(knobs.qwen4_mtp_path.trim()));
-            } else if obj.contains_key("qwen4_mtp") {
+            } else if eff_draft == "mtp" && obj.contains_key("qwen4_mtp") {
+                // Only remove qwen4_mtp when user explicitly cleared it in MTP mode;
+                // preserve it across temporary switches to DFlash2 / Auto.
                 obj.remove("qwen4_mtp");
             }
             if eff_draft == "dflash2" || eff_draft == "auto" {
@@ -826,17 +828,23 @@ pub fn save_knobs_to_config(config_path: &Path, knobs: &EditableKnobs) -> Result
         set_optional_obj_bool(obj, "vram_elastic", knobs.vram_elastic);
         if !knobs.vram_reserve_mib.trim().is_empty() {
             if let Ok(vr) = knobs.vram_reserve_mib.trim().parse::<u64>() {
-                if obj.contains_key("vram_reserve_mib") {
-                    obj.insert("vram_reserve_mib".into(), json!(vr));
-                }
+                obj.insert("vram_reserve_mib".into(), json!(vr));
             }
         } else {
             obj.remove("vram_reserve_mib");
         }
     }
 
-    set_optional_obj_string(obj, "thinking", &knobs.thinking);
-    set_optional_obj_string(obj, "effort", &knobs.effort);
+    let eff_effort = knobs.effort.trim();
+    let eff_thinking = if eff_effort == "off" {
+        "off"
+    } else if knobs.thinking.trim() == "off" && !eff_effort.is_empty() {
+        "on"
+    } else {
+        knobs.thinking.trim()
+    };
+    set_optional_obj_string(obj, "thinking", eff_thinking);
+    set_optional_obj_string(obj, "effort", if eff_thinking == "off" { "off" } else { eff_effort });
     set_optional_obj_string(obj, "effort_position", &knobs.effort_position);
     set_optional_obj_u64(obj, "reasoning_budget_tokens", knobs.reasoning_budget_tokens);
     set_optional_obj_bool(obj, "fit_max_tokens", knobs.fit_max_tokens);

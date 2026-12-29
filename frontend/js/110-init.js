@@ -254,7 +254,13 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
         const a = appState.activeAssistant;
         if (!a) return;
         a.todos = payload.stages || [];
-        renderTodoStages(a.todoEl, a.todos);
+        // Option A: relocate the single live task card to the current timeline frontier
+        if (a.timelineEl && a.todoEl) {
+          a.timelineEl.appendChild(a.todoEl);
+          // Break current text segment so subsequent streamed text appears cleanly below the card
+          a.activeTextSeg = null;
+        }
+        renderTodoStages(a.todoEl, a.todos, Date.now() - a.startedAt, { autoExpand: true });
         scrollBottom();
       });
       await tauriEvent.listen("chat:preview", ({ payload }) => {

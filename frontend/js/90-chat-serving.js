@@ -580,8 +580,12 @@ import { renderPlugins } from "./60-plugins-mcp.js";
         $("srv-status-text").textContent = "API 正在监听 · 模型尚未启动";
       }
 
-      $("srv-key-hint").textContent = d.api_key_set ? `已启用密钥鉴权（${d.api_key_hint || "****"}）` : "未设置（本机免密钥直连）";
+      $("srv-key-hint").textContent = d.api_key_set ? `已启用密钥鉴权（${d.api_key_hint || "****"}）` : "未设置密钥";
       $("srv-key-clear-btn").hidden = !d.api_key_set;
+      if ($("srv-kpi-run")) $("srv-kpi-run").textContent = String(d.stats_running ?? 0);
+      if ($("srv-kpi-queue")) $("srv-kpi-queue").textContent = String(d.stats_queued ?? 0);
+      if ($("srv-kpi-done")) $("srv-kpi-done").textContent = String(d.stats_completed ?? 0);
+      if ($("srv-lan-warn")) $("srv-lan-warn").hidden = !(d.lan_sharing && !d.api_key_set);
       $("srv-req-summary").textContent = `${d.stats_running} 进行中 · ${d.stats_queued} 排队中 · ${d.stats_completed} 已完成`;
       renderServingRequests();
     } catch (e) {
@@ -630,13 +634,36 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     renderServingRequests();
   });
   $("srv-req-search").addEventListener("input", renderServingRequests);
-  $("srv-connect-btn").addEventListener("click", () => {
+  let caActiveSdk = "curl";
+  function renderConnectSnippet() {
     const baseUrl = appState.servingState?.local_url || "http://127.0.0.1:47831/v1";
     const mid = appState.servingState?.model_id || appState.selectedConfig?.model_name || "YOUR_MODEL_ID";
-    $("ca-url").textContent = baseUrl;
-    $("ca-model").textContent = mid;
-    $("ca-snippet").textContent = `curl ${baseUrl}/chat/completions \\\n  -H "Content-Type: application/json" \\\n  ${appState.servingState?.api_key_set ? '-H "Authorization: Bearer YOUR_API_KEY" \\\n  ' : ""}-d '${JSON.stringify({ model: mid, messages: [{ role: "user", content: "Hello" }] }, null, 2)}'`;
+    const hasKey = Boolean(appState.servingState?.api_key_set);
+    const keyVal = hasKey ? "YOUR_API_KEY" : "sk-local";
+    if ($("ca-url")) $("ca-url").textContent = baseUrl;
+    if ($("ca-model")) $("ca-model").textContent = mid;
+    let code = "";
+    if (caActiveSdk === "python") {
+      code = `import urllib.request, json\n\nreq = urllib.request.Request(\n    "${baseUrl}/chat/completions",\n    data=json.dumps({"model": "${mid}", "messages": [{"role": "user", "content": "你好"}]}).encode(),\n    headers={"Content-Type": "application/json"${hasKey ? `, "Authorization": "Bearer ${keyVal}"` : ""}},\n)\nprint(urllib.request.urlopen(req).read().decode())`;
+    } else if (caActiveSdk === "openai") {
+      code = `from openai import OpenAI\n\nclient = OpenAI(base_url="${baseUrl}", api_key="${keyVal}")\nresp = client.chat.completions.create(\n    model="${mid}",\n    messages=[{"role": "user", "content": "你好"}],\n)\nprint(resp.choices[0].message.content)`;
+    } else if (caActiveSdk === "cherry") {
+      code = `供应商类型：OpenAI 兼容\nAPI 地址：${baseUrl}\nAPI 密钥：${hasKey ? "填写你设置的密钥" : "任意填写（如 sk-local）"}\n模型 ID：${mid}`;
+    } else {
+      code = `curl ${baseUrl}/chat/completions \\\n  -H "Content-Type: application/json" \\\n  ${hasKey ? '-H "Authorization: Bearer YOUR_API_KEY" \\\n  ' : ""}-d '${JSON.stringify({ model: mid, messages: [{ role: "user", content: "Hello" }] }, null, 2)}'`;
+    }
+    if ($("ca-snippet")) $("ca-snippet").textContent = code;
+  }
+  $("srv-connect-btn").addEventListener("click", () => {
+    renderConnectSnippet();
     $("connect-app-modal").hidden = false;
+  });
+  $("ca-sdk-tabs")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-ca-sdk]");
+    if (!btn) return;
+    caActiveSdk = btn.dataset.caSdk;
+    $("ca-sdk-tabs").querySelectorAll("[data-ca-sdk]").forEach((b) => b.classList.toggle("is-active", b === btn));
+    renderConnectSnippet();
   });
   $("connect-app-close").addEventListener("click", () => { $("connect-app-modal").hidden = true; });
   $("connect-app-modal").addEventListener("click", (e) => { if (e.target === $("connect-app-modal")) $("connect-app-modal").hidden = true; });
@@ -738,6 +765,11 @@ import { renderPlugins } from "./60-plugins-mcp.js";
       const sec = Math.max(0, Math.round((Date.now() - a.startedAt) / 1000));
       const hint = a.activeToolName ? ` · 正在执行 ${a.activeToolName}` : " · 思考中";
       a.summaryLabel.textContent = `正在工作 ${sec} 秒${hint}`;
+      const todoTime = a.todoEl?.querySelector(".todo-card__time");
+      if (todoTime && a.todos?.length) {
+        const m = Math.floor(sec / 60);
+        todoTime.textContent = m > 0 ? `${m}分 ${sec % 60}秒` : `${sec}秒`;
+      }
     }, 500);
   }
 

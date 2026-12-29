@@ -1,5 +1,5 @@
 // Personal Harness — settings modal
-import { $, STORAGE_CONVS, appConfirm, appState, applyThemeChoice, esc, fmtTokens, invoke, patchState, playDoneChime, toast } from "./00-core.js";
+import { $, STORAGE_CONVS, appConfirm, appState, applyThemeChoice, esc, fmtTokens, invoke, patchState, playDoneChime, tauriDialog, toast } from "./00-core.js";
 import { acceptSuggestion, applyWorkspaceLayout, createNewConversation, hasActiveSuggestion } from "./90-chat-serving.js";
 import { closeAllPopovers, moveSlashCursor, selectSlashAtCursor, switchTab } from "./40-nav-composer.js";
 import { fillPromptPanel, loadHarness, revealPath } from "./50-configs-prompt.js";
@@ -217,6 +217,7 @@ function initCloudState(s) {
     $("set-hide-failed").checked = Boolean(s.hide_failed_tools);
     $("set-elec-price").value = String(s.electricity_price ?? 0.55);
     $("set-theme").value = s.theme || "light";
+    syncThemeCards(s.theme || "light");
     $("set-reading-size").value = String(s.reading_font_size || 14);
     $("set-reading-size-val").textContent = `${s.reading_font_size || 14} px`;
     $("set-ui-scale").value = String(s.ui_scale || 100);
@@ -578,6 +579,16 @@ function initCloudState(s) {
       </div>`).join("") + `
       <div class="setting-row">
         <div class="setting-row__info">
+          <div class="setting-row__title">配置备份与跨电脑迁移（不含密钥）</div>
+          <div class="setting-row__hint">打包系统提示词、项目笔记、专属技能、命名代理与 MCP 清单，方便在其他电脑一键还原。</div>
+        </div>
+        <div class="setting-row__ctrl row-gap">
+          <button class="st-btn st-btn--sm" id="set-import-bundle-btn" type="button">导入备份</button>
+          <button class="st-btn st-btn--sm st-btn--primary" id="set-export-bundle-btn" type="button">导出备份</button>
+        </div>
+      </div>
+      <div class="setting-row">
+        <div class="setting-row__info">
           <div class="setting-row__title">本地对话缓存</div>
           <div class="setting-row__hint">当前共保存 ${appState.conversations.length} 个会话，占用约 ${(convBytes / 1024).toFixed(1)} KB。</div>
         </div>
@@ -585,6 +596,21 @@ function initCloudState(s) {
           <button class="st-btn st-btn--sm st-btn--danger" id="set-clear-cache-btn" type="button">清空历史对话</button>
         </div>
       </div>`;
+    $("set-export-bundle-btn")?.addEventListener("click", async () => {
+      try {
+        const p = await invoke("export_config_bundle");
+        toast(`已导出配置备份：${String(p).split(/[\\/]/).pop() || "backup.json"}`);
+      } catch (err) { toast("导出备份失败: " + err); }
+    });
+    $("set-import-bundle-btn")?.addEventListener("click", async () => {
+      try {
+        const picked = await tauriDialog?.open?.({ multiple: false, filters: [{ name: "JSON", extensions: ["json"] }] });
+        if (!picked || typeof picked !== "string") return;
+        const r = await invoke("import_config_bundle", { path: picked });
+        toast(`已恢复备份（笔记 ${r?.restored_notes ?? 0} · 技能 ${r?.restored_skills ?? 0} · 代理 ${r?.restored_agents ?? 0}）`);
+        loadHarness(true);
+      } catch (err) { toast("导入备份失败: " + err); }
+    });
     box.querySelectorAll("[data-open-dir]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         try { await invoke("open_in_explorer", { path: btn.dataset.openDir }); } catch (err) { toast("无法打开目录: " + err); }
@@ -772,6 +798,28 @@ function initCloudState(s) {
     $("settings-search-input").value = "";
     filterSettingsSearch("");
   });
+  function syncThemeCards(theme) {
+    const val = theme || "light";
+    document.querySelectorAll("#set-theme-cards [data-theme-pick]").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.themePick === val);
+    });
+  }
+  document.querySelectorAll("#set-theme-cards [data-theme-pick]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const val = btn.dataset.themePick;
+      if ($("set-theme")) $("set-theme").value = val;
+      syncThemeCards(val);
+      persistSettingsFromForm();
+    });
+  });
+  $("set-cloud-key-eye")?.addEventListener("click", (e) => {
+    const inp = $("set-cloud-api-key");
+    if (!inp) return;
+    const show = inp.type === "password";
+    inp.type = show ? "text" : "password";
+    e.currentTarget.textContent = show ? "隐藏" : "显示";
+  });
+
   $("set-play-sound-btn").addEventListener("click", playDoneChime);
   $("set-cloud-test-btn")?.addEventListener("click", async () => {
     const hint = $("set-cloud-test-hint");

@@ -67,7 +67,11 @@ import { isCloudModeActive, renderComposerModelMenu, updateWorkdirUI } from "./5
     switchTab(appState.activeTab === "workspace" ? "chat" : "workspace");
   });
   $("ws-close-btn").addEventListener("click", () => switchTab("chat"));
-  $("ws-preview-close").addEventListener("click", () => { $("ws-file-preview").hidden = true; });
+  $("ws-preview-close").addEventListener("click", () => {
+    $("ws-file-preview").hidden = true;
+    if ($("ws-preview-empty")) $("ws-preview-empty").hidden = false;
+    document.querySelectorAll("#ws-file-list .ws-entry-row.is-active").forEach((el) => el.classList.remove("is-active"));
+  });
 
   $("sidebar-collapse-btn").addEventListener("click", () => {
     $("app-shell").classList.add("is-collapsed");

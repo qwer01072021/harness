@@ -121,6 +121,7 @@ export function initPalette() {
   if (!modal || !input) return;
 
   modal.querySelectorAll("[data-pal-close]").forEach((el) => el.addEventListener("click", closePalette));
+  modal.addEventListener("click", (e) => { if (e.target === modal) closePalette(); });
   $("open-palette-btn")?.addEventListener("click", openPalette);
 
   input.addEventListener("input", () => {

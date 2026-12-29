@@ -262,45 +262,59 @@ import { formatConversationHtml, formatConversationJson, formatConversationMarkd
       return;
     }
     const finished = Boolean(opts.finished);
-    const wasOpen = Boolean(container.open);
-    container.hidden = false;
-    container.open = wasOpen;
     const doneCnt = stages.filter((s) => s.status === "done").length;
     const allDone = doneCnt === stages.length;
+    const activeStage = stages.find((s) => s.status === "in_progress") || null;
     const incompleteFinished = finished && !allDone;
+    // Keep expanded while working; preserve user toggle once done
+    if (opts.autoExpand && !finished) container.open = true;
+    else if (container.hidden) container.open = !allDone;
+    container.hidden = false;
     container.dataset.incomplete = incompleteFinished ? "true" : "false";
-    const headIcon = allDone ? "✓" : (incompleteFinished ? "•" : "✓");
-    const headText = allDone
-      ? `已完成 ${stages.length} 个阶段`
-      : incompleteFinished
-        ? `阶段清单 · 已标记完成 ${doneCnt} / ${stages.length}`
-        : `已完成 ${doneCnt} / ${stages.length} 个阶段`;
+    container.dataset.state = allDone ? "done" : (finished ? "stopped" : "running");
+
+    const timeText = elapsedMs ? fmtSecs(elapsedMs) : "";
+    const statusLine = allDone
+      ? `已完成全部 ${stages.length} 个阶段`
+      : activeStage && !finished
+        ? activeStage.title
+        : incompleteFinished
+          ? `阶段清单 · 已标记完成 ${doneCnt} / ${stages.length}`
+          : `已完成 ${doneCnt} / ${stages.length} 个阶段`;
     const headTitle = incompleteFinished
       ? "本轮任务已结束，但模型未通过 todo_write 更新全部阶段状态"
       : "";
-    const timeText = elapsedMs ? fmtSecs(elapsedMs) : "";
+    const liveIcon = allDone
+      ? `<span class="todo-ico todo-ico--done">${uiIcon("check", "ui-ico--xs")}</span>`
+      : activeStage && !finished
+        ? `<span class="todo-spinner" aria-hidden="true"></span>`
+        : `<span class="todo-ico todo-ico--pending">${uiIcon("circle", "ui-ico--xs")}</span>`;
+
     container.innerHTML = `
-      <summary class="todo-card__head"${headTitle ? ` title="${esc(headTitle)}"` : ""}>
-        <span class="todo-card__check">${headIcon}</span>
-        <span class="todo-card__title">${esc(headText)}</span>
-        <span class="todo-card__time">${esc(timeText)}</span>
-        <span class="todo-card__chev">›</span>
-      </summary>
       <div class="todo-card__list">
         ${stages
           .map((s) => {
             const isStuck = finished && s.status === "in_progress";
             const status = isStuck ? "stopped" : s.status;
             const icon = s.status === "done"
-              ? uiIcon("check", "ui-ico--xs")
+              ? `<span class="todo-ico todo-ico--done">${uiIcon("check", "ui-ico--xs")}</span>`
               : s.status === "in_progress"
-                ? (finished ? uiIcon("circle", "ui-ico--xs") : uiIcon("loader", "ui-ico--xs"))
-                : uiIcon("circle", "ui-ico--xs");
+                ? (finished
+                    ? `<span class="todo-ico todo-ico--stopped" title="任务已结束但未标完成"></span>`
+                    : `<span class="todo-spinner" aria-hidden="true"></span>`)
+                : `<span class="todo-ico todo-ico--pending">${uiIcon("circle", "ui-ico--xs")}</span>`;
             const tip = isStuck ? ' title="任务已结束，模型未更新此阶段状态"' : "";
-            return `<div class="todo-stage" data-status="${esc(status)}"${tip}><span>${icon}</span><span>${esc(s.title)}</span></div>`;
+            return `<div class="todo-stage" data-status="${esc(status)}"${tip}>${icon}<span class="todo-stage__title">${esc(s.title)}</span></div>`;
           })
           .join("")}
-      </div>`;
+      </div>
+      <summary class="todo-card__head"${headTitle ? ` title="${esc(headTitle)}"` : ""}>
+        ${liveIcon}
+        <span class="todo-card__title">${esc(statusLine)}</span>
+        <span class="todo-card__progress">${doneCnt}/${stages.length}</span>
+        <span class="todo-card__time">${esc(timeText)}</span>
+        <span class="todo-card__chev">›</span>
+      </summary>`;
   }
 
   export function fmtBytes(bytes) {

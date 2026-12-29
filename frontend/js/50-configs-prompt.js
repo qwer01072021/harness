@@ -1,7 +1,7 @@
 // Personal Harness — model configs, workdir UI, explorer, harness, prompt panel
 import { activeConv, saveConversations } from "./30-conversations.js";
 import { $, appState, esc, invoke, patchState, stripWinPrefix, toast } from "./00-core.js";
-import { loadRawJsonFromDisk, renderEnvRows, updateDraftingModeUI, updateEngineModeUI, updatePolyDraftModeUI } from "./85-model-config.js";
+import { loadRawJsonFromDisk, renderEnvRows, syncModelConfigWidgets, updateDraftingModeUI, updateEngineModeUI, updatePolyDraftModeUI } from "./85-model-config.js";
 import { renderKV } from "./10-highlight.js";
 import { renderSettingsHarness, renderSettingsStorage, openCloudApiSettings } from "./100-settings.js";
 import { refreshRuntime, updateTelemetryDisplays } from "./80-monitor.js";
@@ -342,6 +342,7 @@ import { closeAllPopovers } from "./40-nav-composer.js";
     // 5. Env Switches
     renderEnvRows(k.env || {});
     if (!$("cfg-json-box").hidden) loadRawJsonFromDisk().catch(() => {});
+    syncModelConfigWidgets();
 
     renderKV($("api-info-list"), [
       ["OpenAI API 地址", `http://127.0.0.1:${appState.servingState?.port || 47831}/v1`],

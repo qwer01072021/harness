@@ -1714,6 +1714,34 @@ fn reclassify_english_narration(app: &AppHandle, out: &mut StreamCollected, mess
     let _ = app.emit("chat:narration_reclassify", json!({ "paras": moved, "step": step }));
 }
 
+fn looks_like_empty_intent(text: &str) -> bool {
+    let t = text.trim();
+    if t.is_empty() || t.chars().count() > 220 || t.contains("```") {
+        return false;
+    }
+    let lower = t.to_ascii_lowercase();
+    let zh_hits = [
+        "让我先",
+        "我先检查",
+        "我来检查",
+        "我先查看",
+        "我来查看",
+        "接下来我将",
+        "接下来我来",
+        "我马上",
+        "稍等",
+    ];
+    let en_hits = [
+        "let me check",
+        "let me inspect",
+        "let me read",
+        "i will check",
+        "i'll check",
+        "i'll inspect",
+    ];
+    zh_hits.iter().any(|k| t.contains(k)) || en_hits.iter().any(|k| lower.contains(k))
+}
+
 fn execute_use_skill(args: &Value, workdir: &Path) -> Value {
     let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("list");
     if action == "read" {
@@ -2598,6 +2626,16 @@ pub async fn run_chat_turn(
     let mut did_compact_this_turn = false;
     let mut last_compact_step: usize = 0;
     let mut consecutive_tool_fixes: usize = 0;
+    let mut active_todos: Vec<Value> = Vec::new();
+    let mut last_todo_step: usize = 0;
+    let mut todo_finish_reminded = false;
+    let mut files_modified_since_verify = false;
+    let mut verify_finish_reminded = false;
+    let mut intent_nudge_sent = false;
+    let mut bg_pids_started_this_turn: Vec<u32> = Vec::new();
+    let mut bg_cleanup_reminded = false;
+    let mut read_files_this_turn: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut edit_nudged_files: std::collections::HashSet<String> = std::collections::HashSet::new();
 
     emit_phase(&app, "running", "");
 
@@ -2766,6 +2804,73 @@ pub async fn run_chat_turn(
                         steer_bonus_used += 1;
                     }
                     consecutive_tool_fixes = 0;
+                    continue;
+                }
+                let unfinished_todos: Vec<String> = active_todos
+                    .iter()
+                    .filter(|s| s.get("status").and_then(|v| v.as_str()) != Some("done"))
+                    .filter_map(|s| {
+                        let title = s.get("title").and_then(|v| v.as_str())?.trim();
+                        let st = s.get("status").and_then(|v| v.as_str()).unwrap_or("pending");
+                        if title.is_empty() { None } else { Some(format!("[{st}] {title}")) }
+                    })
+                    .collect();
+                if !unfinished_todos.is_empty() && !todo_finish_reminded && step < step_limit {
+                    todo_finish_reminded = true;
+                    last_todo_step = step;
+                    let note = format!(
+                        "[系统提醒] 当前任务清单仍有 {} 项未标为 done：{}。若实际已完成，请立刻调用 todo_write 更新对应状态；若确有未完成项，请继续完成或明确说明原因后再结束本轮。",
+                        unfinished_todos.len(),
+                        unfinished_todos.join("；")
+                    );
+                    let _ = app.emit("chat:delta", json!({ "step": step }));
+                    let mut sess = state.session.lock().await;
+                    sess.messages.push(json!({ "role": "user", "content": note }));
+                    continue;
+                }
+                if files_modified_since_verify && !verify_finish_reminded && step < step_limit {
+                    verify_finish_reminded = true;
+                    let note = "[系统提醒] 你本轮修改了代码文件，但尚未运行任何构建、语法检查或测试命令进行验证。请执行最相关的验证命令（如无法运行，请在总结中说明原因）。";
+                    let _ = app.emit("chat:delta", json!({ "step": step }));
+                    let mut sess = state.session.lock().await;
+                    sess.messages.push(json!({ "role": "user", "content": note }));
+                    continue;
+                }
+                if !bg_pids_started_this_turn.is_empty() && !bg_cleanup_reminded && step < step_limit {
+                    let alive_pids: Vec<u32> = {
+                        let mut jobs = state.bg_jobs.lock().await;
+                        jobs.iter_mut()
+                            .filter_map(|j| {
+                                if !bg_pids_started_this_turn.contains(&j.pid) {
+                                    return None;
+                                }
+                                if j.exit_code.is_none() {
+                                    if let Ok(Some(st)) = j.child.try_wait() {
+                                        j.exit_code = Some(st.code().unwrap_or(-1));
+                                    }
+                                }
+                                if j.exit_code.is_none() { Some(j.pid) } else { None }
+                            })
+                            .collect()
+                    };
+                    if !alive_pids.is_empty() {
+                        bg_cleanup_reminded = true;
+                        let pids_str = alive_pids.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(", ");
+                        let note = format!(
+                            "[系统提醒] 本轮启动的后台任务（PID: {pids_str}）仍在运行。如不需要常驻，请调用 stop_job 清理并在汇报中说明；如需保留供用户访问，请明确说明原因。"
+                        );
+                        let _ = app.emit("chat:delta", json!({ "step": step }));
+                        let mut sess = state.session.lock().await;
+                        sess.messages.push(json!({ "role": "user", "content": note }));
+                        continue;
+                    }
+                }
+                if !intent_nudge_sent && step < step_limit && looks_like_empty_intent(&collected.content) {
+                    intent_nudge_sent = true;
+                    let note = "[系统提醒] 你刚才只表达了计划/意图而没有真正调用工具或给出结果。请直接调用所需工具执行，或直接给出完整结论。";
+                    let _ = app.emit("chat:delta", json!({ "step": step }));
+                    let mut sess = state.session.lock().await;
+                    sess.messages.push(json!({ "role": "user", "content": note }));
                     continue;
                 }
                 let _ = app.emit(
@@ -2976,9 +3081,29 @@ pub async fn run_chat_turn(
                     json!({ "ok": false, "error": "User declined tool execution." })
                 } else if tname == "todo_write" {
                     let stages = parsed_args.get("stages").cloned().unwrap_or_else(|| json!([]));
-                    let count = stages.as_array().map(|a| a.len()).unwrap_or(0);
-                    let _ = app.emit("chat:todo_update", json!({ "stages": stages }));
-                    json!({ "ok": true, "stages_count": count })
+                    let arr = stages.as_array().cloned().unwrap_or_default();
+                    let count = arr.len();
+                    let done_count = arr
+                        .iter()
+                        .filter(|s| s.get("status").and_then(|v| v.as_str()) == Some("done"))
+                        .count();
+                    let in_prog: Vec<String> = arr
+                        .iter()
+                        .filter(|s| s.get("status").and_then(|v| v.as_str()) == Some("in_progress"))
+                        .filter_map(|s| s.get("title").and_then(|v| v.as_str()).map(|t| t.to_string()))
+                        .collect();
+                    active_todos = arr;
+                    last_todo_step = step;
+                    todo_finish_reminded = false;
+                    let _ = app.emit("chat:todo_update", json!({ "stages": stages, "step": step }));
+                    json!({
+                        "ok": true,
+                        "stages_count": count,
+                        "done_count": done_count,
+                        "remaining_count": count.saturating_sub(done_count),
+                        "in_progress": in_prog,
+                        "reminder": if done_count < count { "Continue executing and update todo_write as each stage completes." } else { "All stages marked done." }
+                    })
                 } else if tname == "present_preview" {
                     let rel = parsed_args.get("path").and_then(|v| v.as_str()).unwrap_or("");
                     let title = parsed_args.get("title").and_then(|v| v.as_str()).unwrap_or(rel);
@@ -3211,18 +3336,67 @@ pub async fn run_chat_turn(
                         Err(e) => json!({ "ok": false, "error": format!("Plugin task join error: {e}") }),
                     }
                 } else {
-                    let mut jobs = state.bg_jobs.lock().await;
-                    let out = execute_builtin_tool_with_cancel(
-                        &tname,
-                        &parsed_args,
-                        &PathBuf::from(&workdir),
-                        effective_allow_outside,
-                        &mut jobs,
-                        Some(cancel.flag.clone()),
-                    )
-                    .await;
-                    drop(jobs);
+                    // Guardrail #1: encourage reading existing files once before edit_file
+                    let mut edit_guard_err: Option<Value> = None;
+                    if tname == "edit_file" {
+                        if let Some(rel) = parsed_args.get("path").and_then(|v| v.as_str()) {
+                            if let Ok(resolved) = resolve_safe_path(&workdir, rel, effective_allow_outside) {
+                                let norm = resolved.to_string_lossy().to_ascii_lowercase();
+                                if resolved.is_file()
+                                    && !read_files_this_turn.contains(&norm)
+                                    && !edit_nudged_files.contains(&norm)
+                                {
+                                    edit_nudged_files.insert(norm);
+                                    edit_guard_err = Some(json!({
+                                        "ok": false,
+                                        "error": format!("请先调用 read_file 查看 '{}' 的目标行段，确认原文后再调用 edit_file（如确定需直接修改，再次调用即可放行）。", resolved.display())
+                                    }));
+                                }
+                            }
+                        }
+                    }
+                    let out = if let Some(guard) = edit_guard_err {
+                        guard
+                    } else {
+                        let mut jobs = state.bg_jobs.lock().await;
+                        let r = execute_builtin_tool_with_cancel(
+                            &tname,
+                            &parsed_args,
+                            &PathBuf::from(&workdir),
+                            effective_allow_outside,
+                            &mut jobs,
+                            Some(cancel.flag.clone()),
+                        )
+                        .await;
+                        drop(jobs);
+                        r
+                    };
+                    if out.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+                        if matches!(tname.as_str(), "read_file" | "write_file") {
+                            if let Some(p) = out.get("path").and_then(|v| v.as_str()) {
+                                read_files_this_turn.insert(p.to_ascii_lowercase());
+                            }
+                        } else if tname == "batch_read" {
+                            if let Some(arr) = out.get("files").and_then(|v| v.as_array()) {
+                                for it in arr {
+                                    if let Some(p) = it.get("path").and_then(|v| v.as_str()) {
+                                        read_files_this_turn.insert(p.to_ascii_lowercase());
+                                    }
+                                }
+                            }
+                        } else if tname == "run_command" {
+                            if out.get("background").and_then(|v| v.as_bool()) == Some(true)
+                                && out.get("running").and_then(|v| v.as_bool()) == Some(true)
+                            {
+                                if let Some(pid) = out.get("pid").and_then(|v| v.as_u64()) {
+                                    bg_pids_started_this_turn.push(pid as u32);
+                                }
+                            }
+                        }
+                    }
                     if matches!(tname.as_str(), "write_file" | "edit_file") && out.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+                        files_modified_since_verify = true;
+                        verify_finish_reminded = false;
                         let abs_path = out.get("path").and_then(|v| v.as_str()).unwrap_or("");
                         let rel_path = out.get("rel_path").and_then(|v| v.as_str()).unwrap_or(abs_path);
                         let p = PathBuf::from(abs_path);
@@ -3245,6 +3419,9 @@ pub async fn run_chat_turn(
                             "added_lines": add_l,
                             "removed_lines": rem_l,
                         }));
+                    }
+                    if matches!(tname.as_str(), "run_command" | "run_checks") && out.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+                        files_modified_since_verify = false;
                     }
                     out
                 };
@@ -3282,6 +3459,20 @@ pub async fn run_chat_turn(
                 }));
                 if steered_during_tools {
                     break;
+                }
+            }
+            if !active_todos.is_empty() && step.saturating_sub(last_todo_step) >= 4 {
+                let pending_cnt = active_todos
+                    .iter()
+                    .filter(|s| s.get("status").and_then(|v| v.as_str()) != Some("done"))
+                    .count();
+                if pending_cnt > 0 {
+                    last_todo_step = step;
+                    let mut sess = state.session.lock().await;
+                    sess.messages.push(json!({
+                        "role": "user",
+                        "content": format!("[系统轻提醒] 已连续多步未更新任务清单（尚有 {pending_cnt} 项未标为 done）。如刚完成某阶段，请顺手调用 todo_write 刷新进度。")
+                    }));
                 }
             }
             if steered_during_tools {
@@ -3386,6 +3577,14 @@ mod narration_tests {
     fn english_narration_detected() {
         let p = "I need to investigate further. Let me check the details. Next, I'll fix the issues found during re-review: the wall assembly logic and the continuity of the bridge surface.";
         assert!(is_english_narration(p));
+    }
+
+    #[test]
+    fn empty_intent_detection_works() {
+        assert!(looks_like_empty_intent("好的，让我先检查一下配置文件。"));
+        assert!(looks_like_empty_intent("Let me check the logs first."));
+        assert!(!looks_like_empty_intent("已完成修改并通过全部 40 项测试。"));
+        assert!(!looks_like_empty_intent("我先检查了一下，发现原因是缺少 UTF-8 头，已修复：\n```rust\nlet x = 1;\n```"));
     }
 
     #[test]
