@@ -620,7 +620,7 @@ import { esc } from "./00-core.js";
     let s = String(raw || "").replace(/`([^`\n]+)`/g, (_, code) => {
       const idx = codeSpans.length;
       codeSpans.push(looksLikeFilePath(code)
-        ? `<code class="md-file" data-path="${esc(code)}" title="在资源管理器中打开">${esc(code)}</code>`
+        ? `<code class="md-file" data-path="${esc(code)}" title="点击预览文件或打开目录">${esc(code)}</code>`
         : `<code>${esc(code)}</code>`);
       return `\u0000CODE_${idx}\u0000`;
     });

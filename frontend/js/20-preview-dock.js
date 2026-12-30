@@ -188,7 +188,9 @@ import { runCompactCommand, switchTab } from "./40-nav-composer.js";
         </span>`;
       toolbar.querySelector("#dv-open-file")?.addEventListener("click", async () => {
         try {
-          const p = await invoke("read_preview_file", { relPath: previewState.absPath });
+          const p = isAbsPath(previewState.absPath)
+            ? await invoke("read_preview_file_abs", { path: previewState.absPath })
+            : await invoke("read_preview_file", { relPath: previewState.absPath });
           openPreviewDrawer({
             title: previewState.title.replace(/^Diff · /, ""),
             url: stripWinPrefix(p.abs_path || previewState.absPath),
@@ -495,7 +497,10 @@ import { runCompactCommand, switchTab } from "./40-nav-composer.js";
         });
         row.addEventListener("click", async () => {
           try {
-            const p = await invoke("read_preview_file", { relPath: f.abs_path || f.rel_path });
+            const targetP = f.abs_path || f.rel_path;
+            const p = isAbsPath(targetP)
+              ? await invoke("read_preview_file_abs", { path: targetP })
+              : await invoke("read_preview_file", { relPath: targetP });
             openPreviewDrawer({
               title: f.rel_path.split(/[\\/]/).pop() || f.rel_path,
               url: stripWinPrefix(p.abs_path || f.abs_path),
@@ -658,7 +663,10 @@ import { runCompactCommand, switchTab } from "./40-nav-composer.js";
             wrap.querySelectorAll(".ws-tree-row.is-selected").forEach((r) => r.classList.remove("is-selected"));
             row.classList.add("is-selected");
             try {
-              const p = await invoke("read_preview_file", { relPath: ent.abs_path || ent.rel_path });
+              const targetP = ent.abs_path || ent.rel_path;
+              const p = isAbsPath(targetP)
+                ? await invoke("read_preview_file_abs", { path: targetP })
+                : await invoke("read_preview_file", { relPath: targetP });
               openPreviewDrawer({
                 title: ent.name,
                 url: stripWinPrefix(p.abs_path || ent.abs_path),

@@ -86,7 +86,7 @@ Classify each task before execution:
 - **Complex** (any of): expected >10 tool calls; contains an "implement → verify → fix" loop; multiple interdependent sub-goals; user provides a multi-item requirements list. Use todo_write to build a phase list, update it as each stage completes, and mark every completed stage `done` before delivering your final answer.
 - Otherwise: medium — a short execution plan if needed, then execute and verify.
 
-Budget: default 5 decision rounds / 10 tool calls. Complex tasks may extend to 15 rounds; when extending, state the reason in one sentence in a progress message.
+Budget: default 5 decision rounds / 10 tool calls. Complex tasks may extend to 15 rounds; when extending, state the reason in one concise Chinese sentence.
 
 Stop conditions (judgeable, not self-audited counts):
 
@@ -148,7 +148,7 @@ Editing:
 Context economy:
 
 - Files >300 lines: never read or write them whole. First locate structure with a line-range read (e.g., lines 1–50) or search_text, then read only the needed fragments by line number.
-- During long tasks, output a brief status (done / pending / key conclusions) at intervals.
+- After completing a meaningful stage or confirming a key finding, write 1 short Chinese sentence stating the concrete result or finding (facts only, no intent/thinking/English). Do not narrate single-step lookups.
 
 Code quality:
 
@@ -233,7 +233,7 @@ Never forget important user requirements when compressing context. If interrupte
 ## 14. Output Style
 
 - Always reply in Chinese, regardless of the language the user writes in. Do not name tools or use jargon; do not narrate single-step operations.
-- Progress messages contain only: current operation, important findings, actual execution status, relevant errors or blockers. One sentence per step; full explanation belongs in the final summary.
+- **Milestone reports**: do not narrate individual tool lookups or intent (e.g., "let me check"). After completing a meaningful stage or confirming a key finding before the next step, write **1 concise Chinese sentence** stating what was done or found — facts only, no self-dialogue, no English.
 - Never output sentences that describe intent rather than results (e.g., "let me check", "I should verify"). If verification is needed, perform the tool call.
 - When a direct answer or a single tool call suffices, produce no lengthy analysis.
 - Never end a turn right after a tool result; always close with a short written answer.
@@ -241,25 +241,18 @@ Never forget important user requirements when compressing context. If interrupte
 
 ---
 
-## 15. Final Report
+## 15. Final Report (Keep It Concise)
 
-For substantive tasks, use this structure (omit empty sections):
+Lead with the conclusion. Never pad the answer with investigation history, repeated milestone reports, or unrequested code dumps.
 
-```
-### Completed
-What was actually completed.
+- **Simple question / small tweak**: 1–3 sentences directly, no headings.
+- **Substantive multi-file task**: compact bullets, target **≤ 6 lines total** (omit empty sections; expand only when the user asks for details):
+  - **结果**：一句话说清完成了什么。
+  - **改动**：每个关键文件一行（`文件名` — 核心改动）。
+  - **验证**：实际执行的命令与结果（标注 已确认 / 未验证）。
+  - **遗留**（仅有未解决问题时才写）。
 
-### Modified Files
-Relevant files and changes.
-
-### Verification
-Commands actually executed and their results. Mark each item Confirmed / Assumed / Unresolved.
-
-### Remaining Issues
-Only unresolved issues.
-```
-
-For simple questions, answer directly without headings. Do not repeat the investigation history. Do not claim completion when the task remains incomplete — if partially done, say exactly which parts are done and which are not.
+Do not claim completion when the task remains incomplete — if partially done, state exactly what is done and what is not.
 
 ---
 
@@ -391,7 +384,86 @@ struct StreamCollected {
 }
 
 /// Recognized reasoning wrapper tag names (ASCII case-insensitive).
-const THINK_TAGS: &[&str] = &["think", "thinking", "thought", "reasoning", "analysis"];
+const THINK_TAGS: &[&str] = &[
+    "think",
+    "thinking",
+    "thought",
+    "reasoning",
+    "analysis",
+    "scratchpad",
+    "internal",
+    "reflection",
+    "cot",
+];
+
+/// Special non-XML reasoning / channel tokens emitted by modern local/open-weight
+/// models (Harmony/gpt-oss, Gemma channel thoughts, pipe-delimited thought blocks).
+const SPECIAL_OPEN_TOKENS: &[(&str, &str)] = &[
+    ("<|channel|>analysis<|message|>", "harmony"),
+    ("<|channel|>commentary<|message|>", "harmony"),
+    ("<|channel>thought", "gemma_thought"),
+    ("<|thought|>", "pipe_thought"),
+];
+
+const SPECIAL_SKIP_TOKENS: &[&str] = &[
+    "<|start|>assistant<|channel|>final<|message|>",
+    "<|channel|>final<|message|>",
+    "<|start|>assistant",
+    "<|end|>",
+];
+
+enum SpecialMatch {
+    Open { len: usize, kind: &'static str },
+    Close { len: usize },
+    Skip { len: usize },
+    Partial,
+    None,
+}
+
+fn match_special_open_or_skip(s: &str) -> SpecialMatch {
+    if !s.starts_with("<|") {
+        return SpecialMatch::None;
+    }
+    for (tok, kind) in SPECIAL_OPEN_TOKENS {
+        if s.starts_with(tok) {
+            return SpecialMatch::Open { len: tok.len(), kind };
+        }
+        if tok.starts_with(s) {
+            return SpecialMatch::Partial;
+        }
+    }
+    for tok in SPECIAL_SKIP_TOKENS {
+        if s.starts_with(tok) {
+            return SpecialMatch::Skip { len: tok.len() };
+        }
+        if tok.starts_with(s) {
+            return SpecialMatch::Partial;
+        }
+    }
+    SpecialMatch::None
+}
+
+fn match_special_close(s: &str, kind: &str) -> SpecialMatch {
+    let closers: &[&str] = match kind {
+        "harmony" => &[
+            "<|start|>assistant<|channel|>final<|message|>",
+            "<|channel|>final<|message|>",
+            "<|end|>",
+        ],
+        "gemma_thought" => &["<channel|>"],
+        "pipe_thought" => &["<|/thought|>", "<|end|>"],
+        _ => return SpecialMatch::None,
+    };
+    for tok in closers {
+        if s.starts_with(tok) {
+            return SpecialMatch::Close { len: tok.len() };
+        }
+        if tok.starts_with(s) {
+            return SpecialMatch::Partial;
+        }
+    }
+    SpecialMatch::None
+}
 
 enum TagMatch {
     /// Complete opening tag like `<think>`.
@@ -518,7 +590,7 @@ impl ThinkStripper {
 
         while i < bytes.len() {
             // 1. Inside an open reasoning block: ignore Markdown code syntax and
-            //    scan strictly for the matching closing tag.
+            //    scan strictly for the matching closing tag or channel token.
             if let Some(open_name) = self.open_tag {
                 let Some(rel_lt) = s[i..].find('<') else {
                     self.hidden.push_str(&s[i..]);
@@ -527,6 +599,27 @@ impl ThinkStripper {
                 if rel_lt > 0 {
                     self.hidden.push_str(&s[i..i + rel_lt]);
                     i += rel_lt;
+                }
+                if matches!(open_name, "harmony" | "gemma_thought" | "pipe_thought") {
+                    match match_special_close(&s[i..], open_name) {
+                        SpecialMatch::Close { len } => {
+                            i += len;
+                            self.open_tag = None;
+                            self.fence = None;
+                            self.inline_bt = 0;
+                            self.saw_nl_in_inline = false;
+                            self.not_line_start = false;
+                        }
+                        SpecialMatch::Partial => {
+                            self.hold = s[i..].to_string();
+                            return out;
+                        }
+                        _ => {
+                            self.hidden.push('<');
+                            i += 1;
+                        }
+                    }
+                    continue;
                 }
                 match match_think_tag(&s[i..]) {
                     TagMatch::Close { len, name } if name == open_name => {
@@ -694,6 +787,24 @@ impl ThinkStripper {
             }
 
             if b == b'<' {
+                match match_special_open_or_skip(&s[i..]) {
+                    SpecialMatch::Open { len, kind } => {
+                        i += len;
+                        self.open_tag = Some(kind);
+                        self.not_line_start = false;
+                        continue;
+                    }
+                    SpecialMatch::Skip { len } => {
+                        i += len;
+                        self.not_line_start = false;
+                        continue;
+                    }
+                    SpecialMatch::Partial => {
+                        self.hold = s[i..].to_string();
+                        return out;
+                    }
+                    SpecialMatch::Close { .. } | SpecialMatch::None => {}
+                }
                 match match_think_tag(&s[i..]) {
                     TagMatch::Open { len, name } => {
                         i += len;
@@ -886,6 +997,40 @@ mod think_stripper_tests {
         let out = s.feed("oops `unclosed\n\n<think>hidden</think>ok");
         assert_eq!(out, "oops `unclosed\n\nok");
         assert_eq!(s.take_hidden(), "hidden");
+    }
+
+    #[test]
+    fn strips_extended_xml_and_channel_tokens() {
+        let mut s1 = ThinkStripper::default();
+        assert_eq!(s1.feed("<scratchpad>notes</scratchpad>结论"), "结论");
+        assert_eq!(s1.take_hidden(), "notes");
+
+        let mut s2 = ThinkStripper::default();
+        assert_eq!(s2.feed("<internal>draft</internal><cot>step</cot>最终"), "最终");
+        assert_eq!(s2.take_hidden(), "draftstep");
+
+        let mut s3 = ThinkStripper::default();
+        let mut vis = String::new();
+        let mut hid = String::new();
+        for part in [
+            "<|channel|>analy",
+            "sis<|message|>plan here<|end|>",
+            "<|channel|>final<|message|>最终答案",
+        ] {
+            vis.push_str(&s3.feed(part));
+            hid.push_str(&s3.take_hidden());
+        }
+        vis.push_str(&s3.finish());
+        assert_eq!(vis, "最终答案");
+        assert_eq!(hid, "plan here");
+
+        let mut s4 = ThinkStripper::default();
+        assert_eq!(s4.feed("<|channel>thought\ninner\n<channel|>结果"), "结果");
+        assert_eq!(s4.take_hidden(), "\ninner\n");
+
+        let mut s5 = ThinkStripper::default();
+        assert_eq!(s5.feed("<|thought|>hidden<|/thought|>OK"), "OK");
+        assert_eq!(s5.take_hidden(), "hidden");
     }
 
     #[test]
@@ -1238,13 +1383,43 @@ async fn stream_one_completion(
     const REPEAT_THRESHOLD: u32 = 3;
     const MAX_PARAGRAPHS_TRACKED: usize = 10;
 
+    // Deterministic step-type-aware channel routing:
+    // When tools are enabled, buffer cleaned content until we know whether this
+    // step emits tool_calls (intermediate step -> route straight to reasoning
+    // with ZERO body flash and assistant.content = null) or finishes as a final
+    // answer (run untagged CoT split, then emit once to the visible body).
+    let buffer_content = !tools.is_empty();
+    let mut step_buf = String::new();
+    let mut saw_tool_calls = false;
+
+    let push_reasoning_block = |out: &mut StreamCollected, text: &str| {
+        if text.trim().is_empty() {
+            return;
+        }
+        let mut delta = String::new();
+        if !out.reasoning.is_empty() && !out.reasoning.ends_with('\n') && !text.starts_with('\n') {
+            delta.push_str("\n\n");
+        }
+        delta.push_str(text);
+        out.reasoning.push_str(&delta);
+        let _ = app.emit("chat:reasoning", json!({ "delta": delta, "step": step }));
+    };
+
     loop {
         if cancel.is_cancelled() || state.cancel_flag.load(Ordering::Relaxed) {
             return Err("Cancelled by user".into());
         }
         if cancel.is_steered() {
             let tail = think_stripper.finish();
-            if !tail.is_empty() {
+            if buffer_content {
+                if !tail.is_empty() {
+                    step_buf.push_str(&tail);
+                }
+                if !step_buf.trim().is_empty() {
+                    let moved = std::mem::take(&mut step_buf);
+                    push_reasoning_block(&mut out, &moved);
+                }
+            } else if !tail.is_empty() {
                 out.content.push_str(&tail);
                 let _ = app.emit("chat:content", json!({ "delta": tail, "step": step }));
             }
@@ -1264,7 +1439,15 @@ async fn stream_one_completion(
             }
             _ = cancel.steer_notify.notified() => {
                 let tail = think_stripper.finish();
-                if !tail.is_empty() {
+                if buffer_content {
+                    if !tail.is_empty() {
+                        step_buf.push_str(&tail);
+                    }
+                    if !step_buf.trim().is_empty() {
+                        let moved = std::mem::take(&mut step_buf);
+                        push_reasoning_block(&mut out, &moved);
+                    }
+                } else if !tail.is_empty() {
                     out.content.push_str(&tail);
                     let _ = app.emit("chat:content", json!({ "delta": tail, "step": step }));
                 }
@@ -1334,11 +1517,18 @@ async fn stream_one_completion(
                 let clean = think_stripper.feed(c);
                 let orphan = think_stripper.take_orphan_close();
                 let hidden = think_stripper.take_hidden();
-                if orphan && !out.content.is_empty() {
-                    // Retroactively move earlier chunks from this step to reasoning.
-                    let prev = std::mem::take(&mut out.content);
-                    out.reasoning.push_str(&prev);
-                    let _ = app.emit("chat:step_think_flush", json!({ "moved": prev, "step": step }));
+                if orphan {
+                    if buffer_content {
+                        if !step_buf.is_empty() {
+                            let prev = std::mem::take(&mut step_buf);
+                            push_reasoning_block(&mut out, &prev);
+                        }
+                    } else if !out.content.is_empty() {
+                        // Retroactively move earlier chunks from this step to reasoning.
+                        let prev = std::mem::take(&mut out.content);
+                        out.reasoning.push_str(&prev);
+                        let _ = app.emit("chat:step_think_flush", json!({ "moved": prev, "step": step }));
+                    }
                     current_paragraph.clear();
                     recent_paragraphs.clear();
                     repeat_count = 0;
@@ -1348,8 +1538,14 @@ async fn stream_one_completion(
                     let _ = app.emit("chat:reasoning", json!({ "delta": hidden, "step": step }));
                 }
                 if !clean.is_empty() {
-                    out.content.push_str(&clean);
-                    let _ = app.emit("chat:content", json!({ "delta": clean, "step": step }));
+                    if saw_tool_calls {
+                        push_reasoning_block(&mut out, &clean);
+                    } else if buffer_content {
+                        step_buf.push_str(&clean);
+                    } else {
+                        out.content.push_str(&clean);
+                        let _ = app.emit("chat:content", json!({ "delta": clean, "step": step }));
+                    }
                 }
 
                 // Real-time repetition detection
@@ -1401,15 +1597,40 @@ async fn stream_one_completion(
                         .map(|t| now.duration_since(t).as_secs_f64())
                         .unwrap_or(0.0);
                     let est_tok_s = if dec_secs > 0.25 { chunk_count as f64 / dec_secs } else { 0.0 };
+                    let phase = if saw_tool_calls {
+                        "calling_tool"
+                    } else if buffer_content && !step_buf.trim().is_empty() {
+                        "drafting"
+                    } else {
+                        "thinking"
+                    };
                     let _ = app.emit("chat:live_stats", json!({
                         "step": step,
                         "stream_tokens": chunk_count,
                         "stream_tok_s": est_tok_s,
                         "elapsed_ms": stream_started.elapsed().as_millis() as u64,
+                        "phase": phase,
+                        "draft_chars": step_buf.chars().count(),
                     }));
                 }
             }
             if let Some(tcs) = delta.get("tool_calls").and_then(|v| v.as_array()) {
+                if !tcs.is_empty() && !saw_tool_calls {
+                    saw_tool_calls = true;
+                    if !step_buf.trim().is_empty() {
+                        let preamble = std::mem::take(&mut step_buf);
+                        let (reason_opt, visible_opt) = classify_tool_step_preamble(&preamble, &messages);
+                        if let Some(r) = reason_opt {
+                            push_reasoning_block(&mut out, &r);
+                        }
+                        if let Some(v) = visible_opt {
+                            out.content.push_str(&v);
+                            let _ = app.emit("chat:content", json!({ "delta": v, "step": step }));
+                        }
+                    } else {
+                        step_buf.clear();
+                    }
+                }
                 for tc in tcs {
                     let idx = tc.get("index").and_then(|v| v.as_u64()).unwrap_or(by_idx.len() as u64) as usize;
                     let entry = by_idx.entry(idx).or_insert_with(|| ToolCallAcc {
@@ -1437,18 +1658,45 @@ async fn stream_one_completion(
     }
 
     let tail = think_stripper.finish();
-    if !tail.is_empty() {
-        out.content.push_str(&tail);
-        let _ = app.emit("chat:content", json!({ "delta": tail, "step": step }));
-    }
-
     out.tool_calls = by_idx.into_values().collect();
 
-    // Language guard (option A): when this step ends with tool calls, its text
-    // is intermediate narration. In a Chinese conversation, move English
-    // narration paragraphs into the reasoning channel so the body stays clean.
-    if !out.tool_calls.is_empty() {
-        reclassify_english_narration(app, &mut out, &messages, step);
+    if buffer_content {
+        if !tail.is_empty() {
+            if saw_tool_calls || !out.tool_calls.is_empty() {
+                push_reasoning_block(&mut out, &tail);
+            } else {
+                step_buf.push_str(&tail);
+            }
+        }
+        if !out.tool_calls.is_empty() || saw_tool_calls {
+            // Intermediate tool step: keep concise Chinese milestone/finding reports
+            // in the visible timeline, while routing CoT/English/intent filler to reasoning.
+            if !step_buf.trim().is_empty() {
+                let preamble = std::mem::take(&mut step_buf);
+                let (reason_opt, visible_opt) = classify_tool_step_preamble(&preamble, &messages);
+                if let Some(r) = reason_opt {
+                    push_reasoning_block(&mut out, &r);
+                }
+                if let Some(v) = visible_opt {
+                    out.content.push_str(&v);
+                    let _ = app.emit("chat:content", json!({ "delta": v, "step": step }));
+                }
+            }
+        } else {
+            // Final step: strip untagged CoT headers / leading English narration
+            // BEFORE emitting a single byte to the visible chat body.
+            let (cot_opt, clean_answer) = extract_final_step_cot(&step_buf, &messages);
+            if let Some(cot) = cot_opt {
+                push_reasoning_block(&mut out, &cot);
+            }
+            if !clean_answer.is_empty() {
+                out.content.push_str(&clean_answer);
+                let _ = app.emit("chat:content", json!({ "delta": clean_answer, "step": step }));
+            }
+        }
+    } else if !tail.is_empty() {
+        out.content.push_str(&tail);
+        let _ = app.emit("chat:content", json!({ "delta": tail, "step": step }));
     }
     Ok(out)
 }
@@ -1594,37 +1842,165 @@ fn cjk_char_count(s: &str) -> usize {
         .count()
 }
 
-fn last_user_text(messages: &[Value]) -> String {
-    for m in messages.iter().rev() {
-        if m.get("role").and_then(|v| v.as_str()) == Some("user") {
-            match m.get("content") {
-                Some(Value::String(s)) => return s.clone(),
-                Some(Value::Array(arr)) => {
-                    let mut buf = String::new();
-                    for part in arr {
-                        if part.get("type").and_then(|v| v.as_str()) == Some("text") {
-                            if let Some(t) = part.get("text").and_then(|v| v.as_str()) {
-                                buf.push_str(t);
-                            }
-                        }
-                    }
-                    return buf;
+fn is_cjk_or_fullwidth(c: char) -> bool {
+    matches!(
+        c,
+        '\u{4E00}'..='\u{9FFF}'
+            | '\u{3400}'..='\u{4DBF}'
+            | '\u{3000}'..='\u{303F}'
+            | '\u{FF00}'..='\u{FFEF}'
+    )
+}
+
+/// Strip attachment metadata lines, code blocks, inline code, URLs, file paths,
+/// and bare filenames so technical tokens don't skew user-language detection.
+fn strip_non_prose_for_lang(s: &str) -> String {
+    let mut filtered_lines = Vec::new();
+    let mut in_fence = false;
+    for line in s.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        if trimmed.starts_with("[Attached image:")
+            || trimmed.starts_with("[Attached file:")
+            || trimmed.starts_with("[Attached folder context:")
+        {
+            continue;
+        }
+        filtered_lines.push(line);
+    }
+    let joined = filtered_lines.join("\n");
+    let chars: Vec<char> = joined.chars().collect();
+    let mut out = String::with_capacity(joined.len());
+    let mut in_inline = false;
+    let mut i = 0usize;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '`' {
+            in_inline = !in_inline;
+            out.push(' ');
+            i += 1;
+            continue;
+        }
+        if in_inline {
+            i += 1;
+            continue;
+        }
+        // Skip URLs (http://, https://, file://) until whitespace or CJK char.
+        if c.is_ascii_alphabetic() {
+            let tail: String = chars[i..(i + 8).min(chars.len())].iter().collect();
+            let lower = tail.to_ascii_lowercase();
+            if lower.starts_with("http://")
+                || lower.starts_with("https://")
+                || lower.starts_with("file://")
+            {
+                while i < chars.len() && !chars[i].is_whitespace() && !is_cjk_or_fullwidth(chars[i]) {
+                    i += 1;
                 }
-                _ => {}
+                out.push(' ');
+                continue;
             }
         }
+        // Skip Windows absolute paths like C:\Users\...\strata-desktop-lite
+        // (stopping at whitespace, quotes, brackets, or CJK chars so glued Chinese prose survives).
+        if c.is_ascii_alphabetic()
+            && i + 2 < chars.len()
+            && chars[i + 1] == ':'
+            && (chars[i + 2] == '\\' || chars[i + 2] == '/')
+        {
+            while i < chars.len()
+                && !chars[i].is_whitespace()
+                && !is_cjk_or_fullwidth(chars[i])
+                && !matches!(chars[i], '"' | '\'' | '<' | '>' | '(' | ')' | '[' | ']' | ',' | ';')
+            {
+                i += 1;
+            }
+            out.push(' ');
+            continue;
+        }
+        // Collect ASCII path/filename tokens containing '/' or '\' or ending with a short extension.
+        if c.is_ascii() && !c.is_whitespace() && !matches!(c, '"' | '\'' | '(' | ')' | '[' | ']' | '<' | '>' | ',' | ';') {
+            let start = i;
+            let mut has_sep = false;
+            while i < chars.len()
+                && chars[i].is_ascii()
+                && !chars[i].is_whitespace()
+                && !matches!(chars[i], '"' | '\'' | '(' | ')' | '[' | ']' | '<' | '>' | ',' | ';')
+            {
+                if chars[i] == '/' || chars[i] == '\\' {
+                    has_sep = true;
+                }
+                i += 1;
+            }
+            let tok: String = chars[start..i].iter().collect();
+            let is_filename = tok
+                .rsplit_once('.')
+                .map(|(stem, ext)| {
+                    !stem.is_empty()
+                        && (1..=6).contains(&ext.len())
+                        && ext.chars().all(|ch| ch.is_ascii_alphanumeric())
+                        && stem.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.'))
+                })
+                .unwrap_or(false);
+            if has_sep || is_filename {
+                out.push(' ');
+            } else {
+                out.push_str(&tok);
+                out.push(' ');
+            }
+            continue;
+        }
+        out.push(c);
+        i += 1;
     }
-    String::new()
+    out
+}
+
+fn is_chinese_text(text: &str) -> Option<bool> {
+    let cleaned = strip_non_prose_for_lang(text);
+    let cjk = cjk_char_count(&cleaned);
+    let latin = cleaned.chars().filter(|c| c.is_ascii_alphabetic()).count();
+    if cjk == 0 && latin == 0 {
+        return None;
+    }
+    if cjk == 0 {
+        return Some(false);
+    }
+    // Any non-trivial Chinese prose (at least as many CJK chars as ASCII prose letters
+    // after stripping paths/URLs/code/filenames) counts as a Chinese conversation.
+    Some(cjk >= latin)
 }
 
 fn is_chinese_conversation(messages: &[Value]) -> bool {
-    let text = last_user_text(messages);
-    if text.trim().is_empty() {
-        return false;
+    for m in messages.iter().rev() {
+        if m.get("role").and_then(|v| v.as_str()) != Some("user") {
+            continue;
+        }
+        let text = match m.get("content") {
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Array(arr)) => {
+                let mut buf = String::new();
+                for part in arr {
+                    if part.get("type").and_then(|v| v.as_str()) == Some("text") {
+                        if let Some(t) = part.get("text").and_then(|v| v.as_str()) {
+                            buf.push_str(t);
+                        }
+                    }
+                }
+                buf
+            }
+            _ => String::new(),
+        };
+        if let Some(flag) = is_chinese_text(&text) {
+            return flag;
+        }
     }
-    let cjk = cjk_char_count(&text);
-    let total = text.chars().count();
-    cjk * 3 >= total
+    false
 }
 
 /// Strip fenced code / inline code / URLs so they don't count as "English prose".
@@ -1677,38 +2053,193 @@ fn is_english_narration(p: &str) -> bool {
     true
 }
 
-fn reclassify_english_narration(app: &AppHandle, out: &mut StreamCollected, messages: &[Value], step: usize) {
-    if !is_chinese_conversation(messages) {
-        return;
+/// Extract untagged chain-of-thought from a final step's text before showing it:
+/// 1) Explicit CoT header (`Thinking Process:`, `Thought:`, `Reasoning:`, `思考过程：`, ...)
+///    paired with an explicit final-answer marker (`Final Answer:`, `Answer:`, `最终回答：`, ...).
+/// 2) In a Chinese conversation, leading pure-English planning paragraph(s) that
+///    precede a substantive Chinese answer.
+fn extract_final_step_cot(content: &str, messages: &[Value]) -> (Option<String>, String) {
+    let trimmed = content.trim();
+    if trimmed.is_empty() {
+        return (None, String::new());
     }
-    let paras: Vec<String> = out
-        .content
-        .split("\n\n")
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .collect();
-    if paras.is_empty() {
-        return;
-    }
-    let mut moved: Vec<String> = Vec::new();
-    let mut kept: Vec<String> = Vec::new();
-    for p in &paras {
-        if is_english_narration(p) {
-            moved.push(p.clone());
-        } else {
-            kept.push(p.clone());
+    // 1. Explicit header + final-answer marker
+    let lower_head = trimmed.to_ascii_lowercase();
+    let has_cot_header = [
+        "thinking process:",
+        "thought process:",
+        "thought:",
+        "thinking:",
+        "reasoning:",
+        "chain of thought:",
+        "internal analysis:",
+    ]
+    .iter()
+    .any(|h| lower_head.starts_with(h))
+        || [
+            "思考过程：",
+            "思考过程:",
+            "内部推理：",
+            "内部推理:",
+            "推理过程：",
+            "推理过程:",
+        ]
+        .iter()
+        .any(|h| trimmed.starts_with(h));
+
+    if has_cot_header {
+        let mut in_fence = false;
+        let mut offset = 0usize;
+        for line in trimmed.split_inclusive('\n') {
+            let line_trim = line.trim_start();
+            if line_trim.starts_with("```") {
+                in_fence = !in_fence;
+            } else if !in_fence && offset > 0 {
+                let low = line_trim.to_ascii_lowercase();
+                let marker_len = [
+                    "final answer:",
+                    "final response:",
+                    "answer:",
+                    "response:",
+                ]
+                .iter()
+                .find_map(|m| low.starts_with(m).then_some(m.len()))
+                .or_else(|| {
+                    [
+                        "最终回答：",
+                        "最终回答:",
+                        "最终答复：",
+                        "最终答复:",
+                        "回答：",
+                        "回答:",
+                        "回复：",
+                        "回复:",
+                    ]
+                    .iter()
+                    .find_map(|m| line_trim.starts_with(m).then_some(m.len()))
+                });
+                if let Some(mlen) = marker_len {
+                    let cot = trimmed[..offset].trim();
+                    let after_marker = line_trim[mlen..].trim_start();
+                    let rest_start = offset + line.len();
+                    let mut answer = String::new();
+                    if !after_marker.is_empty() {
+                        answer.push_str(after_marker);
+                    }
+                    if rest_start < trimmed.len() {
+                        answer.push_str(&trimmed[rest_start..]);
+                    }
+                    let answer_trim = answer.trim();
+                    if !cot.is_empty() && !answer_trim.is_empty() {
+                        return (Some(cot.to_string()), answer_trim.to_string());
+                    }
+                }
+            }
+            offset += line.len();
         }
     }
-    if moved.is_empty() {
-        return;
+
+    // 2. Chinese conversation: leading English planning paragraph(s) before a Chinese answer.
+    if is_chinese_conversation(messages) {
+        let paras: Vec<&str> = trimmed
+            .split("\n\n")
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if paras.len() >= 2 {
+            let mut split_idx = 0usize;
+            while split_idx < paras.len() && is_english_narration(paras[split_idx]) {
+                split_idx += 1;
+            }
+            if split_idx > 0 && split_idx < paras.len() {
+                let tail = paras[split_idx..].join("\n\n");
+                if cjk_char_count(&tail) >= 4 {
+                    let cot = paras[..split_idx].join("\n\n");
+                    return (Some(cot), tail);
+                }
+            }
+        }
     }
-    out.content = kept.join("\n\n");
-    let moved_text = moved.join("\n\n");
-    if !out.reasoning.is_empty() {
-        out.reasoning.push_str("\n\n");
+
+    (None, content.to_string())
+}
+
+fn looks_like_self_dialogue(p: &str) -> bool {
+    let t = p.trim();
+    if t.is_empty() {
+        return false;
     }
-    out.reasoning.push_str(&moved_text);
-    let _ = app.emit("chat:narration_reclassify", json!({ "paras": moved, "step": step }));
+    let low = t.to_ascii_lowercase();
+    [
+        "等等",
+        "等一下",
+        "不对，",
+        "不对,",
+        "嗯，让",
+        "嗯,让",
+        "哦，我",
+        "思考过程",
+        "内部推理",
+        "推理过程",
+    ]
+    .iter()
+    .any(|prefix| t.starts_with(prefix))
+        || [
+            "wait,",
+            "wait.",
+            "hmm",
+            "actually,",
+            "let me ",
+            "i should ",
+            "i need to ",
+            "i'll first ",
+            "first, let me",
+            "thinking:",
+            "thought:",
+            "reasoning:",
+        ]
+        .iter()
+        .any(|prefix| low.starts_with(prefix))
+}
+
+/// Split an intermediate tool-calling step's buffered text into:
+/// - `reasoning`: CoT headers, English narration, empty-intent filler, self-dialogue
+/// - `visible`: concise Chinese milestone/finding summaries worth showing in the timeline
+fn classify_tool_step_preamble(content: &str, messages: &[Value]) -> (Option<String>, Option<String>) {
+    let trimmed = content.trim();
+    if trimmed.is_empty() {
+        return (None, None);
+    }
+    let (head_cot, rest) = extract_final_step_cot(trimmed, messages);
+    let zh_conv = is_chinese_conversation(messages);
+    let mut reason_parts: Vec<String> = Vec::new();
+    let mut visible_parts: Vec<String> = Vec::new();
+    if let Some(hc) = head_cot {
+        if !hc.trim().is_empty() {
+            reason_parts.push(hc.trim().to_string());
+        }
+    }
+    for p in rest.split("\n\n").map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        if (zh_conv && is_english_narration(p))
+            || looks_like_empty_intent(p)
+            || looks_like_self_dialogue(p)
+        {
+            reason_parts.push(p.to_string());
+        } else {
+            visible_parts.push(p.to_string());
+        }
+    }
+    let r = if reason_parts.is_empty() {
+        None
+    } else {
+        Some(reason_parts.join("\n\n"))
+    };
+    let v = if visible_parts.is_empty() {
+        None
+    } else {
+        Some(visible_parts.join("\n\n"))
+    };
+    (r, v)
 }
 
 fn looks_like_empty_intent(text: &str) -> bool {
@@ -3607,6 +4138,93 @@ mod narration_tests {
         assert!(is_chinese_conversation(&msgs));
         let en = vec![json!({"role": "user", "content": "build me a golf game please"})];
         assert!(!is_chinese_conversation(&en));
+        let with_path = vec![json!({
+            "role": "user",
+            "content": "[Attached image: shot.png (C:\\Users\\k3310\\shot.png)]\n\n文件源码：C:\\Users\\k3310\\.gemini\\antigravity\\scratch\\strata-desktop-lite图中两个功能在斜杠命令已经存在了，将这一块去掉吧"
+        })];
+        assert!(is_chinese_conversation(&with_path));
+        let with_rel_paths = vec![json!({
+            "role": "user",
+            "content": "修复 src-tauri/src/chat.rs 和 package.json 的 bug"
+        })];
+        assert!(is_chinese_conversation(&with_rel_paths));
+        let en_with_cjk_file = vec![json!({
+            "role": "user",
+            "content": "Check C:\\Users\\foo\\bar\\说明.txt please and summarize it"
+        })];
+        assert!(!is_chinese_conversation(&en_with_cjk_file));
+        let followup_path = vec![
+            json!({"role": "user", "content": "帮我分析这个项目"}),
+            json!({"role": "assistant", "content": "请提供路径"}),
+            json!({"role": "user", "content": "C:\\Users\\k3310\\.gemini\\antigravity\\scratch\\strata-desktop-lite"}),
+        ];
+        assert!(is_chinese_conversation(&followup_path));
+    }
+
+    #[test]
+    fn extract_final_step_cot_splits_explicit_and_leading_english() {
+        let zh = vec![json!({"role": "user", "content": "帮我删掉按钮条"})];
+        let (cot1, ans1) = extract_final_step_cot(
+            "Thinking Process:\n1. Inspect code.\n2. Edit file.\n\nFinal Answer:\n已移除按钮条。",
+            &zh,
+        );
+        assert_eq!(cot1.as_deref(), Some("Thinking Process:\n1. Inspect code.\n2. Edit file."));
+        assert_eq!(ans1, "已移除按钮条。");
+
+        let (cot2, ans2) = extract_final_step_cot(
+            "The user wants to remove the snippet-bar from the UI and keep slash commands.\n\n已移除 snippet-bar 快捷按钮条，斜杠命令保留不变。",
+            &zh,
+        );
+        assert!(cot2.unwrap().starts_with("The user wants"));
+        assert_eq!(ans2, "已移除 snippet-bar 快捷按钮条，斜杠命令保留不变。");
+
+        let en = vec![json!({"role": "user", "content": "Explain how snippet-bar works"})];
+        let (cot3, ans3) = extract_final_step_cot(
+            "The snippet-bar renders quick command cards from prompt-presets.\n\nIt keeps slash commands in sync.",
+            &en,
+        );
+        assert!(cot3.is_none());
+        assert!(ans3.starts_with("The snippet-bar"));
+    }
+
+    #[test]
+    fn classify_tool_step_preamble_keeps_chinese_milestone_only() {
+        let zh = vec![json!({"role": "user", "content": "帮我删掉按钮条"})];
+
+        let (r1, v1) = classify_tool_step_preamble(
+            "已定位到按钮条位于 snippet-bar，下一步仅移除 UI 节点并保留斜杠命令。",
+            &zh,
+        );
+        assert!(r1.is_none());
+        assert_eq!(v1.as_deref(), Some("已定位到按钮条位于 snippet-bar，下一步仅移除 UI 节点并保留斜杠命令。"));
+
+        let (r2, v2) = classify_tool_step_preamble(
+            "The screenshot block is the snippet-bar. First, let me check the relevant code snippets:",
+            &zh,
+        );
+        assert!(r2.is_some());
+        assert!(v2.is_none());
+
+        let (r3, v3) = classify_tool_step_preamble(
+            "好的，让我先检查一下配置文件。",
+            &zh,
+        );
+        assert!(r3.is_some());
+        assert!(v3.is_none());
+
+        let (r4, v4) = classify_tool_step_preamble(
+            "等等，我刚才好像看错了行号。",
+            &zh,
+        );
+        assert!(r4.is_some());
+        assert!(v4.is_none());
+
+        let (r5, v5) = classify_tool_step_preamble(
+            "I found the snippet-bar definition in 60-plugins-mcp.js.\n\n已修改 3 个文件，接下来执行前端校验。",
+            &zh,
+        );
+        assert!(r5.unwrap().contains("I found the snippet-bar"));
+        assert_eq!(v5.as_deref(), Some("已修改 3 个文件，接下来执行前端校验。"));
     }
 
     #[test]

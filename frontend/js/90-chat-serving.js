@@ -4,7 +4,7 @@ import { $, appConfirm, appPrompt, appState, esc, fmtSecs, fmtTokens, invoke, pa
 import { applyAppearanceSettings, openSettingsModal, renderSettingsTools } from "./100-settings.js";
 import { autoResizePrompt, closeAllPopovers, exportActiveConversation, openWebsitePreview, pickFolderForWorkdir, pickPreviewLocalFile, renderAttachments, runCompactCommand, showSlashHelpCard, startLoopCommand, stopLoopCommand, switchTab, updateEffortUI, updatePermissionUI } from "./40-nav-composer.js";
 import { fillPromptPanel } from "./50-configs-prompt.js";
-import { openPreviewDrawer, openRightDock, isAbsPath, refreshDockChanges } from "./20-preview-dock.js";
+import { openPreviewDrawer, openRightDock, isAbsPath, refreshDockChanges, registerExternalFile } from "./20-preview-dock.js";
 import { refreshRuntime, updateTelemetryDisplays } from "./80-monitor.js";
 import { renderPlugins } from "./60-plugins-mcp.js";
 
@@ -236,11 +236,7 @@ import { renderPlugins } from "./60-plugins-mcp.js";
       e.stopPropagation();
       const target = fileChip.dataset.reveal || "";
       if (target) {
-        const wd = stripWinPrefix(appState.workdir || "");
-        const abs = isAbsPath(target) ? target : (wd ? wd.replace(/[\\/]+$/, "") + "\\" + target.replace(/[\\/]/g, "\\") : target);
-        invoke("reveal_in_explorer", { path: abs }).catch(() => {
-          document.dispatchEvent(new CustomEvent("strata:reveal-file", { detail: target }));
-        });
+        await openChatPath(target, fileChip);
       }
       return;
     }
@@ -250,15 +246,158 @@ import { renderPlugins } from "./60-plugins-mcp.js";
       e.stopPropagation();
       const target = mdFile.dataset.path || "";
       if (target) {
-        const wd = stripWinPrefix(appState.workdir || "");
-        const abs = isAbsPath(target) ? target : (wd ? wd.replace(/[\\/]+$/, "") + "\\" + target.replace(/[\\/]/g, "\\") : target);
-        invoke("reveal_in_explorer", { path: abs }).catch((err) => toast("打开目录失败: " + err));
+        await openChatPath(target, mdFile);
       }
       return;
     }
     const head = e.target.closest(".tool-card__head");
     if (head) head.closest(".tool-card").classList.toggle("is-open");
   });
+
+  function extractAbsPathsFromText(text) {
+    const out = [];
+    const s = String(text || "");
+    if (!s) return out;
+    // Match Windows drive paths (stopping at whitespace, quotes, brackets, or CJK/fullwidth chars)
+    const re = /[A-Za-z]:[\\/][^\s"'`<>()[\]{}|,;:\u3000-\u303F\u3400-\u4DBF\u4E00-\u9FFF\uFF00-\uFFEF]+/g;
+    let m;
+    while ((m = re.exec(s)) !== null) {
+      const cleaned = m[0].replace(/[.,;:!?\\\/]+$/, "");
+      if (cleaned.length > 3) out.push(cleaned);
+    }
+    return out;
+  }
+
+  function pushDirWithAncestors(list, seen, rawPath, maxUp = 2) {
+    const clean = stripWinPrefix(String(rawPath || "")).replace(/[\\/]+$/, "");
+    if (!clean || !isAbsPath(clean)) return;
+    let cur = clean;
+    for (let i = 0; i <= maxUp; i++) {
+      const key = cur.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        list.push(cur);
+      }
+      const sep = Math.max(cur.lastIndexOf("\\"), cur.lastIndexOf("/"));
+      if (sep <= 2) break; // stop at drive root like C:\
+      cur = cur.slice(0, sep);
+      // Avoid overly broad roots like "C:\Users"
+      if (/^[A-Za-z]:[\\/]Users$/i.test(cur)) break;
+    }
+  }
+
+  function collectCandidateBaseDirs(sourceEl) {
+    const out = [];
+    const seen = new Set();
+    const addFromTool = (t) => {
+      if (!t || typeof t !== "object") return;
+      const vals = [
+        t.result?.path,
+        t.result?.abs_path,
+        t.result?.cwd,
+        t.args?.path,
+        t.args?.filePath,
+        t.args?.cwd,
+        t.args?.workdir,
+        t.args?.dir,
+        t.args?.directory,
+      ];
+      for (const v of vals) {
+        if (typeof v === "string" && isAbsPath(stripWinPrefix(v))) {
+          pushDirWithAncestors(out, seen, v, 2);
+        }
+      }
+    };
+    const addFromText = (txt) => {
+      for (const p of extractAbsPathsFromText(txt)) {
+        pushDirWithAncestors(out, seen, p, 1);
+      }
+    };
+
+    // 1. Paths directly on the clicked action-group / message card DOM (highest priority)
+    const card = sourceEl?.closest?.(".msg");
+    if (card) {
+      card.querySelectorAll(".action-chip[data-reveal]").forEach((el) => {
+        const p = el.dataset.reveal || "";
+        if (isAbsPath(stripWinPrefix(p))) pushDirWithAncestors(out, seen, p, 2);
+      });
+    }
+
+    // 2. Active streaming assistant turn (if any)
+    const act = appState.activeAssistant;
+    if (act && Array.isArray(act.toolHistory)) {
+      for (let i = act.toolHistory.length - 1; i >= 0; i--) addFromTool(act.toolHistory[i]);
+    }
+
+    // 3. Conversation entries (newest first: tools + text paths)
+    const entries = activeConv()?.entries || [];
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const ent = entries[i];
+      if (!ent) continue;
+      if (Array.isArray(ent.tools)) {
+        for (let j = ent.tools.length - 1; j >= 0; j--) addFromTool(ent.tools[j]);
+      }
+      if (Array.isArray(ent.previews)) {
+        for (const pv of ent.previews) {
+          if (pv?.abs_path) pushDirWithAncestors(out, seen, pv.abs_path, 2);
+        }
+      }
+      if (ent.text) addFromText(ent.text);
+      if (ent.thinking) addFromText(ent.thinking);
+      if (out.length >= 36) break;
+    }
+
+    // 4. Current workspace as final fallback (resolve_existing_path also appends it)
+    if (appState.workdir) pushDirWithAncestors(out, seen, appState.workdir, 0);
+    return out.slice(0, 36);
+  }
+
+  function isPathInsideWorkdir(absPath) {
+    const wd = stripWinPrefix(appState.workdir || "").replace(/[\\/]+$/, "").toLowerCase();
+    const p = stripWinPrefix(absPath || "").replace(/[\\/]+$/, "").toLowerCase();
+    if (!wd || !p) return false;
+    return p === wd || p.startsWith(wd + "\\") || p.startsWith(wd + "/");
+  }
+
+  async function openFilePreviewInDock(absPath) {
+    const clean = stripWinPrefix(absPath || "");
+    if (!clean) return;
+    const p = await invoke("read_preview_file_abs", { path: clean });
+    const resolved = stripWinPrefix(p.abs_path || clean);
+    if (!isPathInsideWorkdir(resolved)) {
+      registerExternalFile({ abs_path: resolved, rel_path: resolved });
+    }
+    openPreviewDrawer({
+      title: baseFileName(resolved) || resolved,
+      url: resolved,
+      absPath: resolved,
+      image: p.kind === "image" ? p.data_url : null,
+      html: p.kind === "html" || p.kind === "svg" ? p.content : null,
+      text: p.kind === "text" ? p.content : null,
+      binary: p.kind === "binary",
+      truncated: Boolean(p.truncated),
+    });
+  }
+
+  async function openChatPath(target, sourceEl) {
+    const raw = stripWinPrefix(String(target || "").trim());
+    if (!raw) return;
+    try {
+      const candidates = collectCandidateBaseDirs(sourceEl);
+      const res = await invoke("resolve_existing_path", { target: raw, candidates });
+      if (!res?.ok || !res.path) {
+        toast(`未找到路径：${raw}`);
+        return;
+      }
+      if (res.is_dir) {
+        await invoke("open_in_explorer", { path: res.path });
+      } else {
+        await openFilePreviewInDock(res.path);
+      }
+    } catch (err) {
+      toast("打开路径失败: " + String(err));
+    }
+  }
 
   function baseFileName(rawPath) {
     const clean = stripWinPrefix(String(rawPath || "")).replace(/[\\/]+$/, "");
@@ -418,15 +557,18 @@ import { renderPlugins } from "./60-plugins-mcp.js";
       // Avoid cluttering chip row with read-only files if there are written/edited/failed files
       const priority = (it.name === "write_file" || it.name === "edit_file" || it.ok === false) ? 2 : 1;
       const prev = chipMap.get(rawP);
+      const snapId = !it.status || it.status !== "running" ? String(it.result?.snapshot_id || "") : "";
       if (!prev || priority > prev.priority) {
         chipMap.set(rawP, {
           raw: stripWinPrefix(rawP),
           name,
           priority,
+          snapshotId: snapId || prev?.snapshotId || "",
           added: (prev?.added || 0) + Number(it.result?.added_lines || 0),
           removed: (prev?.removed || 0) + Number(it.result?.removed_lines || 0),
         });
       } else {
+        if (snapId) prev.snapshotId = snapId;
         prev.added += Number(it.result?.added_lines || 0);
         prev.removed += Number(it.result?.removed_lines || 0);
       }
@@ -437,10 +579,13 @@ import { renderPlugins } from "./60-plugins-mcp.js";
 
     const chipsHtml = chosenChips
       .map((c) => {
+        const diffInner = `<span class="action-diff__add">+${c.added}</span> <span class="action-diff__rem">-${c.removed}</span>`;
         const diffHtml = (c.added > 0 || c.removed > 0)
-          ? `<span class="action-diff"><span class="action-diff__add">+${c.added}</span> <span class="action-diff__rem">-${c.removed}</span></span>`
+          ? (c.snapshotId
+            ? `<span class="action-diff action-diff--btn" data-tc-diff="${esc(c.snapshotId)}" title="在侧边栏查看 Diff">${diffInner}</span>`
+            : `<span class="action-diff">${diffInner}</span>`)
           : "";
-        return `<span class="action-chip" data-reveal="${esc(c.raw)}" title="${esc(c.raw)}">${uiIcon("file", "ui-ico--xs ui-ico--muted")} ${esc(c.name)}</span>${diffHtml}`;
+        return `<span class="action-chip" data-reveal="${esc(c.raw)}" title="在侧边栏预览：${esc(c.raw)}">${uiIcon("file", "ui-ico--xs ui-ico--muted")} ${esc(c.name)}</span>${diffHtml}`;
       })
       .join("");
 
@@ -763,7 +908,14 @@ import { renderPlugins } from "./60-plugins-mcp.js";
   export function startWorkTicker(a) {
     a.ticker = setInterval(() => {
       const sec = Math.max(0, Math.round((Date.now() - a.startedAt) / 1000));
-      const hint = a.activeToolName ? ` · 正在执行 ${a.activeToolName}` : " · 思考中";
+      let hint = " · 思考中";
+      if (a.activeToolName) {
+        hint = ` · 正在执行 ${a.activeToolName}`;
+      } else if (a.streamPhase === "calling_tool") {
+        hint = " · 正在准备工具调用";
+      } else if (a.streamPhase === "drafting") {
+        hint = a.draftChars > 0 ? ` · 正在整理回复（${a.draftChars} 字）` : " · 正在整理回复";
+      }
       a.summaryLabel.textContent = `正在工作 ${sec} 秒${hint}`;
       const todoTime = a.todoEl?.querySelector(".todo-card__time");
       if (todoTime && a.todos?.length) {

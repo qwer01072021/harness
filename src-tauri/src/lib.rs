@@ -2093,11 +2093,136 @@ async fn read_preview_file(
 // path from chat:preview events). No writes; user explicitly opened the file.
 #[tauri::command]
 async fn read_preview_file_abs(path: String) -> Result<Value, String> {
-    let resolved = std::path::PathBuf::from(path.trim());
-    if !resolved.is_file() {
-        return Err(format!("File not found: {}", resolved.display()));
+    let cleaned = normalize_display_path(&PathBuf::from(path.trim()));
+    if !cleaned.is_file() {
+        return Err(format!("File not found: {}", cleaned.display()));
     }
-    read_preview_at(resolved)
+    read_preview_at(cleaned)
+}
+
+#[tauri::command]
+async fn resolve_existing_path(
+    state: tauri::State<'_, Arc<SharedState>>,
+    target: String,
+    candidates: Option<Vec<String>>,
+) -> Result<Value, String> {
+    let raw = target
+        .trim()
+        .trim_matches(|c| matches!(c, '`' | '"' | '\''))
+        .trim();
+    if raw.is_empty() {
+        return Ok(json!({ "ok": false, "error": "路径为空" }));
+    }
+
+    // Strip optional trailing :line or :line:col suffix (e.g. chat.rs:145 or C:\a\b.rs:12:4)
+    let mut line_num: Option<u64> = None;
+    let stripped_line = {
+        let parts: Vec<&str> = raw.rsplitn(3, ':').collect();
+        if parts.len() >= 2 && parts[0].chars().all(|c| c.is_ascii_digit()) && !parts[0].is_empty() {
+            let p1_is_digits = parts.len() == 3 && parts[1].chars().all(|c| c.is_ascii_digit()) && !parts[1].is_empty();
+            let prefix_len = if p1_is_digits {
+                raw.len() - parts[0].len() - parts[1].len() - 2
+            } else {
+                raw.len() - parts[0].len() - 1
+            };
+            let prefix = &raw[..prefix_len];
+            // Avoid stripping Windows drive letter like "C:"
+            if prefix.len() > 1 && !prefix.ends_with(['\\', '/']) {
+                line_num = (if p1_is_digits { parts[1] } else { parts[0] }).parse::<u64>().ok();
+                prefix
+            } else {
+                raw
+            }
+        } else {
+            raw
+        }
+    };
+
+    let clean_target = stripped_line
+        .trim()
+        .strip_prefix(r"\\?\")
+        .unwrap_or(stripped_line.trim())
+        .trim_end_matches(|c| matches!(c, '\\' | '/'));
+    let clean_target = if clean_target.is_empty() { stripped_line.trim() } else { clean_target };
+    let target_path = PathBuf::from(clean_target);
+
+    if target_path.is_absolute() {
+        let norm = normalize_display_path(&target_path);
+        if norm.exists() {
+            return Ok(json!({
+                "ok": true,
+                "path": norm.to_string_lossy(),
+                "is_dir": norm.is_dir(),
+                "line": line_num,
+            }));
+        }
+        return Ok(json!({
+            "ok": false,
+            "error": format!("Path does not exist: {}", norm.display()),
+            "tried": [norm.to_string_lossy()],
+        }));
+    }
+
+    let rel_norm = clean_target
+        .trim_start_matches("./")
+        .trim_start_matches(".\\")
+        .replace('/', std::path::MAIN_SEPARATOR_STR)
+        .replace('\\', std::path::MAIN_SEPARATOR_STR);
+
+    let workdir = state.session.lock().await.workdir.clone();
+    let mut bases: Vec<PathBuf> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut push_base = |p: PathBuf| {
+        let norm = normalize_display_path(&p);
+        let dir = if norm.is_dir() {
+            norm
+        } else if norm.is_file() {
+            match norm.parent() {
+                Some(parent) => parent.to_path_buf(),
+                None => return,
+            }
+        } else {
+            return;
+        };
+        let key = dir.to_string_lossy().to_ascii_lowercase();
+        if seen.insert(key) {
+            bases.push(dir);
+        }
+    };
+
+    if let Some(cands) = candidates {
+        for c in cands.into_iter().take(40) {
+            let trimmed = c.trim().strip_prefix(r"\\?\").unwrap_or(c.trim());
+            if trimmed.is_empty() {
+                continue;
+            }
+            let p = PathBuf::from(trimmed);
+            if p.is_absolute() {
+                push_base(p);
+            }
+        }
+    }
+    push_base(workdir);
+
+    let mut tried = Vec::new();
+    for base in bases {
+        let joined = normalize_display_path(&base.join(&rel_norm));
+        if joined.exists() {
+            return Ok(json!({
+                "ok": true,
+                "path": joined.to_string_lossy(),
+                "is_dir": joined.is_dir(),
+                "line": line_num,
+            }));
+        }
+        tried.push(joined.to_string_lossy().to_string());
+    }
+
+    Ok(json!({
+        "ok": false,
+        "error": format!("未找到路径: {clean_target}"),
+        "tried": tried,
+    }))
 }
 
 #[tauri::command]
@@ -3012,6 +3137,7 @@ pub fn run() {
             save_builtin_prompt_config,
             read_preview_file,
             read_preview_file_abs,
+            resolve_existing_path,
             save_preview_file,
             browser_ui_action,
             get_monitor_snapshot,

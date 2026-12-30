@@ -96,6 +96,7 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
         updateThinkingIndicator(a);
       });
       await tauriEvent.listen("chat:narration_reclassify", ({ payload }) => {
+        flushStreamRender();
         const a = appState.activeAssistant;
         if (!a) return;
         const paras = Array.isArray(payload.paras) ? payload.paras : [];
@@ -317,6 +318,11 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
       });
       await tauriEvent.listen("chat:live_stats", ({ payload }) => {
         patchState({ liveMetrics: payload });
+        const a = appState.activeAssistant;
+        if (a && payload?.phase) {
+          a.streamPhase = payload.phase;
+          a.draftChars = Number(payload.draft_chars || 0);
+        }
         // Do not paint on every stream chunk (≈3x per second). refreshRuntime()
         // samples the engine's live metrics at 1 Hz and renders through the
         // shared telemetry queue, keeping chat and monitor views in sync.

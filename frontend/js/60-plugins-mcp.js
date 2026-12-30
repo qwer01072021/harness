@@ -46,10 +46,8 @@ import { autoResizePrompt } from "./40-nav-composer.js";
     const enabledBuiltins = builtins.filter((p) => p.manifest.enabled).length;
     $("builtin-tools-badge").textContent = `${enabledBuiltins} / ${builtins.length}`;
 
-    const snippets = [];
     const buildItemRow = (p, showMetaIds) => {
       const m = p.manifest;
-      if (m.enabled && Array.isArray(m.snippets)) snippets.push(...m.snippets);
       const row = document.createElement("div");
       row.className = `plugin-item${m.enabled ? " is-enabled" : ""}`;
       const subTitle = showMetaIds
@@ -102,24 +100,7 @@ import { autoResizePrompt } from "./40-nav-composer.js";
 
     customList.innerHTML = customs.length ? "" : `<div class="muted" style="padding:4px 2px;">暂无自定义扩展插件，可通过右上角“导入 .zip 插件”或在下方新建模板添加。</div>`;
     customs.forEach((p) => customList.append(buildItemRow(p, true)));
-
-    const bar = $("snippet-bar");
-    if (snippets.length) {
-      bar.hidden = false;
-      bar.innerHTML = snippets.map((s) => `<button class="snippet-chip" type="button" data-prompt="${esc(s.prompt)}">${esc(s.label)}</button>`).join("");
-    } else {
-      bar.hidden = true;
-      bar.innerHTML = "";
-    }
   }
-
-  $("snippet-bar").addEventListener("click", (e) => {
-    const btn = e.target.closest(".snippet-chip");
-    if (!btn) return;
-    $("prompt-input").value = btn.dataset.prompt || "";
-    autoResizePrompt();
-    $("prompt-input").focus();
-  });
 
   // ---- MCP servers (tool extensions) ----
   $("mcp-new-kind").addEventListener("change", () => {
