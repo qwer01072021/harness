@@ -45,3 +45,22 @@ jobs:
           releaseDraft: true
           prerelease: false
           includeUpdaterJson: true
+
+      - name: Point default windows-x86_64 updater target to NSIS
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $tmp = Join-Path $env:RUNNER_TEMP "latest.json"
+          gh release download $tag --repo "${{ github.repository }}" --pattern "latest.json" --output $tmp --clobber
+          $manifest = Get-Content -Raw -Encoding UTF8 $tmp | ConvertFrom-Json
+          if ($manifest.platforms.'windows-x86_64-nsis') {
+            $manifest.platforms.'windows-x86_64' = $manifest.platforms.'windows-x86_64-nsis'
+            $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+            [System.IO.File]::WriteAllText($tmp, ($manifest | ConvertTo-Json -Depth 8) + "`n", $utf8NoBom)
+            gh release upload $tag $tmp --repo "${{ github.repository }}" --clobber
+            Write-Host "Updated latest.json default windows-x86_64 target to NSIS."
+          } else {
+            Write-Host "Warning: windows-x86_64-nsis not found in latest.json; leaving unchanged."
+          }

@@ -4,19 +4,60 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Locate Personal engine's install directory where model launch JSON configs live.
-pub fn strata_install_dir() -> PathBuf {
+/// Candidate directories where Personal engine launch JSON configs may live.
+/// Falls back across LOCALAPPDATA / USERPROFILE / APPDATA so configs remain
+/// visible even if a Windows installer launches the app with an incomplete env.
+fn strata_install_dir_candidates() -> Vec<PathBuf> {
+    let mut cands: Vec<PathBuf> = Vec::new();
+    let mut push = |p: PathBuf| {
+        let key = p.to_string_lossy().to_ascii_lowercase();
+        if !cands
+            .iter()
+            .any(|existing| existing.to_string_lossy().to_ascii_lowercase() == key)
+        {
+            cands.push(p);
+        }
+    };
     if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-        return PathBuf::from(local_app_data).join("Personal").join("install");
+        let trimmed = local_app_data.trim();
+        if !trimmed.is_empty() {
+            push(PathBuf::from(trimmed).join("Personal").join("install"));
+        }
     }
     if let Ok(profile) = std::env::var("USERPROFILE") {
-        return PathBuf::from(profile)
-            .join("AppData")
-            .join("Local")
-            .join("Personal")
-            .join("install");
+        let trimmed = profile.trim();
+        if !trimmed.is_empty() {
+            push(
+                PathBuf::from(trimmed)
+                    .join("AppData")
+                    .join("Local")
+                    .join("Personal")
+                    .join("install"),
+            );
+        }
     }
-    PathBuf::from("Personal").join("install")
+    if let Ok(roaming) = std::env::var("APPDATA") {
+        let trimmed = roaming.trim();
+        if !trimmed.is_empty() {
+            if let Some(app_data) = Path::new(trimmed).parent() {
+                push(app_data.join("Local").join("Personal").join("install"));
+            }
+        }
+    }
+    if cands.is_empty() {
+        cands.push(PathBuf::from("Personal").join("install"));
+    }
+    cands
+}
+
+/// Locate Personal engine's install directory where model launch JSON configs live.
+pub fn strata_install_dir() -> PathBuf {
+    let cands = strata_install_dir_candidates();
+    cands
+        .iter()
+        .find(|p| p.is_dir())
+        .cloned()
+        .unwrap_or_else(|| cands[0].clone())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -512,13 +553,14 @@ fn summarize_config(path: &Path, root: &Value) -> ModelProfileSummary {
 
 /// Scan local Strata install JSON configs without ever modifying them.
 pub fn scan_local_configs(extra_dir: Option<&Path>) -> Vec<ModelProfileSummary> {
-    let mut dirs = vec![strata_install_dir()];
+    let mut dirs = strata_install_dir_candidates();
     if let Some(d) = extra_dir {
         if !dirs.iter().any(|p| p == d) {
             dirs.push(d.to_path_buf());
         }
     }
 
+    let mut seen_files = std::collections::HashSet::new();
     let mut out = Vec::new();
     for dir in dirs {
         let Ok(entries) = fs::read_dir(&dir) else {
@@ -527,6 +569,10 @@ pub fn scan_local_configs(extra_dir: Option<&Path>) -> Vec<ModelProfileSummary> 
         for entry in entries.flatten() {
             let path = entry.path();
             if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            let key = path.to_string_lossy().to_ascii_lowercase();
+            if !seen_files.insert(key) {
                 continue;
             }
             let Ok(raw) = fs::read_to_string(&path) else {
