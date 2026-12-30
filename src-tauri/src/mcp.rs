@@ -362,8 +362,9 @@ impl McpConn {
                     }
                 });
             }
+            let child_pid = child.id().unwrap_or(0);
             self.child = Some(child);
-            crate::proc_registry::register(self.child.as_ref().unwrap().id().unwrap_or(0), cfg.command.trim(), "mcp");
+            crate::proc_registry::register(child_pid, cfg.command.trim(), "mcp");
             self.stdin = Some(stdin);
             self.reader = Some(BufReader::new(stdout));
         }
@@ -657,7 +658,9 @@ impl McpManager {
                 return json!({ "ok": false, "error": format!("MCP server '{server_id}' connect failed: {e}") });
             }
         }
-        let conn = self.conns.get_mut(&server_id).expect("conn just ensured");
+        let Some(conn) = self.conns.get_mut(&server_id) else {
+            return json!({ "ok": false, "error": format!("MCP server '{server_id}' connection missing after connect.") });
+        };
         let result = tokio::time::timeout(
             Duration::from_secs(CALL_TIMEOUT_SECS),
             conn.request("tools/call", json!({ "name": real_name, "arguments": args }), CALL_TIMEOUT_SECS),

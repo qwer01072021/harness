@@ -388,13 +388,14 @@ pub fn import_plugin_zip(zip_path: &Path) -> Result<Vec<PluginView>, String> {
     let top_entries = fs::read_dir(&dest_root).map_err(|e| format!("Scan extracted dir failed: {e}"))?;
     let mut entries: Vec<PathBuf> = top_entries.flatten().map(|e| e.path()).collect();
     if !dest_root.join("manifest.json").exists() && entries.len() == 1 && entries[0].is_dir() {
-        let inner = entries.pop().unwrap();
-        for child in fs::read_dir(&inner).map_err(|e| format!("Read inner dir failed: {e}"))? {
-            let child = child.map_err(|e| format!("Read inner entry failed: {e}"))?;
-            fs::rename(child.path(), dest_root.join(child.file_name()))
-                .map_err(|e| format!("Flatten plugin dir failed: {e}"))?;
+        if let Some(inner) = entries.pop() {
+            for child in fs::read_dir(&inner).map_err(|e| format!("Read inner dir failed: {e}"))? {
+                let child = child.map_err(|e| format!("Read inner entry failed: {e}"))?;
+                fs::rename(child.path(), dest_root.join(child.file_name()))
+                    .map_err(|e| format!("Flatten plugin dir failed: {e}"))?;
+            }
+            let _ = fs::remove_dir(&inner);
         }
-        let _ = fs::remove_dir(&inner);
     }
 
     if !dest_root.join("manifest.json").exists() {

@@ -1,5 +1,5 @@
 // Personal Harness — settings modal
-import { $, STORAGE_CONVS, appConfirm, appState, applyThemeChoice, esc, fmtTokens, invoke, patchState, playDoneChime, tauriDialog, toast } from "./00-core.js";
+import { $, STORAGE_CONVS, appConfirm, appState, applyThemeChoice, esc, fmtTokens, invoke, patchState, playApprovalChime, playDoneChime, playQuestionChime, tauriDialog, toast } from "./00-core.js";
 import { acceptSuggestion, applyWorkspaceLayout, createNewConversation, hasActiveSuggestion } from "./90-chat-serving.js";
 import { closeAllPopovers, moveSlashCursor, selectSlashAtCursor, switchTab } from "./40-nav-composer.js";
 import { fillPromptPanel, loadHarness, revealPath } from "./50-configs-prompt.js";
@@ -424,12 +424,12 @@ function initCloudState(s) {
       "ph-present",
     ]);
     const LARGE_LABELS = {
-      "ph-subagent": { title: "辅助助手", desc: "允许助手启动多个帮手，同时处理任务的不同部分。" },
-      "ph-goal": { title: "目标", desc: "允许你用 /goal 设定目标。助手会一直工作直到完成。" },
-      "ph-ask-user": { title: "向你提问", desc: "当助手需要你做决定时，可以暂停并向你提问，并给出可选的答案。" },
-      "ph-todo": { title: "待办清单", desc: "允许助手在处理大任务时维护一份清单。" },
-      "ph-skills": { title: "技能", desc: "当技能适合任务时，允许助手使用你保存的技能。" },
-      "ph-present": { title: "显示结果", desc: "允许助手在聊天旁的预览中显示页面或文件。" },
+      "ph-subagent": { title: "辅助助手", desc: "启动多个帮手并行处理任务。" },
+      "ph-goal": { title: "目标", desc: "用 /goal 设定持续推进的目标。" },
+      "ph-ask-user": { title: "向你提问", desc: "需要决定时暂停并给出选项。" },
+      "ph-todo": { title: "待办清单", desc: "处理大任务时维护清单。" },
+      "ph-skills": { title: "技能", desc: "按需调用已保存的技能。" },
+      "ph-present": { title: "显示结果", desc: "在右侧预览中展示页面或文件。" },
     };
 
     const renderRow = (p, override = null) => {
@@ -579,8 +579,8 @@ function initCloudState(s) {
       </div>`).join("") + `
       <div class="setting-row">
         <div class="setting-row__info">
-          <div class="setting-row__title">配置备份与跨电脑迁移（不含密钥）</div>
-          <div class="setting-row__hint">打包系统提示词、项目笔记、专属技能、命名代理与 MCP 清单，方便在其他电脑一键还原。</div>
+          <div class="setting-row__title">配置备份与迁移（不含密钥）</div>
+          <div class="setting-row__hint">打包提示词、技能、代理与 MCP 清单。</div>
         </div>
         <div class="setting-row__ctrl row-gap">
           <button class="st-btn st-btn--sm" id="set-import-bundle-btn" type="button">导入备份</button>
@@ -821,6 +821,8 @@ function initCloudState(s) {
   });
 
   $("set-play-sound-btn").addEventListener("click", playDoneChime);
+  $("set-play-approval-btn")?.addEventListener("click", playApprovalChime);
+  $("set-play-question-btn")?.addEventListener("click", playQuestionChime);
   $("set-cloud-test-btn")?.addEventListener("click", async () => {
     const hint = $("set-cloud-test-hint");
     syncCloudFromForm();

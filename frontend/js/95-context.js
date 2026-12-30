@@ -1324,7 +1324,17 @@ export function initContextModule() {
     const { switchTab } = await import("./40-nav-composer.js");
     switchTab("context");
   });
-  setInterval(() => { syncConv().catch(() => {}); }, 4000);
+  setInterval(() => {
+    if (document.hidden) return;
+    if (appState.activeTab === "context" || ($("ctx-cmd-modal") && !$("ctx-cmd-modal").hidden)) {
+      syncConv().catch(() => {});
+    }
+  }, 4000);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && appState.activeTab === "context") {
+      refreshContextView().catch(() => {});
+    }
+  });
 
   // 内容浏览条目点击展开（事件委托）
   $("ctx-body")?.addEventListener("click", (e) => {

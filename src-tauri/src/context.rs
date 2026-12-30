@@ -215,9 +215,11 @@ pub fn browser_data(msgs: &[Value], tools: &[Value], tool_tokens: u64) -> Value 
             let s = serde_json::to_string(t).unwrap_or_default();
             let (preview, trunc) = truncate(&s, PREVIEW_CHARS);
             let tok = ((s.chars().count() as f64) / 3.2).ceil() as u64;
-            cats[i]["items"].as_array_mut().unwrap().push(
-                json!({ "name": name, "tokens": tok, "preview": preview, "truncated": trunc, "schema": true }),
-            );
+            if let Some(arr) = cats[i]["items"].as_array_mut() {
+                arr.push(
+                    json!({ "name": name, "tokens": tok, "preview": preview, "truncated": trunc, "schema": true }),
+                );
+            }
         }
         cats[i]["tokens"] = json!(tool_tokens);
     }
@@ -280,7 +282,9 @@ pub fn browser_data(msgs: &[Value], tools: &[Value], tool_tokens: u64) -> Value 
             })).collect::<Vec<_>>());
         }
         let i = ensure_cat(cat, &mut cats, &mut cat_index);
-        cats[i]["items"].as_array_mut().unwrap().push(item);
+        if let Some(arr) = cats[i]["items"].as_array_mut() {
+            arr.push(item);
+        }
         let t = cats[i]["tokens"].as_u64().unwrap_or(0) + tok;
         cats[i]["tokens"] = json!(t);
     }
@@ -442,7 +446,9 @@ pub async fn build_dashboard(state: &SharedState) -> Value {
                 match files.iter_mut().find(|x| x["path"] == path) {
                     Some(row) => {
                         let n = row["ops"].as_array().map(|a| a.len()).unwrap_or(0);
-                        row["ops"].as_array_mut().unwrap().push(e.clone());
+                        if let Some(arr) = row["ops"].as_array_mut() {
+                            arr.push(e.clone());
+                        }
                         row["ops_count"] = json!(n + 1);
                     }
                     None => files.push(json!({
@@ -503,16 +509,18 @@ pub fn build_insights(days: u32) -> Value {
         by_day.entry(day.clone()).or_insert_with(|| json!({
             "day": day, "requests": 0u64, "prompt_tokens": 0u64, "output_tokens": 0u64, "reused": 0u64, "tool_calls": 0u64,
         }));
-        let entry = by_day.get_mut(&day).unwrap();
+        let Some(entry) = by_day.get_mut(&day) else {
+            continue;
+        };
 
         convs.entry(conv.clone()).or_insert_with(|| json!({
             "conv": conv, "requests": 0u64, "turns": 0u64, "prompt_tokens": 0u64, "output_tokens": 0u64,
             "reused": 0u64, "tool_calls": 0u64, "first_ts": ts, "last_ts": ts, "model": "",
         }));
-        if let Some(c) = convs.get_mut(&conv) {
-            let obj = c.as_object_mut().unwrap();
-            obj["last_ts"] = json!(ts);
-            obj["first_ts"] = json!(obj["first_ts"].as_f64().unwrap_or(ts).min(ts));
+        if let Some(obj) = convs.get_mut(&conv).and_then(|c| c.as_object_mut()) {
+            obj.insert("last_ts".into(), json!(ts));
+            let first = obj.get("first_ts").and_then(|v| v.as_f64()).unwrap_or(ts).min(ts);
+            obj.insert("first_ts".into(), json!(first));
         }
 
         match e["kind"].as_str().unwrap_or("") {
@@ -524,14 +532,14 @@ pub fn build_insights(days: u32) -> Value {
                 bump(entry, "prompt_tokens", p);
                 bump(entry, "output_tokens", o);
                 bump(entry, "reused", r);
-                if let Some(c) = convs.get_mut(&conv) {
-                    let obj = c.as_object_mut().unwrap();
+                if let Some(obj) = convs.get_mut(&conv).and_then(|c| c.as_object_mut()) {
                     bump_val(obj, "requests", 1);
                     bump_val(obj, "prompt_tokens", p);
                     bump_val(obj, "output_tokens", o);
                     bump_val(obj, "reused", r);
-                    obj["turns"] = json!(obj["turns"].as_u64().unwrap_or(0).max(e["turn"].as_u64().unwrap_or(0)));
-                    obj["model"] = json!(e["model"].as_str().unwrap_or(""));
+                    let turns = obj.get("turns").and_then(|v| v.as_u64()).unwrap_or(0).max(e["turn"].as_u64().unwrap_or(0));
+                    obj.insert("turns".into(), json!(turns));
+                    obj.insert("model".into(), json!(e["model"].as_str().unwrap_or("")));
                 }
                 latest_comp.insert(conv.clone(), e["comp"].clone());
                 let h = local_hour(ts);
@@ -540,8 +548,8 @@ pub fn build_insights(days: u32) -> Value {
             }
             "tool" => {
                 bump(entry, "tool_calls", 1);
-                if let Some(c) = convs.get_mut(&conv) {
-                    bump_val(c.as_object_mut().unwrap(), "tool_calls", 1);
+                if let Some(obj) = convs.get_mut(&conv).and_then(|c| c.as_object_mut()) {
+                    bump_val(obj, "tool_calls", 1);
                 }
             }
             _ => {}
@@ -571,7 +579,9 @@ pub fn build_insights(days: u32) -> Value {
 }
 
 fn bump(entry: &mut Value, key: &str, delta: u64) {
-    bump_val(entry.as_object_mut().unwrap(), key, delta);
+    if let Some(obj) = entry.as_object_mut() {
+        bump_val(obj, key, delta);
+    }
 }
 
 fn bump_val(obj: &mut serde_json::Map<String, Value>, key: &str, delta: u64) {

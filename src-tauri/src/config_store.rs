@@ -4,19 +4,19 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Locate Strata's install directory where model launch JSON configs live.
+/// Locate Personal engine's install directory where model launch JSON configs live.
 pub fn strata_install_dir() -> PathBuf {
     if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-        return PathBuf::from(local_app_data).join("Strata").join("install");
+        return PathBuf::from(local_app_data).join("Personal").join("install");
     }
     if let Ok(profile) = std::env::var("USERPROFILE") {
         return PathBuf::from(profile)
             .join("AppData")
             .join("Local")
-            .join("Strata")
+            .join("Personal")
             .join("install");
     }
-    PathBuf::from("Strata").join("install")
+    PathBuf::from("Personal").join("install")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -560,7 +560,7 @@ fn ensure_valid_config_path(config_path: &Path) -> Result<(), String> {
     let cand = fs::canonicalize(config_path).unwrap_or_else(|_| config_path.to_path_buf());
     if !cand.starts_with(&install_dir) {
         return Err(format!(
-            "安全限制：仅允许读写 Strata 模型配置目录中的文件 ({})",
+            "安全限制：仅允许读写 Personal 模型配置目录中的文件 ({})",
             install_dir.display()
         ));
     }

@@ -318,7 +318,7 @@ export function updateEngineModeUI(isPoly) {
   const tag = $("cfg-engine-tag");
   const hint = $("cfg-engine-hint");
   const grp2Sub = $("cfg-grp2-sub");
-  if (lbl) lbl.textContent = isPoly ? "Poly (KVMem)" : "原生引擎";
+  if (lbl) lbl.textContent = isPoly ? "Poly (KVMem)" : "Personal 引擎";
   if (tag) {
     tag.textContent = isPoly ? "分页" : "标准";
     tag.className = `mode-tag ${isPoly ? "mode-tag--poly" : "mode-tag--mtp"}`;
@@ -326,7 +326,7 @@ export function updateEngineModeUI(isPoly) {
   if (hint) {
     hint.textContent = isPoly
       ? "已切换为 KVMem 分页引擎专属参数面板。"
-      : "已切换为标准原生引擎参数面板。";
+      : "已切换为标准 Personal 引擎参数面板。";
   }
   if (grp2Sub) {
     grp2Sub.textContent = isPoly

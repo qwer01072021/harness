@@ -169,7 +169,7 @@ impl Default for AppSettings {
             auto_start: false,
             auto_load_model: false,
             auto_chat_title: true,
-            next_turn_suggestion: false,
+            next_turn_suggestion: true,
             hide_failed_tools: false,
             number_quotes: false,
             font_mode: "roman_cn".into(),
@@ -774,7 +774,7 @@ impl SharedState {
         let tray_on = app_cfg.minimize_to_tray;
         let def_effort = app_cfg.default_reasoning_effort.clone();
         let def_perm = app_cfg.default_permission_mode.clone();
-        let def_allow_outside = def_perm == "full";
+        let def_allow_outside = matches!(def_perm.as_str(), "guard" | "full");
         let def_confirm = matches!(def_perm.as_str(), "ask_all" | "default");
         let mut srv_mgr = ServingManager::default();
         srv_mgr.lan_sharing = app_cfg.serving_lan;
@@ -1156,13 +1156,14 @@ async fn set_permission_mode(state: tauri::State<'_, Arc<SharedState>>, mode: St
     let normalized = match mode.trim().to_ascii_lowercase().as_str() {
         "ask_all" | "ask" => "ask_all",
         "auto" | "auto_smart" => "auto",
+        "guard" | "high_risk" | "danger_only" => "guard",
         "full" | "fast" => "full",
         _ => "default",
     };
     let mut sess = state.session.lock().await;
     sess.permission_mode = normalized.to_string();
     sess.confirm_mutations = matches!(normalized, "ask_all" | "default");
-    sess.allow_outside = normalized == "full";
+    sess.allow_outside = matches!(normalized, "guard" | "full");
     Ok(sess.permission_mode.clone())
 }
 
@@ -1318,6 +1319,28 @@ async fn load_background_persisted() -> Result<Value, String> {
     }
 }
 
+fn build_sync_messages(sys_prompt: &str, turns: Vec<Value>) -> Vec<Value> {
+    let mut msgs = vec![json!({ "role": "system", "content": sys_prompt })];
+    for t in turns {
+        if let (Some(role), Some(content)) = (t.get("role").and_then(|v| v.as_str()), t.get("content")) {
+            if matches!(role, "user" | "assistant") {
+                let mut msg = json!({ "role": role, "content": content });
+                if role == "assistant" {
+                    if let Some(rc) = t
+                        .get("reasoning_content")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.trim().is_empty())
+                    {
+                        msg["reasoning_content"] = Value::String(rc.to_string());
+                    }
+                }
+                msgs.push(msg);
+            }
+        }
+    }
+    msgs
+}
+
 #[tauri::command]
 async fn sync_conversation(
     state: tauri::State<'_, Arc<SharedState>>,
@@ -1342,14 +1365,7 @@ async fn sync_conversation(
     }
     let layout = state.settings.lock().await.workspace_layout.clone();
     let sys_prompt = build_system_prompt(&sess.model_name, &sess.builtin_prompt_override, &sess.custom_system_prompt, Some(&sess.workdir), &layout);
-    let mut msgs = vec![json!({ "role": "system", "content": sys_prompt })];
-    for t in turns {
-        if let (Some(role), Some(content)) = (t.get("role").and_then(|v| v.as_str()), t.get("content")) {
-            if matches!(role, "user" | "assistant") {
-                msgs.push(json!({ "role": role, "content": content }));
-            }
-        }
-    }
+    let msgs = build_sync_messages(&sys_prompt, turns);
     sess.messages = msgs;
     sess.always_allowed_tools.clear();
     sess.workdir_announced = sess.messages.len() > 1;
@@ -2816,10 +2832,35 @@ async fn refresh_mcp_server(
     };
     let mut mgr = state.mcp.lock().await;
     mgr.connect_server(&cfg).await?;
-    Ok(mgr.views(&configs).into_iter().find(|v| v.id == id).expect("just connected"))
+    mgr.views(&configs)
+        .into_iter()
+        .find(|v| v.id == id)
+        .ok_or_else(|| format!("MCP 服务器 '{id}' 连接后状态不可用。"))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+#[cfg(test)]
+mod sync_conversation_tests {
+    use super::*;
+
+    #[test]
+    fn sync_messages_preserve_assistant_reasoning_content() {
+        let msgs = build_sync_messages(
+            "sys",
+            vec![
+                json!({ "role": "user", "content": "hi", "reasoning_content": "ignore-on-user" }),
+                json!({ "role": "assistant", "content": "5", "reasoning_content": "MARK-REOPEN-789" }),
+                json!({ "role": "assistant", "content": "plain", "reasoning_content": "   " }),
+                json!({ "role": "user", "content": "follow-up" }),
+            ],
+        );
+        assert_eq!(msgs.len(), 5);
+        assert!(msgs[1].get("reasoning_content").is_none());
+        assert_eq!(msgs[2]["reasoning_content"], "MARK-REOPEN-789");
+        assert!(msgs[3].get("reasoning_content").is_none());
+    }
+}
+
 pub fn run() {
     let _instance_guard = match acquire_single_instance_lock() {
         Some(h) => h,

@@ -730,6 +730,23 @@ pub fn evaluate_tool_confirmation(
             allow_session_bypass: true,
             reason: "",
         },
+        "guard" => {
+            if risk == ToolRisk::Destructive {
+                ConfirmDecision {
+                    requires_confirm: true,
+                    risk,
+                    allow_session_bypass: false,
+                    reason: risk_reason.unwrap_or("护航模式检测到高危操作，需人工确认"),
+                }
+            } else {
+                ConfirmDecision {
+                    requires_confirm: false,
+                    risk,
+                    allow_session_bypass: true,
+                    reason: "",
+                }
+            }
+        }
         "ask_all" => ConfirmDecision {
             requires_confirm: true,
             risk,
@@ -978,5 +995,60 @@ mod tests {
             &ToolHint::default(),
         );
         assert!(!fetch_local.requires_confirm);
+    }
+
+    #[test]
+    fn guard_mode_only_confirms_destructive_risk() {
+        let wd = std::env::temp_dir();
+
+        // Cross-workspace write is auto-allowed in guard mode
+        let outside_write = evaluate_tool_confirmation(
+            "guard",
+            "write_file",
+            &json!({ "path": "Z:\\outside\\note.txt", "content": "ok" }),
+            &wd,
+            &ToolHint::default(),
+        );
+        assert!(!outside_write.requires_confirm);
+
+        // Normal shell command is auto-allowed in guard mode
+        let safe_cmd = evaluate_tool_confirmation(
+            "guard",
+            "run_command",
+            &json!({ "command": "cargo test" }),
+            &wd,
+            &ToolHint::default(),
+        );
+        assert!(!safe_cmd.requires_confirm);
+
+        // External browser click, plugin, and unknown MCP are auto-allowed in guard mode
+        let br_ext = evaluate_tool_confirmation(
+            "guard",
+            "browser_click",
+            &json!({ "ref": "e1" }),
+            &wd,
+            &ToolHint { current_browser_is_external: true, ..Default::default() },
+        );
+        assert!(!br_ext.requires_confirm);
+
+        let mcp_write = evaluate_tool_confirmation(
+            "guard",
+            "mcp__fs__write_doc",
+            &json!({}),
+            &wd,
+            &ToolHint::default(),
+        );
+        assert!(!mcp_write.requires_confirm);
+
+        // High-risk shell command still requires non-bypassable confirmation
+        let shell_del = evaluate_tool_confirmation(
+            "guard",
+            "run_command",
+            &json!({ "command": "Remove-Item -Recurse -Force foo" }),
+            &wd,
+            &ToolHint::default(),
+        );
+        assert!(shell_del.requires_confirm);
+        assert!(!shell_del.allow_session_bypass);
     }
 }

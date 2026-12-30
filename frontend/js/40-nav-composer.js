@@ -29,14 +29,20 @@ import { isCloudModeActive, renderComposerModelMenu, updateWorkdirUI } from "./5
     if (tabName === "workspace") loadWorkspaceFiles(appState.wsSubPath || ".");
     if (tabName === "monitor") {
       refreshMonitorDashboard().catch(() => {});
-      patchState({ monTimer: setInterval(() => refreshMonitorDashboard().catch(() => {}), 1000) });
+      patchState({
+        monTimer: setInterval(() => {
+          if (!document.hidden && appState.activeTab === "monitor") {
+            refreshMonitorDashboard().catch(() => {});
+          }
+        }, 1000),
+      });
     }
     if (tabName === "context") {
       refreshContextView().catch(() => {});
     }
     if (tabName === "serving") {
+      // Refresh once when opening the API Serving view (no continuous background polling).
       refreshServingView().catch(() => {});
-      patchState({ srvTimer: setInterval(() => refreshServingView().catch(() => {}), 2500) });
     }
   }
 
@@ -157,9 +163,19 @@ import { isCloudModeActive, renderComposerModelMenu, updateWorkdirUI } from "./5
     });
   });
 
+  const PERM_ICONS = {
+    ask_all: '<path d="M2 10s3-5 8-5 8 5 8 5-3 5-8 5-8-5-8-5z"/><circle cx="10" cy="10" r="2.2"/>',
+    default: '<rect x="4.5" y="9" width="11" height="8" rx="2"/><path d="M7 9V6.5a3 3 0 0 1 6 0V9"/>',
+    auto: '<path d="M10 2.5 16 5v4.8c0 3.7-2.6 6.8-6 7.7-3.4-.9-6-4-6-7.7V5l6-2.5z"/>',
+    guard: '<path d="M10 2.5 16 5v4.8c0 3.7-2.6 6.8-6 7.7-3.4-.9-6-4-6-7.7V5l6-2.5z"/><path d="M10 7.2v3.6M10 13.2h.01" stroke-linecap="round"/>',
+    full: '<path d="M11 2.5 4.5 11h5l-1 6.5L15.5 9h-5l.5-6.5z"/>',
+  };
+
   export function updatePermissionUI(mode) {
     patchState({ permissionMode: mode });
     $("perm-label").textContent = PERM_LABELS[mode] || mode;
+    const icon = $("perm-icon");
+    if (icon) icon.innerHTML = PERM_ICONS[mode] || PERM_ICONS.default;
     $("perm-menu").querySelectorAll(".popover-perm-item").forEach((b) => b.classList.toggle("is-selected", b.dataset.perm === mode));
   }
 

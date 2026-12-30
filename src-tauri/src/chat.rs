@@ -1140,10 +1140,7 @@ async fn stream_one_completion(
         }
     }
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(600))
-        .build()
-        .map_err(|e| format!("HTTP client error: {e}"))?;
+    let client = crate::runtime::shared_http_client()?;
 
     if cancel.is_cancelled() || state.cancel_flag.load(Ordering::Relaxed) {
         return Err("Cancelled by user".into());
@@ -1158,7 +1155,7 @@ async fn stream_one_completion(
     let max_retries: u32 = 2;
     let mut attempt: u32 = 0;
     let resp = loop {
-        let mut req = client.post(&url).json(&body);
+        let mut req = client.post(&url).timeout(Duration::from_secs(600)).json(&body);
         if let Some(ref h) = cloud_auth {
             req = req.header("Authorization", h.as_str());
         }
@@ -1879,7 +1876,7 @@ async fn run_subagent_task(
         json!({ "role": "user", "content": task }),
     ];
 
-    let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(180)).build() else {
+    let Ok(client) = crate::runtime::shared_http_client() else {
         return json!({ "ok": false, "error": "Subagent HTTP client failed" });
     };
 
@@ -1894,7 +1891,7 @@ async fn run_subagent_task(
         if !reasoning_effort.is_empty() && !cloud_mode {
             body["reasoning_effort"] = json!(reasoning_effort);
         }
-        let mut req = client.post(&url).json(&body);
+        let mut req = client.post(&url).timeout(Duration::from_secs(180)).json(&body);
         if let Some(h) = &cloud_auth {
             req = req.header("Authorization", h);
         }
@@ -2093,7 +2090,7 @@ async fn compact_messages_core(
         }
     }
 
-    let (summary, source) = if let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(timeout_secs)).build() {
+    let (summary, source) = if let Ok(client) = crate::runtime::shared_http_client() {
         let url = crate::runtime::api_url(&base_url, "/v1/chat/completions");
         let mut body = json!({
             "model": model,
@@ -2113,7 +2110,7 @@ async fn compact_messages_core(
         if !cloud_mode {
             body["reasoning_effort"] = json!("off");
         }
-        let mut req = client.post(&url).json(&body);
+        let mut req = client.post(&url).timeout(Duration::from_secs(timeout_secs)).json(&body);
         if let Some(h) = cloud_auth {
             req = req.header("Authorization", h);
         }
@@ -2386,10 +2383,7 @@ pub async fn run_side_chat_turn(state: &SharedState, messages: Vec<Value>) -> Re
     }
 
     let url = crate::runtime::api_url(&base_url, "/v1/chat/completions");
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(120))
-        .build()
-        .map_err(|e| format!("HTTP error: {e}"))?;
+    let client = crate::runtime::shared_http_client()?;
     let started = Instant::now();
     let mut side_body = json!({
         "model": model,
@@ -2399,7 +2393,7 @@ pub async fn run_side_chat_turn(state: &SharedState, messages: Vec<Value>) -> Re
     if !cloud_mode {
         side_body["reasoning_effort"] = json!("low");
     }
-    let mut req = client.post(&url).json(&side_body);
+    let mut req = client.post(&url).timeout(Duration::from_secs(120)).json(&side_body);
     if let Some(h) = cloud_auth {
         req = req.header("Authorization", h);
     }
@@ -2446,10 +2440,7 @@ pub async fn quick_complete_text(
         (url, sess.model_name.clone(), cloud_mode, auth)
     };
     let url = crate::runtime::api_url(&base_url, "/v1/chat/completions");
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(25))
-        .build()
-        .map_err(|e| format!("HTTP error: {e}"))?;
+    let client = crate::runtime::shared_http_client()?;
     let mut body = json!({
         "model": model,
         "messages": [
@@ -2463,7 +2454,7 @@ pub async fn quick_complete_text(
     if !cloud_mode {
         body["reasoning_effort"] = json!("low");
     }
-    let mut req = client.post(&url).json(&body);
+    let mut req = client.post(&url).timeout(Duration::from_secs(25)).json(&body);
     if let Some(h) = cloud_auth {
         req = req.header("Authorization", h);
     }
@@ -2482,6 +2473,24 @@ pub async fn quick_complete_text(
         .trim()
         .to_string();
     Ok(text)
+}
+
+fn build_assistant_message(collected: &StreamCollected) -> Value {
+    let mut assistant_msg = json!({
+        "role": "assistant",
+        "content": if collected.content.is_empty() && !collected.tool_calls.is_empty() {
+            Value::Null
+        } else {
+            Value::String(collected.content.clone())
+        }
+    });
+    if !collected.reasoning.trim().is_empty() {
+        assistant_msg["reasoning_content"] = Value::String(collected.reasoning.clone());
+    }
+    if !collected.tool_calls.is_empty() {
+        assistant_msg["tool_calls"] = serde_json::to_value(&collected.tool_calls).unwrap_or(Value::Array(vec![]));
+    }
+    assistant_msg
 }
 
 pub async fn run_chat_turn(
@@ -2743,20 +2752,7 @@ pub async fn run_chat_turn(
                 turns as usize,
             );
 
-            let mut assistant_msg = json!({
-                "role": "assistant",
-                "content": if collected.content.is_empty() && !collected.tool_calls.is_empty() {
-                    Value::Null
-                } else {
-                    Value::String(collected.content.clone())
-                }
-            });
-            if !collected.tool_calls.is_empty() && !collected.reasoning.is_empty() {
-                assistant_msg["reasoning_content"] = Value::String(collected.reasoning.clone());
-            }
-            if !collected.tool_calls.is_empty() {
-                assistant_msg["tool_calls"] = serde_json::to_value(&collected.tool_calls).unwrap_or(Value::Array(vec![]));
-            }
+            let assistant_msg = build_assistant_message(&collected);
             {
                 let mut sess = state.session.lock().await;
                 sess.messages.push(assistant_msg);
@@ -3075,7 +3071,7 @@ pub async fn run_chat_turn(
                     true
                 };
 
-                let effective_allow_outside = allow_outside || (permission_mode == "auto" && approved && decision.requires_confirm) || permission_mode == "full";
+                let effective_allow_outside = allow_outside || (permission_mode == "auto" && approved && decision.requires_confirm) || matches!(permission_mode.as_str(), "guard" | "full");
                 let tool_t0 = std::time::Instant::now();
                 let tool_res = if !approved {
                     json!({ "ok": false, "error": "User declined tool execution." })
@@ -3648,5 +3644,44 @@ mod narration_tests {
         tracker.record("write_file", wfp, &json!({"ok": true}));
         assert!(tracker.check_repeat(&fp1).is_none());
         assert_eq!(tracker.consecutive_no_progress, 0);
+    }
+
+    #[test]
+    fn assistant_message_keeps_reasoning_with_and_without_tool_calls() {
+        let plain = StreamCollected {
+            content: "5".into(),
+            reasoning: "MARK-FOLLOWUP-123".into(),
+            ..Default::default()
+        };
+        let plain_msg = build_assistant_message(&plain);
+        assert_eq!(plain_msg["content"], "5");
+        assert_eq!(plain_msg["reasoning_content"], "MARK-FOLLOWUP-123");
+        assert!(plain_msg.get("tool_calls").is_none());
+
+        let with_tool = StreamCollected {
+            content: "".into(),
+            reasoning: "MARK-TOOL-456".into(),
+            tool_calls: vec![ToolCallAcc {
+                id: "c1".into(),
+                kind: "function".into(),
+                function: ToolCallFnAcc {
+                    name: "ping".into(),
+                    arguments: "{}".into(),
+                },
+            }],
+            ..Default::default()
+        };
+        let tool_msg = build_assistant_message(&with_tool);
+        assert!(tool_msg["content"].is_null());
+        assert_eq!(tool_msg["reasoning_content"], "MARK-TOOL-456");
+        assert_eq!(tool_msg["tool_calls"][0]["id"], "c1");
+
+        let blank_reasoning = StreamCollected {
+            content: "hi".into(),
+            reasoning: "   ".into(),
+            ..Default::default()
+        };
+        let blank_msg = build_assistant_message(&blank_reasoning);
+        assert!(blank_msg.get("reasoning_content").is_none());
     }
 }

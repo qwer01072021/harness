@@ -6,7 +6,7 @@ import { openPreviewDrawer } from "./20-preview-dock.js";
 import { renderMarkdown } from "./10-highlight.js";
 import { updateTelemetryDisplays } from "./80-monitor.js";
 import { updateWorkdirUI } from "./50-configs-prompt.js";
-import { formatConversationHtml, formatConversationJson, formatConversationMarkdown, sanitizeExportFilename } from "./05-pure-helpers.js";
+import { buildSyncTurns, formatConversationHtml, formatConversationJson, formatConversationMarkdown, sanitizeExportFilename } from "./05-pure-helpers.js";
 
   export async function exportConversation(fmt = "md", targetConv = null) {
     const conv = targetConv || activeConv();
@@ -45,6 +45,7 @@ import { formatConversationHtml, formatConversationJson, formatConversationMarkd
 
   export async function loadConversations() {
     let raw = null;
+    let migratedFromLegacy = false;
     try {
       const stored = await invoke("load_conversations");
       if (Array.isArray(stored) && stored.length) raw = stored;
@@ -52,13 +53,20 @@ import { formatConversationHtml, formatConversationJson, formatConversationMarkd
     if (!raw) {
       try {
         const legacy = JSON.parse(localStorage.getItem(STORAGE_CONVS) || "[]");
-        if (Array.isArray(legacy) && legacy.length) raw = legacy;
+        if (Array.isArray(legacy) && legacy.length) {
+          raw = legacy;
+          migratedFromLegacy = true;
+        }
       } catch (e) {}
     }
     if (raw && raw.length) {
       patchState({ conversations: raw.map((c) => ({ ...c, workdir: c.workdir ? stripWinPrefix(c.workdir) : "" })) });
       patchState({ activeConvId: appState.conversations[0].id });
-      saveConversations();
+      // Only migrate once when loaded from legacy localStorage instead of backend file.
+      if (migratedFromLegacy) {
+        flushConversations();
+        try { localStorage.removeItem(STORAGE_CONVS); } catch (e) {}
+      }
       return;
     }
     const fresh = makeConv(appState.workdir);
@@ -66,12 +74,28 @@ import { formatConversationHtml, formatConversationJson, formatConversationMarkd
     patchState({ activeConvId: fresh.id });
   }
 
-  export function saveConversations() {
-    try {
-      localStorage.setItem(STORAGE_CONVS, JSON.stringify(appState.conversations));
-    } catch (e) {}
+  let _saveConvTimer = null;
+
+  export function flushConversations() {
+    if (_saveConvTimer) {
+      clearTimeout(_saveConvTimer);
+      _saveConvTimer = null;
+    }
     invoke("save_conversations", { list: appState.conversations }).catch(() => {});
   }
+
+  export function saveConversations() {
+    if (_saveConvTimer) clearTimeout(_saveConvTimer);
+    _saveConvTimer = setTimeout(() => {
+      _saveConvTimer = null;
+      invoke("save_conversations", { list: appState.conversations }).catch(() => {});
+    }, 350);
+  }
+
+  window.addEventListener("beforeunload", () => { if (_saveConvTimer) flushConversations(); });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && _saveConvTimer) flushConversations();
+  });
 
   export function activeConv() {
     let c = appState.conversations.find((x) => x.id === appState.activeConvId);
@@ -913,11 +937,7 @@ import { formatConversationHtml, formatConversationJson, formatConversationMarkd
     patchState({ activeConvId: convId });
     const conv = activeConv();
     if (conv.unread) conv.unread = false;
-    const turns = (conv.entries || [])
-      .filter((e) => e.role === "user" || e.role === "compact" || (e.role === "assistant" && e.text))
-      .map((e) => e.role === "compact"
-        ? { role: "user", content: `<compacted-summary>\n${e.summary || ""}\n</compacted-summary>` }
-        : { role: e.role, content: e.text || "" });
+    const turns = buildSyncTurns(conv.entries);
     try {
       await invoke("sync_conversation", {
         turns,

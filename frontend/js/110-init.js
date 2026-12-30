@@ -1,6 +1,6 @@
 // Personal Harness — init(), resizers, boot
 import { activeConv, appendCompactNoticeCard, loadConversations, renderConversationThread, renderConversations, renderTodoStages, saveConversations, switchConversation, upsertPreviewArtifact } from "./30-conversations.js";
-import { $, addDailyTokens, appState, applyThemeChoice, esc, invoke, notifyBackground, patchState, playDoneChime, stripWinPrefix, tauriEvent, toast } from "./00-core.js";
+import { $, addDailyTokens, appState, applyThemeChoice, esc, invoke, notifyBackground, patchState, playApprovalChime, playDoneChime, playQuestionChime, stripWinPrefix, tauriEvent, toast } from "./00-core.js";
 import { applyAppearanceSettings, renderUpdateSection, runUpdateCheck } from "./100-settings.js";
 import { autoResizePrompt, updateEffortUI, updatePermissionUI } from "./40-nav-composer.js";
 import { buildToolCardElement, commitAssistantToConv, dispatchPromptSubmission, ensureTextSegment, ensureToolGroupSegment, handleInterjectedEvent, handleSteerCancelledEvent, maybeGenerateAutoTitle, maybeGenerateSuggestion, popNextAutoQueuedMessage, refreshServingView, renderActionGroupHeader, renderQueueDock, scrollBottom, setBusy, updateThinkingIndicator } from "./90-chat-serving.js";
@@ -142,7 +142,7 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
       });
       await tauriEvent.listen("chat:tool_confirm", ({ payload }) => {
         notifyBackground("Personal Harness 需要您的批准", `${payload.name || "工具"}: ${payload.reason || "请确认是否执行"}`);
-        playDoneChime();
+        if (appState.settings.done_sound) playApprovalChime();
         const bar = document.createElement("div");
         bar.className = "confirm-bar";
         bar.innerHTML = `
@@ -176,6 +176,7 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
       });
       await tauriEvent.listen("chat:ask_user", ({ payload }) => {
         notifyBackground("Personal Harness 需要您的答复", payload.question || "请选择下一步方案");
+        if (appState.settings.done_sound) playQuestionChime();
         const dock = $("approval-dock");
         const box = document.createElement("div");
         box.className = "ask-card";
@@ -504,7 +505,15 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
           await refreshRuntime();
         } catch (e) {}
       }
-      setInterval(refreshRuntime, 4000);
+      setInterval(() => {
+        if (!document.hidden) refreshRuntime();
+      }, 4000);
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) {
+          refreshRuntime();
+          if (appState.activeTab === "monitor") refreshMonitorDashboard().catch(() => {});
+        }
+      });
       if (appState.settings.auto_check_update !== false) {
         setTimeout(() => {
           runUpdateCheck({ silent: true });

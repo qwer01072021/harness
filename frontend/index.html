@@ -6,15 +6,7 @@
 <title>Personal Harness</title>
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="stylesheet" href="style.css">
-<script>
-  try {
-    const raw = localStorage.getItem("personal.harness.theme") || "light";
-    const resolved = raw === "system"
-      ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
-      : raw;
-    document.documentElement.dataset.theme = resolved;
-  } catch (e) {}
-</script>
+<script src="js/theme-boot.js"></script>
 </head>
 <body>
 <div class="bg-layer" id="bg-layer" hidden></div>
@@ -358,6 +350,19 @@
                     </span>
                     <span class="popover-option__check">✓</span>
                   </button>
+                  <button class="popover-perm-item" data-perm="guard" type="button">
+                    <span class="popover-perm-item__icon">
+                      <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6">
+                        <path d="M10 2.5 16 5v4.8c0 3.7-2.6 6.8-6 7.7-3.4-.9-6-4-6-7.7V5l6-2.5z"/>
+                        <path d="M10 7.2v3.6M10 13.2h.01" stroke-linecap="round"/>
+                      </svg>
+                    </span>
+                    <span class="popover-perm-item__body">
+                      <span class="popover-perm-item__title">护航（仅高危确认）</span>
+                      <span class="popover-perm-item__desc">自动放行常规与跨工作区操作，仅高危命令弹窗确认。</span>
+                    </span>
+                    <span class="popover-option__check">✓</span>
+                  </button>
                   <button class="popover-perm-item" data-perm="full" type="button">
                     <span class="popover-perm-item__icon">
                       <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6">
@@ -417,8 +422,8 @@
                       <span class="chev" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
                     </button>
                     <button class="composer-chip-btn" id="perm-btn" type="button" title="切换工作权限级别">
-                      <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6">
-                        <path d="M11 2.5 4.5 11h5l-1 6.5L15.5 9h-5l.5-6.5z"/>
+                      <svg id="perm-icon" viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6">
+                        <rect x="4.5" y="9" width="11" height="8" rx="2"/><path d="M7 9V6.5a3 3 0 0 1 6 0V9"/>
                       </svg>
                       <span id="perm-label">默认</span>
                       <span class="chev" aria-hidden="true"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
@@ -684,7 +689,7 @@
               <button class="st-btn st-btn--sm" id="cfg-open-file-top-btn" type="button">打开源文件</button>
             </div>
             <div class="cfg-summary-bar" id="cfg-summary-bar">
-              <span class="cfg-chip">引擎 <strong id="cfg-engine-label">原生引擎</strong> <em class="mode-tag mode-tag--mtp" id="cfg-engine-tag">标准</em></span>
+              <span class="cfg-chip">引擎 <strong id="cfg-engine-label">Personal 引擎</strong> <em class="mode-tag mode-tag--mtp" id="cfg-engine-tag">标准</em></span>
               <span class="cfg-chip">上下文 <strong id="cfg-sum-ctx">-</strong></span>
               <span class="cfg-chip">KV <strong id="cfg-sum-kv">-</strong></span>
               <span class="cfg-chip">草稿 <strong id="cfg-sum-draft">-</strong></span>
@@ -718,7 +723,7 @@
             <button type="button" role="tab" class="cfg-tab" data-cfg-tab="memory">2. 显存与上下文</button>
             <button type="button" role="tab" class="cfg-tab" data-cfg-tab="speed">3. 加速与投机</button>
             <button type="button" role="tab" class="cfg-tab" data-cfg-tab="env">4. 高级环境变量</button>
-            <button type="button" role="tab" class="cfg-tab cfg-tab--end" data-cfg-tab="serving">5. 服务与端口</button>
+            <button type="button" role="tab" class="cfg-tab" data-cfg-tab="serving">5. 服务与端口</button>
           </div>
 
           <div id="cfg-form" class="cfg-groups">
@@ -867,9 +872,13 @@
                     <div class="seg-group seg-group--wrap" id="k-ctx-presets">
                       <button type="button" class="seg-btn" data-ctx-val="65536">64K</button>
                       <button type="button" class="seg-btn" data-ctx-val="131072">128K</button>
+                      <button type="button" class="seg-btn" data-ctx-val="196608">192K</button>
                       <button type="button" class="seg-btn" data-ctx-val="262144">256K</button>
                       <button type="button" class="seg-btn" data-ctx-val="307200">300K</button>
                       <button type="button" class="seg-btn" data-ctx-val="393216">384K</button>
+                      <button type="button" class="seg-btn" data-ctx-val="524288">512K</button>
+                      <button type="button" class="seg-btn" data-ctx-val="786432">768K</button>
+                      <button type="button" class="seg-btn" data-ctx-val="1048576">1M</button>
                     </div>
                     <input class="st-input" id="k-max-context" type="text" placeholder="262144">
                     <small class="field-hint">模型单会话最大可容纳的总词元数。</small>
@@ -906,7 +915,7 @@
 
                   <label class="form-field" data-psearch="vram-reserve-mib 显存保留 其他程序 溢出口">
                     <span>为其他程序预留显存 MiB <code class="cfg-pkey">--vram-reserve-mib</code></span>
-                    <input class="st-input" id="k-vram-reserve-mib" type="text" placeholder="PolyStrata 默认 256 / Strata 默认 700">
+                    <input class="st-input" id="k-vram-reserve-mib" type="text" placeholder="PolyStrata 默认 256 / Personal 默认 700">
                     <small class="field-hint">接显示器如卡顿可调到 384~700。</small>
                   </label>
 
@@ -1288,10 +1297,10 @@
                 <strong>设置文件</strong>
                 <span class="muted">下次启动模型时生效</span>
               </div>
-              <div class="row-gap" style="flex-wrap:wrap;margin-top:8px;">
-                <button class="st-btn st-btn--xs" id="cfg-reveal-file-btn" type="button">所在目录</button>
-                <button class="st-btn st-btn--xs" id="cfg-inline-json-btn" type="button">软件内修改</button>
-                <button class="st-btn st-btn--xs cfg-pill-open-btn" id="cfg-open-file-btn" type="button">打开设置文件</button>
+              <div class="row-gap" style="flex-wrap:wrap;">
+                <button class="st-btn st-btn--sm" id="cfg-reveal-file-btn" type="button">所在目录</button>
+                <button class="st-btn st-btn--sm" id="cfg-inline-json-btn" type="button">软件内修改</button>
+                <button class="st-btn st-btn--sm cfg-pill-open-btn" id="cfg-open-file-btn" type="button">打开设置文件</button>
               </div>
             </div>
 
@@ -1819,7 +1828,7 @@
               <div class="setting-row" data-skeywords="语言 简体中文 language">
                 <div class="setting-row__info">
                   <div class="setting-row__title">语言</div>
-                  <div class="setting-row__hint">选择 Personal Harness 使用的界面语言（仅保留简体中文）。</div>
+                  <div class="setting-row__hint">当前仅提供简体中文。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <select class="st-input st-input--ctrl" id="set-language">
@@ -1831,7 +1840,7 @@
               <div class="setting-row" data-skeywords="回答生成期间 发送 排队 等待 实时 插话 enter">
                 <div class="setting-row__info">
                   <div class="setting-row__title">回答生成期间</div>
-                  <div class="setting-row__hint">助手仍在工作时，你在输入框按回车发送消息的行为（排队框内均可随时点击“立即发送”打断并调整方向）。</div>
+                  <div class="setting-row__hint">生成期间按回车发送消息的行为。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <select class="st-input st-input--ctrl" id="set-while-busy">
@@ -1842,13 +1851,15 @@
                 </div>
               </div>
 
-              <div class="setting-row" data-skeywords="提示音 完成 声音 音频 sound">
+              <div class="setting-row" data-skeywords="提示音 完成 声音 音频 审批 提问 sound">
                 <div class="setting-row__info">
-                  <div class="setting-row__title">工作完成时的提示音</div>
-                  <div class="setting-row__hint">回答或耗时较长的任务完成时，播放一段简短的提示音。</div>
+                  <div class="setting-row__title">提示音</div>
+                  <div class="setting-row__hint">区分完成、提权审批与提问提醒。</div>
                 </div>
                 <div class="setting-row__ctrl row-gap">
-                  <button class="st-btn st-btn--sm" id="set-play-sound-btn" type="button">播放提示音</button>
+                  <button class="st-btn st-btn--sm" id="set-play-sound-btn" type="button" title="试听任务完成提示音">完成</button>
+                  <button class="st-btn st-btn--sm" id="set-play-approval-btn" type="button" title="试听提权审批提示音">审批</button>
+                  <button class="st-btn st-btn--sm" id="set-play-question-btn" type="button" title="试听向你提问提示音">提问</button>
                   <label class="st-switch"><input type="checkbox" id="set-done-sound"><span></span></label>
                 </div>
               </div>
@@ -1856,7 +1867,7 @@
               <div class="setting-row" data-skeywords="通知 答复 审批 授权 alert notification">
                 <div class="setting-row__info">
                   <div class="setting-row__title">Personal 需要您答复时通知我</div>
-                  <div class="setting-row__hint">在请求或默认模式下，当助手等待您批准而窗口在后台时，显示桌面通知。</div>
+                  <div class="setting-row__hint">窗口在后台且等待批准时显示桌面通知。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <label class="st-switch"><input type="checkbox" id="set-approval-notify"><span></span></label>
@@ -1866,7 +1877,7 @@
               <div class="setting-row" data-skeywords="托盘 后台 关闭 窗口 tray">
                 <div class="setting-row__info">
                   <div class="setting-row__title">最小化到托盘</div>
-                  <div class="setting-row__hint">关闭窗口后，程序会继续在托盘（时钟旁边）运行。要停止它，请在托盘菜单中选择“退出”。</div>
+                  <div class="setting-row__hint">关闭窗口后继续在托盘运行，需在托盘菜单退出。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <label class="st-switch"><input type="checkbox" id="set-minimize-tray"><span></span></label>
@@ -1876,7 +1887,7 @@
               <div class="setting-row" data-skeywords="开机 自启动 自动运行 autostart startup">
                 <div class="setting-row__info">
                   <div class="setting-row__title">开机时自动运行 Personal</div>
-                  <div class="setting-row__hint">登录 Windows 计算机时自动启动 Personal。</div>
+                  <div class="setting-row__hint">登录 Windows 时自动启动。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <label class="st-switch"><input type="checkbox" id="set-autostart"><span></span></label>
@@ -1886,7 +1897,7 @@
               <div class="setting-row" data-skeywords="自动加载 模型 上次 model">
                 <div class="setting-row__info">
                   <div class="setting-row__title">自动加载上次使用的模型</div>
-                  <div class="setting-row__hint">启动软件时，如果本机引擎未在运行，自动按上次使用的只读配置拉起模型。</div>
+                  <div class="setting-row__hint">启动时自动拉起上次使用的模型配置。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <label class="st-switch"><input type="checkbox" id="set-autoload-model"><span></span></label>
@@ -1896,7 +1907,7 @@
               <div class="setting-row" data-skeywords="标题 自动生成 中文 对话 名称 工作标题 title">
                 <div class="setting-row__info">
                   <div class="setting-row__title">自动生成简短中文会话标题</div>
-                  <div class="setting-row__hint">首轮完成后调用当前模型提炼 4–12 字中文工作标题；双击侧栏或顶部标题可随时手动修改。</div>
+                  <div class="setting-row__hint">首轮后自动生成标题，双击可修改。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <label class="st-switch"><input type="checkbox" id="set-auto-title"><span></span></label>
@@ -1906,7 +1917,7 @@
               <div class="setting-row" data-skeywords="预测 建议 下一句 tab 补全 草稿 suggestion">
                 <div class="setting-row__info">
                   <div class="setting-row__title">下一句预测建议</div>
-                  <div class="setting-row__hint">默认关闭 · 开启后每轮结束会调用当前模型并消耗额外额度，按 Tab 填入草稿。</div>
+                  <div class="setting-row__hint">每轮后生成建议，按 Tab 填入草稿（额外调用模型）。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <label class="st-switch"><input type="checkbox" id="set-next-suggestion"><span></span></label>
@@ -1916,13 +1927,14 @@
               <div class="setting-row" data-skeywords="新对话 默认 权限 思考强度 permission reasoning">
                 <div class="setting-row__info">
                   <div class="setting-row__title">新对话默认模式与思考强度</div>
-                  <div class="setting-row__hint">每次软件启动或开启全新会话时的初始权限等级与推理深度。</div>
+                  <div class="setting-row__hint">新建会话的默认权限与推理深度。</div>
                 </div>
                 <div class="setting-row__ctrl row-gap">
                   <select class="st-input st-input--ctrl" id="set-default-perm" style="min-width:118px;">
                     <option value="ask_all">请求审查</option>
                     <option value="default">默认询问</option>
                     <option value="auto">自动·智能</option>
+                    <option value="guard">护航·仅高危</option>
                     <option value="full">完整·极速</option>
                   </select>
                   <select class="st-input st-input--ctrl" id="set-default-effort" style="min-width:96px;">
@@ -1938,7 +1950,7 @@
               <div class="setting-row" data-skeywords="规则 系统提示词 prompt rules custom">
                 <div class="setting-row__info">
                   <div class="setting-row__title">你的规则（自定义系统指令）</div>
-                  <div class="setting-row__hint">助手在每次对话中都会遵循的全局规则，修改后立即生效且不改动模型 JSON。</div>
+                  <div class="setting-row__hint">全局生效，不改动模型配置。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <button class="st-btn st-btn--sm" id="set-edit-rules-btn" type="button">编辑规则</button>
@@ -1952,7 +1964,7 @@
                 <div class="setting-row" data-skeywords="隐藏失败步骤 噪音 工具错误 hide failed">
                   <div class="setting-row__info">
                     <div class="setting-row__title">隐藏失败步骤</div>
-                    <div class="setting-row__hint">在过程记录中折叠隐去非关键的工具失败步骤（需要您确认的操作仍会展示）。</div>
+                    <div class="setting-row__hint">折叠非关键失败步骤，待确认操作仍显示。</div>
                   </div>
                   <div class="setting-row__ctrl">
                     <label class="st-switch"><input type="checkbox" id="set-hide-failed"><span></span></label>
@@ -1961,7 +1973,7 @@
                 <div class="setting-row" data-skeywords="电价 费用 功耗 monitor kwh">
                   <div class="setting-row__info">
                     <div class="setting-row__title">电价（¥ / kWh）</div>
-                    <div class="setting-row__hint">用于监控看板计算显卡启动以来的预估电费（例如 0.55）。</div>
+                    <div class="setting-row__hint">用于估算监控看板电费。</div>
                   </div>
                   <div class="setting-row__ctrl row-gap">
                     <input class="st-input" id="set-elec-price" type="number" step="0.01" min="0" max="20" style="width:92px;">
@@ -1979,7 +1991,7 @@
               <div class="setting-row setting-row--stack" data-skeywords="外观 主题 浅色 深色 跟随系统 theme dark light">
                 <div class="setting-row__info">
                   <div class="setting-row__title">外观主题</div>
-                  <div class="setting-row__hint">切换浅色、深色或跟随系统主题，顶部原生标题栏同步切换。</div>
+                  <div class="setting-row__hint">浅色、深色或跟随系统。</div>
                 </div>
                 <div class="theme-card-grid" id="set-theme-cards" role="radiogroup" aria-label="外观主题">
                   <button type="button" class="theme-card" data-theme-pick="light">
@@ -2005,7 +2017,7 @@
               <div class="setting-row" data-skeywords="背景 图片 壁纸 background wallpaper image">
                 <div class="setting-row__info">
                   <div class="setting-row__title">背景图片</div>
-                  <div class="setting-row__hint">选择本地图片作为软件背景，支持透明度、模糊和填充模式调节。</div>
+                  <div class="setting-row__hint">设置本地图片背景。</div>
                 </div>
                 <div class="setting-row__ctrl bg-ctrl">
                   <div class="bg-preview" id="bg-preview" hidden>
@@ -2020,7 +2032,7 @@
               <div class="setting-row" data-skeywords="背景 透明度 模糊 填充 opacity blur fit" id="bg-adjust-row" hidden>
                 <div class="setting-row__info">
                   <div class="setting-row__title">背景调节</div>
-                  <div class="setting-row__hint">调整背景图片的显示效果。</div>
+                  <div class="setting-row__hint">透明度、模糊与填充模式。</div>
                 </div>
                 <div class="setting-row__ctrl bg-adjust">
                   <label class="bg-adj-label">
@@ -2048,7 +2060,7 @@
               <div class="setting-row" data-skeywords="字体 侧栏 font">
                 <div class="setting-row__info">
                   <div class="setting-row__title">界面与数字字体</div>
-                  <div class="setting-row__hint">全软件统一使用微软雅黑 / Segoe UI 等系统字体，代码区域使用 Cascadia Code / Consolas。</div>
+                  <div class="setting-row__hint">正文使用系统字体，代码使用等宽字体。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <span class="badge-ro">系统默认字体</span>
@@ -2058,7 +2070,7 @@
               <div class="setting-row" data-skeywords="阅读字号 字体大小 size">
                 <div class="setting-row__info">
                   <div class="setting-row__title">阅读字号</div>
-                  <div class="setting-row__hint">调整对话正文文字大小。</div>
+                  <div class="setting-row__hint">对话正文字号。</div>
                 </div>
                 <div class="setting-row__ctrl row-gap">
                   <input id="set-reading-size" type="range" min="12" max="20" step="1" style="width:120px;">
@@ -2069,7 +2081,7 @@
               <div class="setting-row" data-skeywords="界面缩放 scale zoom">
                 <div class="setting-row__info">
                   <div class="setting-row__title">界面缩放</div>
-                  <div class="setting-row__hint">整体放大或缩小界面控件和文字。</div>
+                  <div class="setting-row__hint">整体界面缩放比例。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <select class="st-input st-input--ctrl" id="set-ui-scale">
@@ -2084,7 +2096,7 @@
               <div class="setting-row" data-skeywords="回复宽度 排版 width">
                 <div class="setting-row__info">
                   <div class="setting-row__title">回复宽度</div>
-                  <div class="setting-row__hint">控制对话气泡和回答流的最大排版宽度。</div>
+                  <div class="setting-row__hint">对话区域最大宽度。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <select class="st-input st-input--ctrl" id="set-reply-width">
@@ -2098,7 +2110,7 @@
               <div class="setting-row" data-skeywords="间距 紧凑 舒适 density">
                 <div class="setting-row__info">
                   <div class="setting-row__title">界面间距</div>
-                  <div class="setting-row__hint">选择舒适或紧凑的消息与列表排布。</div>
+                  <div class="setting-row__hint">消息与列表排布密度。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <select class="st-input st-input--ctrl" id="set-density">
@@ -2111,7 +2123,7 @@
               <div class="setting-row" data-skeywords="专注阅读 隐藏侧栏 focus">
                 <div class="setting-row__info">
                   <div class="setting-row__title">专注阅读</div>
-                  <div class="setting-row__hint">在对话时隐藏左侧边栏，保留纯净阅读视野。</div>
+                  <div class="setting-row__hint">隐藏左侧边栏。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <label class="st-switch"><input type="checkbox" id="set-focus-mode"><span></span></label>
@@ -2121,7 +2133,7 @@
               <div class="setting-row" data-skeywords="界面布局 知识工作 软件工程 layout knowledge engineering">
                 <div class="setting-row__info">
                   <div class="setting-row__title">界面布局</div>
-                  <div class="setting-row__hint">“软件工程”提供终端、更改对比、浏览器调试与 API 网关；“知识工作”精简技术面板，聚焦阅读、调研与写作。</div>
+                  <div class="setting-row__hint">软件工程含终端与调试面板；知识工作聚焦阅读写作。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <select class="st-input st-input--ctrl" id="set-workspace-layout">
@@ -2134,7 +2146,7 @@
               <div class="setting-row" data-skeywords="布局 联动 工具包 自动匹配 sync tools">
                 <div class="setting-row__info">
                   <div class="setting-row__title">切换布局时自动匹配工具包</div>
-                  <div class="setting-row__hint">切换为“知识工作”时自动精简终端与页面检查等开发工具以节省 Prompt 开销；切回“软件工程”恢复全套开发工具。</div>
+                  <div class="setting-row__hint">随布局自动启用或精简开发工具。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <label class="st-switch"><input type="checkbox" id="set-layout-sync-tools"><span></span></label>
@@ -2159,7 +2171,7 @@
               <div class="setting-row" data-skeywords="只读保护 采样参数">
                 <div class="setting-row__info">
                   <div class="setting-row__title">防自动覆写策略</div>
-                  <div class="setting-row__hint">启动和对话全程对本地 JSON 只读，绝不改动 sampling 等原有运行参数；仅当您显式点击保存时写入。</div>
+                  <div class="setting-row__hint">仅在手动保存时写入本地 JSON。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <span class="badge-ro">已开启保护</span>
@@ -2168,7 +2180,7 @@
               <div class="setting-row" data-skeywords="设置文件 json 打开 修改 重启">
                 <div class="setting-row__info">
                   <div class="setting-row__title">设置文件</div>
-                  <div class="setting-row__hint">你在文件中所做的更改将在下次启动模型时生效。</div>
+                  <div class="setting-row__hint">修改将在下次启动模型时生效。</div>
                 </div>
                 <div class="setting-row__ctrl row-gap">
                   <button class="st-btn st-btn--sm" id="set-open-cfg-file-btn" type="button">打开设置文件</button>
@@ -2181,7 +2193,7 @@
               <div class="setting-row" data-skeywords="云端 API 启用 远程 DeepSeek 千问 密钥 cloud">
                 <div class="setting-row__info">
                   <div class="setting-row__title">启用云端 API 模式</div>
-                  <div class="setting-row__hint">开启后对话直连下方云端模型服务（无需启动本地引擎）；关闭则恢复本地模型。</div>
+                  <div class="setting-row__hint">开启后直连云端服务，关闭则用本地模型。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <label class="st-switch"><input type="checkbox" id="set-cloud-enabled"><span></span></label>
@@ -2190,10 +2202,10 @@
               <div class="setting-row" data-skeywords="服务商 配置 多个 profile 添加 删除 切换">
                 <div class="setting-row__info">
                   <div class="setting-row__title">服务商配置</div>
-                  <div class="setting-row__hint">可保存多个云端服务商（DeepSeek、千问、中转站等），各自独立地址与密钥，随时切换。</div>
+                  <div class="setting-row__hint">可保存多个服务商并随时切换。</div>
                 </div>
-                <div class="setting-row__ctrl row-gap">
-                  <select class="st-input st-input--ctrl" id="set-cloud-profile-select" style="width:190px;"></select>
+                <div class="setting-row__ctrl cloud-ctrl">
+                  <select class="st-input st-input--ctrl" id="set-cloud-profile-select"></select>
                   <button class="st-btn st-btn--sm" id="set-cloud-profile-add" type="button">新增</button>
                   <button class="st-btn st-btn--sm" id="set-cloud-profile-del" type="button">删除</button>
                 </div>
@@ -2201,38 +2213,38 @@
               <div class="setting-row" data-skeywords="服务商名称 备注 name">
                 <div class="setting-row__info">
                   <div class="setting-row__title">服务商名称</div>
-                  <div class="setting-row__hint">仅用于界面识别，例如「DeepSeek 官方」「千问百炼」。</div>
+                  <div class="setting-row__hint">用于区分服务商。</div>
                 </div>
-                <div class="setting-row__ctrl" style="flex:0 1 340px;min-width:200px;">
-                  <input class="st-input" id="set-cloud-name" type="text" placeholder="DeepSeek 官方" style="width:100%;">
+                <div class="setting-row__ctrl cloud-ctrl">
+                  <input class="st-input" id="set-cloud-name" type="text" placeholder="DeepSeek 官方">
                 </div>
               </div>
               <div class="setting-row" data-skeywords="API 地址 base url 接口">
                 <div class="setting-row__info">
                   <div class="setting-row__title">API 地址</div>
-                  <div class="setting-row__hint">示例：DeepSeek https://api.deepseek.com/v1 · 千问 https://dashscope.aliyuncs.com/compatible-mode/v1</div>
+                  <div class="setting-row__hint">兼容 OpenAI 的 /v1 接口地址。</div>
                 </div>
-                <div class="setting-row__ctrl" style="flex:0 1 340px;min-width:200px;">
-                  <input class="st-input" id="set-cloud-base-url" type="text" placeholder="https://api.deepseek.com/v1" style="width:100%;">
+                <div class="setting-row__ctrl cloud-ctrl">
+                  <input class="st-input" id="set-cloud-base-url" type="text" placeholder="https://api.deepseek.com/v1">
                 </div>
               </div>
               <div class="setting-row" data-skeywords="API 密钥 key 鉴权">
                 <div class="setting-row__info">
                   <div class="setting-row__title">API 密钥</div>
-                  <div class="setting-row__hint">本机 DPAPI 加密存储；建议在服务商后台设置消费限额。</div>
+                  <div class="setting-row__hint">本机加密存储。</div>
                 </div>
-                <div class="setting-row__ctrl row-gap" style="flex:0 1 340px;min-width:200px;">
-                  <input class="st-input" id="set-cloud-api-key" type="password" placeholder="sk-..." style="flex:1;min-width:0;">
+                <div class="setting-row__ctrl cloud-ctrl">
+                  <input class="st-input" id="set-cloud-api-key" type="password" placeholder="sk-...">
                   <button class="st-btn st-btn--sm" id="set-cloud-key-eye" type="button">显示</button>
                 </div>
               </div>
               <div class="setting-row" data-skeywords="上下文长度 1M 窗口 context tokens">
                 <div class="setting-row__info">
                   <div class="setting-row__title">上下文长度</div>
-                  <div class="setting-row__hint">可自行输入（支持 128K、256K、1M 或具体词元数），范围 1K ～ 1M（1,048,576）；用于上下文预算与自动压缩计算。</div>
+                  <div class="setting-row__hint">范围 1K–1M（如 128K、1M），用于预算与压缩。</div>
                 </div>
-                <div class="setting-row__ctrl row-gap" style="gap:8px;">
-                  <input class="st-input st-input--ctrl" id="set-cloud-context" type="text" inputmode="text" list="set-cloud-context-presets" placeholder="如 128K / 200000" style="width:140px;text-align:right;">
+                <div class="setting-row__ctrl cloud-ctrl">
+                  <input class="st-input" id="set-cloud-context" type="text" inputmode="text" list="set-cloud-context-presets" placeholder="如 128K / 200000">
                   <datalist id="set-cloud-context-presets">
                     <option value="32K"></option>
                     <option value="64K"></option>
@@ -2242,18 +2254,18 @@
                     <option value="512K"></option>
                     <option value="1M"></option>
                   </datalist>
-                  <span id="set-cloud-context-readout" style="font-size:11.5px;color:var(--st-ink-muted);min-width:86px;text-align:right;white-space:nowrap;">131,072 tokens</span>
+                  <span class="cloud-ctx-readout" id="set-cloud-context-readout">131,072 tokens</span>
                 </div>
               </div>
               <div class="setting-row" data-skeywords="模型列表 多选 models 添加 删除">
                 <div class="setting-row__info">
                   <div class="setting-row__title">可用模型</div>
-                  <div class="setting-row__hint">勾选该服务商下保留的模型（可多选）；「测试连接」会自动拉取完整列表。</div>
+                  <div class="setting-row__hint">勾选常用模型，「测试连接」可自动拉取。</div>
                 </div>
-                <div class="setting-row__ctrl" style="flex-direction:column;align-items:flex-end;gap:8px;">
+                <div class="setting-row__ctrl cloud-ctrl cloud-ctrl--stack">
                   <div class="cloud-model-list" id="set-cloud-model-list"></div>
-                  <div class="row-gap">
-                    <input class="st-input" id="set-cloud-model-add" type="text" placeholder="手动填写模型 ID" style="width:220px;">
+                  <div class="row-gap" style="width:100%;">
+                    <input class="st-input" id="set-cloud-model-add" type="text" placeholder="手动填写模型 ID" style="flex:1;min-width:0;">
                     <button class="st-btn st-btn--sm" id="set-cloud-model-add-btn" type="button">添加</button>
                   </div>
                 </div>
@@ -2261,16 +2273,16 @@
               <div class="setting-row" data-skeywords="当前模型 选择 model 切换">
                 <div class="setting-row__info">
                   <div class="setting-row__title">当前使用模型</div>
-                  <div class="setting-row__hint">从上方已勾选的模型中选一个用于对话；切换后立即生效。</div>
+                  <div class="setting-row__hint">切换后立即生效。</div>
                 </div>
-                <div class="setting-row__ctrl">
-                  <select class="st-input st-input--ctrl" id="set-cloud-model" style="width:260px;"></select>
+                <div class="setting-row__ctrl cloud-ctrl">
+                  <select class="st-input st-input--ctrl" id="set-cloud-model"></select>
                 </div>
               </div>
               <div class="setting-row" data-skeywords="测试连接 模型列表 test">
                 <div class="setting-row__info">
                   <div class="setting-row__title">测试连接</div>
-                  <div class="setting-row__hint" id="set-cloud-test-hint">使用当前服务商的地址与密钥请求 /models 接口验证。</div>
+                  <div class="setting-row__hint" id="set-cloud-test-hint">请求 /models 验证连通性。</div>
                 </div>
                 <div class="setting-row__ctrl row-gap">
                   <button class="st-btn st-btn--sm" id="set-cloud-test-btn" type="button">测试连接</button>
@@ -2286,7 +2298,7 @@
               <div class="setting-row" data-skeywords="自动压缩 手动压缩 模式 compact auto">
                 <div class="setting-row__info">
                   <div class="setting-row__title">上下文压缩模式</div>
-                  <div class="setting-row__hint">自动模式会在每轮请求模型前检查预算，达到阈值后自动压缩较早历史并保留最近对话。</div>
+                  <div class="setting-row__hint">达阈值后自动压缩较早对话。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <select class="st-input st-input--ctrl" id="set-auto-compact-mode">
@@ -2316,7 +2328,7 @@
               <div class="setting-row" data-skeywords="最大轮数 工具调用 循环 上限 rounds">
                 <div class="setting-row__info">
                   <div class="setting-row__title">单次任务最大执行轮数</div>
-                  <div class="setting-row__hint">限制 Agent 连续调用工具的轮数（默认 25 轮，上限 100 轮），同时自动启用单次调用总量保护。</div>
+                  <div class="setting-row__hint">默认 25 轮，上限 100 轮。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <select class="st-input st-input--ctrl" id="set-max-tool-rounds">
@@ -2332,7 +2344,7 @@
               <div class="setting-row" data-skeywords="KV 弹性 显存 模型内存">
                 <div class="setting-row__info">
                   <div class="setting-row__title">KV 缓存与显存参数</div>
-                  <div class="setting-row__hint">当前配置文件的 --kv、--kv-grow 与 --expert-cache 可在“本地模型与配置”页显式查看与保存。</div>
+                  <div class="setting-row__hint">可在“本地模型与配置”页查看和修改。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <button class="st-btn st-btn--sm" id="set-ctx-goto-models-btn" type="button">查看 KV 与内存</button>
@@ -2370,7 +2382,7 @@
               <div class="setting-row" data-skeywords="关于 版本 监控 日志">
                 <div class="setting-row__info">
                   <div class="setting-row__title" id="about-version-title">Personal Harness</div>
-                  <div class="setting-row__hint">轻量独立桌面端 · 只读加载本地模型引擎配置、全本地持久化对话与插件扩展。</div>
+                  <div class="setting-row__hint">独立桌面端 · 本地模型与插件扩展。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <button class="st-btn st-btn--sm" id="set-goto-monitor-btn" type="button">打开监控与日志</button>
@@ -2379,7 +2391,7 @@
               <div class="setting-row" data-skeywords="隐私 数据 本地">
                 <div class="setting-row__info">
                   <div class="setting-row__title">隐私与数据说明</div>
-                  <div class="setting-row__hint">对话记录保存在本地应用存储，工具操作严格受所选权限模式（请求 / 默认 / 自动 / 极速）约束。</div>
+                  <div class="setting-row__hint">对话仅存本机，工具受所选权限模式约束（请求 / 默认 / 自动 / 护航 / 极速）。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <span class="badge-ro">纯本地运行</span>
@@ -2392,7 +2404,7 @@
               <div class="setting-row" data-skeywords="更新 版本 升级 检查 update release github">
                 <div class="setting-row__info">
                   <div class="setting-row__title">检查与安装更新</div>
-                  <div class="setting-row__hint" id="update-status-hint">点击右侧按钮检查 GitHub Releases 是否有新版本。</div>
+                  <div class="setting-row__hint" id="update-status-hint">检查是否有新版本。</div>
                 </div>
                 <div class="setting-row__ctrl row-gap">
                   <button class="st-btn st-btn--sm" id="update-skip-btn" type="button" hidden>忽略此版本</button>
@@ -2408,7 +2420,7 @@
               <div class="setting-row" data-skeywords="自动 检查 更新 启动 auto update">
                 <div class="setting-row__info">
                   <div class="setting-row__title">启动时自动检查更新</div>
-                  <div class="setting-row__hint">每次打开软件时向 GitHub Releases 发起一次只读检查，不上报任何对话或配置数据。</div>
+                  <div class="setting-row__hint">启动时仅检查版本，不上报用户数据。</div>
                 </div>
                 <div class="setting-row__ctrl">
                   <label class="st-switch">
@@ -2420,7 +2432,7 @@
               <div class="setting-row" data-skeywords="更新源 镜像 自定义 endpoint url">
                 <div class="setting-row__info">
                   <div class="setting-row__title">自定义更新源（可选）</div>
-                  <div class="setting-row__hint">留空默认使用 GitHub Releases（<code>latest.json</code>）；如需加速可填写 <code>https://</code> 镜像地址。</div>
+                  <div class="setting-row__hint">留空使用 GitHub Releases，可填镜像地址。</div>
                 </div>
                 <div class="setting-row__ctrl" style="min-width:240px;">
                   <input class="st-input" id="set-update-url" type="url" placeholder="https://.../latest.json" style="width:100%;">

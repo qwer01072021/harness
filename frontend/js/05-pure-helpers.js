@@ -196,3 +196,22 @@ export function formatConversationJson(conv) {
     entries: conv?.entries || [],
   }, null, 2);
 }
+
+/**
+ * Build the turn list sent to `sync_conversation` when opening or switching
+ * conversations, preserving saved assistant thinking as `reasoning_content`.
+ */
+export function buildSyncTurns(entries) {
+  return (entries || [])
+    .filter((e) => e && (e.role === "user" || e.role === "compact" || (e.role === "assistant" && e.text)))
+    .map((e) => {
+      if (e.role === "compact") {
+        return { role: "user", content: `<compacted-summary>\n${e.summary || ""}\n</compacted-summary>` };
+      }
+      const turn = { role: e.role, content: e.text || "" };
+      if (e.role === "assistant" && typeof e.thinking === "string" && e.thinking.trim()) {
+        turn.reasoning_content = e.thinking;
+      }
+      return turn;
+    });
+}

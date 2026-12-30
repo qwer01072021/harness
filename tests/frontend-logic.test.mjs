@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildSyncTurns,
   buildTurnBars,
   computeEffectiveCap,
   fmtHitRate,
@@ -98,4 +99,21 @@ test("conversation export formatters escape HTML and preserve content", () => {
   const json = JSON.parse(formatConversationJson(conv));
   assert.equal(json.entries.length, 3);
   assert.equal(json.workdir, "E:\\demo");
+});
+
+test("buildSyncTurns preserves assistant thinking as reasoning_content", () => {
+  const entries = [
+    { role: "user", text: "2+3?" },
+    { role: "assistant", text: "5", thinking: "MARK-REOPEN-001" },
+    { role: "assistant", text: "无分析", thinking: "   " },
+    { role: "compact", summary: "旧摘要" },
+    { role: "assistant", text: "", thinking: "orphan" },
+  ];
+  const turns = buildSyncTurns(entries);
+  assert.deepEqual(turns, [
+    { role: "user", content: "2+3?" },
+    { role: "assistant", content: "5", reasoning_content: "MARK-REOPEN-001" },
+    { role: "assistant", content: "无分析" },
+    { role: "user", content: "<compacted-summary>\n旧摘要\n</compacted-summary>" },
+  ]);
 });

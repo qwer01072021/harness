@@ -39,7 +39,7 @@
   export const STORAGE_CONVS = "personal.harness.conversations.v1";
   export const STORAGE_DAILY = "personal.harness.daily_tokens.v1";
   export const EFFORT_LABELS = { xhigh: "深度", high: "高", medium: "中", low: "低", off: "关闭" };
-  export const PERM_LABELS = { ask_all: "请求", default: "默认", auto: "自动", full: "极速" };
+  export const PERM_LABELS = { ask_all: "请求", default: "默认", auto: "自动", guard: "护航", full: "极速" };
 
   export const appState = {
     configs: [],
@@ -91,7 +91,7 @@
       auto_start: false,
       auto_load_model: false,
       auto_chat_title: true,
-      next_turn_suggestion: false,
+      next_turn_suggestion: true,
       hide_failed_tools: false,
       number_quotes: false,
       font_mode: "roman_cn",
@@ -202,26 +202,41 @@
     return String(p || "").replace(/^\\\\\?\\UNC\\/, "\\\\").replace(/^\\\\\?\\/, "");
   }
 
-  export function playDoneChime() {
+  function playToneSequence(notes, wave = "sine", peak = 0.11) {
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
       const ctx = new AC();
       const now = ctx.currentTime;
-      [[587.33, 0, 0.14], [880, 0.11, 0.22]].forEach(([freq, delay, dur]) => {
+      notes.forEach(([freq, delay, dur]) => {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
-        osc.type = "sine";
+        osc.type = wave;
         osc.frequency.setValueAtTime(freq, now + delay);
         gain.gain.setValueAtTime(0.0001, now + delay);
-        gain.gain.exponentialRampToValueAtTime(0.11, now + delay + 0.02);
+        gain.gain.exponentialRampToValueAtTime(peak, now + delay + 0.018);
         gain.gain.exponentialRampToValueAtTime(0.0001, now + delay + dur);
         osc.connect(gain);
         gain.connect(ctx.destination);
         osc.start(now + delay);
-        osc.stop(now + delay + dur + 0.02);
+        osc.stop(now + delay + dur + 0.025);
       });
     } catch (e) {}
+  }
+
+  export function playDoneChime() {
+    // Warm ascending triad (C5 -> E5 -> G5)
+    playToneSequence([[523.25, 0, 0.13], [659.25, 0.1, 0.13], [783.99, 0.2, 0.24]], "sine", 0.11);
+  }
+
+  export function playApprovalChime() {
+    // Alert double-ping for tool permission elevation (F5 -> Bb5 -> Bb5)
+    playToneSequence([[698.46, 0, 0.09], [932.33, 0.13, 0.15], [932.33, 0.33, 0.16]], "triangle", 0.085);
+  }
+
+  export function playQuestionChime() {
+    // Gentle rising inquisitive chime for user decisions (A4 -> D5 -> E5)
+    playToneSequence([[440, 0, 0.11], [587.33, 0.13, 0.11], [659.25, 0.26, 0.2]], "sine", 0.1);
   }
 
   export function notifyBackground(title, body) {

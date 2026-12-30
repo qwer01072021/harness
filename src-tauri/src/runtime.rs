@@ -3,9 +3,35 @@ use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
+
+static SHARED_HTTP_CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+
+/// Shared pooled HTTP client with TCP keep-alive for engine polling, chat, and summaries.
+/// Callers pass per-request `.timeout(...)` on the returned client's request builder.
+pub fn shared_http_client() -> Result<&'static reqwest::Client, String> {
+    let res = SHARED_HTTP_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .pool_idle_timeout(Duration::from_secs(90))
+            .pool_max_idle_per_host(8)
+            .tcp_keepalive(Duration::from_secs(30))
+            .build()
+            .map_err(|e| format!("HTTP client error: {e}"))
+    });
+    match res {
+        Ok(c) => Ok(c),
+        Err(e) => Err(e.clone()),
+    }
+}
+
+fn is_local_port_open(port: u16) -> bool {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    TcpStream::connect_timeout(&addr, Duration::from_millis(250)).is_ok()
+}
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -13,9 +39,9 @@ use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
-pub const DEFAULT_PYTHON: &str = r"E:\strata-1\control\python\python.exe";
-pub const DEFAULT_SERVER_PY: &str = r"E:\strata-1\control\serve\server.py";
-pub const DEFAULT_CONTROL_DIR: &str = r"E:\strata-1\control";
+pub const DEFAULT_PYTHON: &str = r"E:\personal-engine\control\python\python.exe";
+pub const DEFAULT_SERVER_PY: &str = r"E:\personal-engine\control\serve\server.py";
+pub const DEFAULT_CONTROL_DIR: &str = r"E:\personal-engine\control";
 
 pub const DEFAULT_POLY_PYTHON: &str = r"E:\polystrata\kvmem-v0.20.poly2-windows-x64-nvidia-gtx10-16-rtx20-30-40-p100-v100-polystrata\kvmem-v0.20.poly2\runtime\python\python.exe";
 pub const DEFAULT_POLY_SERVER_PY: &str = r"E:\polystrata\kvmem-v0.20.poly2-windows-x64-nvidia-gtx10-16-rtx20-30-40-p100-v100-polystrata\kvmem-v0.20.poly2\backends\polystrata\serve\server.py";
@@ -153,7 +179,12 @@ impl EngineManager {
     /// Launch `serve/server.py` directly using the selected JSON (read-only).
     pub fn start_server(&mut self, config_path: &Path, port: u16) -> Result<u32, String> {
         if self.managed_pid().is_some() {
-            return Err("Managed Strata process is already running; stop it first.".into());
+            return Err("已有受管的模型引擎正在运行，请先停止后再启动。".into());
+        }
+        if is_local_port_open(port) {
+            return Err(format!(
+                "端口 {port} 已被占用（可能已有模型服务或其他程序在运行），请先停止旧服务或更换端口。"
+            ));
         }
         if !config_path.exists() {
             return Err(format!("Config JSON not found: {}", config_path.display()));
@@ -167,7 +198,13 @@ impl EngineManager {
             return Err(format!("{kind} server.py not found: {}", server_py.display()));
         }
 
-        let log_file = config_path.with_file_name("strata-desktop-lite-server.log");
+        let log_file = config_path.with_file_name("personal-engine-server.log");
+        if let Ok(meta) = std::fs::metadata(&log_file) {
+            if meta.len() > 0 {
+                let prev_log = config_path.with_file_name("personal-engine-server.prev.log");
+                let _ = std::fs::rename(&log_file, &prev_log);
+            }
+        }
         let stdout_file = File::create(&log_file)
             .map_err(|e| format!("Failed to create server log {}: {e}", log_file.display()))?;
         let stderr_file = stdout_file
@@ -201,9 +238,29 @@ impl EngineManager {
 
     pub fn stop_server(&mut self) -> bool {
         if let Some(mut child) = self.child.take() {
-            crate::tools::kill_pid_tree(child.id());
-            let _ = child.kill();
-            let _ = child.wait();
+            let pid = child.id();
+            // Try gentle termination first before forcing the entire process tree down.
+            #[cfg(windows)]
+            {
+                let mut soft = Command::new("taskkill");
+                soft.args(["/PID", &pid.to_string()]);
+                soft.creation_flags(CREATE_NO_WINDOW);
+                let _ = soft.stdout(Stdio::null()).stderr(Stdio::null()).status();
+            }
+            let deadline = Instant::now() + Duration::from_millis(1500);
+            let mut exited = false;
+            while Instant::now() < deadline {
+                if let Ok(Some(_)) = child.try_wait() {
+                    exited = true;
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            if !exited {
+                crate::tools::kill_pid_tree(pid);
+                let _ = child.kill();
+                let _ = child.wait();
+            }
             return true;
         }
         false
@@ -211,11 +268,13 @@ impl EngineManager {
 }
 
 pub async fn fetch_json(url: &str) -> Option<Value> {
-    let client = reqwest::Client::builder()
+    let client = shared_http_client().ok()?;
+    let resp = client
+        .get(url)
         .timeout(Duration::from_secs(2))
-        .build()
+        .send()
+        .await
         .ok()?;
-    let resp = client.get(url).send().await.ok()?;
     if !resp.status().is_success() {
         return None;
     }
