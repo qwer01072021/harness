@@ -17,16 +17,16 @@ use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
-/// Prefer PowerShell 7 (pwsh) when installed; fall back to Windows PowerShell 5.1.
+/// Prefer PowerShell 7 (pwsh) when installed (MSI install first, then Store alias); fall back to Windows PowerShell 5.1.
 #[cfg(windows)]
 fn preferred_shell() -> String {
     let mut candidates: Vec<String> = Vec::new();
-    if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        candidates.push(format!("{local}\\Microsoft\\WindowsApps\\pwsh.exe"));
-    }
     candidates.push(r"C:\Program Files\PowerShell\7\pwsh.exe".into());
     if let Ok(pf) = std::env::var("ProgramFiles") {
         candidates.push(format!("{pf}\\PowerShell\\7\\pwsh.exe"));
+    }
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        candidates.push(format!("{local}\\Microsoft\\WindowsApps\\pwsh.exe"));
     }
     for p in candidates {
         if std::path::Path::new(&p).exists() {
@@ -34,6 +34,70 @@ fn preferred_shell() -> String {
         }
     }
     "powershell.exe".into()
+}
+
+/// Locate Git Bash on Windows when explicitly requested (`shell: "bash"`).
+#[cfg(windows)]
+fn preferred_bash() -> Option<String> {
+    let mut candidates: Vec<String> = Vec::new();
+    candidates.push(r"C:\Program Files\Git\bin\bash.exe".into());
+    if let Ok(pf) = std::env::var("ProgramFiles") {
+        candidates.push(format!("{pf}\\Git\\bin\\bash.exe"));
+    }
+    if let Ok(pf86) = std::env::var("ProgramFiles(x86)") {
+        candidates.push(format!("{pf86}\\Git\\bin\\bash.exe"));
+    }
+    candidates.push(r"E:\Git\bin\bash.exe".into());
+    for p in candidates {
+        if std::path::Path::new(&p).exists() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Build a shell Command honoring an optional `shell` selector ("pwsh" | "bash") with UTF-8 configured automatically.
+fn build_shell_command(command: &str, shell_pref: Option<&str>) -> Result<(Command, String), String> {
+    let pref = shell_pref.unwrap_or("pwsh").trim().to_ascii_lowercase();
+    let want_bash = matches!(pref.as_str(), "bash" | "git-bash" | "sh");
+
+    #[cfg(windows)]
+    {
+        if want_bash {
+            let bash_bin = preferred_bash().ok_or_else(|| {
+                "Git Bash (bash.exe) not found. Omit shell or pass shell=\"pwsh\" instead.".to_string()
+            })?;
+            let mut c = Command::new(&bash_bin);
+            c.args(["-c", command]).env("LANG", "C.UTF-8");
+            c.creation_flags(CREATE_NO_WINDOW);
+            return Ok((c, "bash.exe".to_string()));
+        }
+        let shell_bin = preferred_shell();
+        let label = std::path::Path::new(&shell_bin)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("pwsh.exe")
+            .to_string();
+        let wrapped = format!(
+            "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); $OutputEncoding=[System.Text.UTF8Encoding]::new($false); {command}"
+        );
+        let mut c = Command::new(&shell_bin);
+        c.args(["-NoProfile", "-Command", &wrapped]);
+        c.creation_flags(CREATE_NO_WINDOW);
+        Ok((c, label))
+    }
+
+    #[cfg(not(windows))]
+    {
+        if !want_bash && pref == "pwsh" {
+            let mut c = Command::new("pwsh");
+            c.args(["-NoProfile", "-Command", command]);
+            return Ok((c, "pwsh".to_string()));
+        }
+        let mut c = Command::new("sh");
+        c.args(["-c", command]);
+        Ok((c, "sh".to_string()))
+    }
 }
 
 /// Kill a process and all its Windows descendants so CWD/file locks on the workspace are released immediately.
@@ -690,11 +754,12 @@ pub fn shell_tool_schemas() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "run_command",
-                "description": "Run a PowerShell command in the workspace (or optional cwd). Pass background=true for local servers or long jobs.",
+                "description": "Run a shell command in the workspace (or optional cwd). Uses PowerShell 7 (pwsh) by default with UTF-8 already configured; pass shell='bash' for Git Bash (grep/sed/awk/find). Pass background=true for local servers or long jobs.",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "command": { "type": "string", "description": "PowerShell command to execute." },
+                        "command": { "type": "string", "description": "Command to execute (no need to prepend UTF-8 encoding boilerplate)." },
+                        "shell": { "type": "string", "enum": ["pwsh", "bash"], "description": "Shell to use: 'pwsh' (default, PowerShell 7) or 'bash' (Git Bash)." },
                         "cwd": { "type": "string", "description": "Optional working directory relative to workspace." },
                         "timeout_sec": { "type": "integer", "description": "Timeout seconds (default 60)." },
                         "background": { "type": "boolean", "description": "Start as tracked background job with captured logs." }
@@ -745,6 +810,7 @@ pub fn shell_tool_schemas() -> Vec<Value> {
                                 "properties": {
                                     "name": { "type": "string" },
                                     "command": { "type": "string" },
+                                    "shell": { "type": "string", "enum": ["pwsh", "bash"] },
                                     "cwd": { "type": "string" },
                                     "timeout_sec": { "type": "integer" }
                                 },
@@ -1309,28 +1375,14 @@ pub async fn execute_builtin_tool_with_cancel(
                 } else {
                     workdir.to_path_buf()
                 };
+                let shell_pref = item.get("shell").and_then(|v| v.as_str()).map(|s| s.to_string());
                 let cmd_owned = command.to_string();
                 let cancel_clone = cancel.clone();
                 tasks.push(tokio::task::spawn_blocking(move || {
                     let t0 = Instant::now();
-                    let mut cmd = if cfg!(windows) {
-                        let shell_bin = preferred_shell();
-                        let is_ps = shell_bin.eq_ignore_ascii_case("powershell.exe")
-                            || shell_bin.to_ascii_lowercase().contains("pwsh");
-                        let wrapped = if is_ps {
-                            format!("[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); $OutputEncoding=[System.Text.UTF8Encoding]::new($false); {cmd_owned}")
-                        } else {
-                            cmd_owned.clone()
-                        };
-                        let mut c = Command::new(shell_bin);
-                        c.args(["-NoProfile", "-Command", &wrapped]);
-                        #[cfg(windows)]
-                        c.creation_flags(CREATE_NO_WINDOW);
-                        c
-                    } else {
-                        let mut c = Command::new("sh");
-                        c.args(["-c", &cmd_owned]);
-                        c
+                    let (mut cmd, _shell_label) = match build_shell_command(&cmd_owned, shell_pref.as_deref()) {
+                        Ok(pair) => pair,
+                        Err(e) => return json!({ "name": name, "ok": false, "error": e }),
                     };
                     cmd.current_dir(&run_cwd).stdout(Stdio::piped()).stderr(Stdio::piped());
                     let child = match cmd.spawn() {
@@ -1772,26 +1824,10 @@ pub async fn execute_builtin_tool_with_cancel(
             } else {
                 None
             };
-            let mut cmd = if cfg!(windows) {
-                let shell_bin = preferred_shell();
-                let is_ps = shell_bin.eq_ignore_ascii_case("powershell.exe")
-                    || shell_bin.to_ascii_lowercase().contains("pwsh");
-                let wrapped = if is_ps {
-                    format!(
-                        "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); $OutputEncoding=[System.Text.UTF8Encoding]::new($false); {command}"
-                    )
-                } else {
-                    command.to_string()
-                };
-                let mut c = Command::new(shell_bin);
-                c.args(["-NoProfile", "-Command", &wrapped]);
-                #[cfg(windows)]
-                c.creation_flags(CREATE_NO_WINDOW);
-                c
-            } else {
-                let mut c = Command::new("sh");
-                c.args(["-c", command]);
-                c
+            let shell_pref = args.get("shell").and_then(|v| v.as_str());
+            let (mut cmd, shell_label) = match build_shell_command(command, shell_pref) {
+                Ok(pair) => pair,
+                Err(e) => return json!({ "ok": false, "error": e }),
             };
             cmd.current_dir(&run_cwd);
 
@@ -1815,7 +1851,7 @@ pub async fn execute_builtin_tool_with_cancel(
                         let alive = exit_code.is_none();
                         let pid = child.id();
                         if alive {
-                            crate::proc_registry::register(pid, "powershell.exe", "bg_job");
+                            crate::proc_registry::register(pid, &shell_label, "bg_job");
                         }
                         let out_tail = decode_text_bytes(&stdout_buf.lock().map(|g| g.clone()).unwrap_or_default()).0;
                         let err_tail = decode_text_bytes(&stderr_buf.lock().map(|g| g.clone()).unwrap_or_default()).0;
