@@ -1060,14 +1060,9 @@ async fn stream_one_completion(
         } else {
             json!({ "enable_thinking": false })
         },
-        // Explicit sampling parameters so the local server uses non-greedy coding/reasoning defaults.
-        "temperature": if thinking_on { 0.75 } else { 0.7 },
-        "top_p": if thinking_on { 0.95 } else { 0.8 },
-        "top_k": 20,
     });
-    if !thinking_on {
-        body["presence_penalty"] = json!(1.5);
-    }
+    // Do not override sampling here: let the local server apply the model config's
+    // `sampling` defaults (e.g. temperature/top_k/top_p/presence_penalty).
     let low_model = model.to_ascii_lowercase();
     if !tools.is_empty()
         && step == 1
