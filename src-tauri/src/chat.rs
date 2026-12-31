@@ -2818,6 +2818,172 @@ pub async fn quick_complete_text(
     Ok(text)
 }
 
+const DISTILLED_REASONING_PREFIX: &str = "[阶段思考精简]";
+const MIN_PHASE_REASONING_CHARS: usize = 4_000;
+
+/// Collect undistilled `reasoning_content` entries: `(msg_index, char_count, text)`.
+fn collect_undistilled_reasoning(messages: &[Value]) -> Vec<(usize, usize, String)> {
+    let mut items = Vec::new();
+    for (idx, msg) in messages.iter().enumerate() {
+        if msg.get("role").and_then(|v| v.as_str()) != Some("assistant") {
+            continue;
+        }
+        let Some(rc) = msg.get("reasoning_content").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let trimmed = rc.trim();
+        if trimmed.is_empty() || trimmed.starts_with(DISTILLED_REASONING_PREFIX) {
+            continue;
+        }
+        items.push((idx, trimmed.chars().count(), trimmed.to_string()));
+    }
+    items
+}
+
+/// Replace all undistilled `reasoning_content` blocks in completed phase history with a single
+/// compact summary placed on the latest one, leaving `content`, `tool_calls`, and `tool` messages intact.
+fn apply_phase_reasoning_distillation(messages: &mut [Value], summary: &str) -> (usize, usize, usize) {
+    let items = collect_undistilled_reasoning(messages);
+    if items.is_empty() {
+        return (0, 0, 0);
+    }
+    let before_chars: usize = items.iter().map(|(_, len, _)| *len).sum();
+    let keep_idx = items.last().map(|(i, _, _)| *i).unwrap();
+    let distilled = format!("{DISTILLED_REASONING_PREFIX}\n{}", summary.trim());
+    let after_chars = distilled.chars().count();
+    let mut cleared = 0usize;
+    for (idx, _, _) in &items {
+        if let Some(obj) = messages[*idx].as_object_mut() {
+            if *idx == keep_idx {
+                obj.insert("reasoning_content".into(), json!(distilled.clone()));
+            } else {
+                obj.remove("reasoning_content");
+                cleared += 1;
+            }
+        }
+    }
+    (cleared + 1, before_chars, after_chars)
+}
+
+async fn step_reached_phase_threshold(state: &SharedState, snapshot_len: usize) -> bool {
+    let sess = state.session.lock().await;
+    if snapshot_len >= sess.messages.len() {
+        return false;
+    }
+    let assistant_msgs = sess.messages[snapshot_len..]
+        .iter()
+        .filter(|m| m.get("role").and_then(|v| v.as_str()) == Some("assistant"))
+        .count();
+    assistant_msgs >= 5
+}
+
+async fn maybe_distill_phase_reasoning(
+    app: &AppHandle,
+    state: &SharedState,
+    base_url: &str,
+    model: &str,
+    phase_completed: bool,
+) {
+    if !phase_completed {
+        return;
+    }
+    let (cloud_mode, cloud_auth, items) = {
+        let rt = state.runtime.lock().await;
+        let cm = rt.cloud_active();
+        let auth = rt.cloud_auth_header();
+        drop(rt);
+        let sess = state.session.lock().await;
+        let items = collect_undistilled_reasoning(&sess.messages);
+        (cm, auth, items)
+    };
+    let total_chars: usize = items.iter().map(|(_, len, _)| *len).sum();
+    if items.len() < 2 || total_chars < MIN_PHASE_REASONING_CHARS {
+        return;
+    }
+    let mut transcript = String::new();
+    const MAX_DISTILL_INPUT_CHARS: usize = 32_000;
+    for (n, (_, _, text)) in items.iter().enumerate() {
+        let block = format!("[步骤 {}]\n{}\n\n", n + 1, text);
+        if transcript.chars().count() + block.chars().count() > MAX_DISTILL_INPUT_CHARS {
+            transcript.push_str("...（中间较早思考已省略）...\n");
+            break;
+        }
+        transcript.push_str(&block);
+    }
+    let Ok(client) = crate::runtime::shared_http_client() else {
+        return;
+    };
+    let url = crate::runtime::api_url(base_url, "/v1/chat/completions");
+    let mut body = json!({
+        "model": model,
+        "stream": false,
+        "temperature": 0.2,
+        "max_tokens": 450,
+        "messages": [
+            {
+                "role": "system",
+                "content": "你是阶段思考蒸馏助手。请把本阶段多步思考过程精简为 4-6 行简体中文要点，只保留：1) 已确认的核心结论与最终方案；2) 涉及的关键文件路径、报错原文或版本号（原样保留）；3) 踩过的坑与已排除的失败方案（防止下一阶段重蹈覆辙）。严禁编造或把猜测写成事实；丢弃反复纠结和无关过程。"
+            },
+            {
+                "role": "user",
+                "content": format!("请蒸馏以下本阶段的 {} 段思考记录：\n\n{}", items.len(), transcript)
+            }
+        ]
+    });
+    if !cloud_mode {
+        body["reasoning_effort"] = json!("off");
+    }
+    let mut req = client.post(&url).timeout(Duration::from_secs(25)).json(&body);
+    if let Some(h) = cloud_auth {
+        req = req.header("Authorization", h);
+    }
+    let Ok(resp) = req.send().await else {
+        return;
+    };
+    if !resp.status().is_success() {
+        return;
+    }
+    let Ok(parsed) = resp.json::<Value>().await else {
+        return;
+    };
+    let summary = parsed
+        .pointer("/choices/0/message/content")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if summary.is_empty() {
+        return;
+    }
+    let distilled_chars = DISTILLED_REASONING_PREFIX.chars().count() + 1 + summary.chars().count();
+    if distilled_chars >= total_chars {
+        return;
+    }
+    let (touched, before_chars, after_chars) = {
+        let mut sess = state.session.lock().await;
+        apply_phase_reasoning_distillation(&mut sess.messages, &summary)
+    };
+    if touched > 0 {
+        crate::context::log_event(
+            "distill_reasoning",
+            json!({
+                "messages_touched": touched,
+                "before_chars": before_chars,
+                "after_chars": after_chars,
+            }),
+        );
+        let _ = app.emit(
+            "chat:reasoning_distilled",
+            json!({
+                "messages_touched": touched,
+                "before_chars": before_chars,
+                "after_chars": after_chars,
+                "summary": summary,
+            }),
+        );
+    }
+}
+
 fn build_assistant_message(collected: &StreamCollected) -> Value {
     let mut assistant_msg = json!({
         "role": "assistant",
@@ -3862,6 +4028,18 @@ pub async fn run_chat_turn(
     }
     .await;
 
+    let phase_completed = result.is_ok()
+        && !cancel.is_cancelled()
+        && !state.cancel_flag.load(Ordering::Relaxed)
+        && ((!active_todos.is_empty()
+            && active_todos
+                .iter()
+                .all(|s| s.get("status").and_then(|v| v.as_str()) == Some("done")))
+            || step_reached_phase_threshold(state, snapshot_len).await);
+    if phase_completed {
+        maybe_distill_phase_reasoning(&app, state, &base_url, &model, true).await;
+    }
+
     let undelivered: Vec<Value> = {
         let mut sess = state.session.lock().await;
         sess.busy = false;
@@ -4079,6 +4257,32 @@ mod narration_tests {
         tracker.record("write_file", wfp, &json!({"ok": true}));
         assert!(tracker.check_repeat(&fp1).is_none());
         assert_eq!(tracker.consecutive_no_progress, 0);
+    }
+
+    #[test]
+    fn phase_reasoning_distillation_keeps_facts_and_condenses_only_raw_reasoning() {
+        let mut msgs = vec![
+            json!({"role": "user", "content": "task 1"}),
+            json!({"role": "assistant", "content": "prev", "reasoning_content": "[阶段思考精简]\n旧结论"}),
+            json!({"role": "user", "content": "task 2"}),
+            json!({"role": "assistant", "content": null, "reasoning_content": "tried A failed because path", "tool_calls": [{"id": "c1"}]}),
+            json!({"role": "tool", "tool_call_id": "c1", "content": "ok-output"}),
+            json!({"role": "assistant", "content": "final answer", "reasoning_content": "switched to B and verified"}),
+        ];
+        let (touched, before_chars, after_chars) =
+            apply_phase_reasoning_distillation(&mut msgs, "结论：改用 B\n踩坑：A 因路径错误失败");
+        assert_eq!(touched, 2);
+        assert!(before_chars > 20);
+        assert!(after_chars > 10);
+        assert_eq!(msgs[1]["reasoning_content"], "[阶段思考精简]\n旧结论");
+        assert!(msgs[3].get("reasoning_content").is_none());
+        assert_eq!(msgs[3]["tool_calls"][0]["id"], "c1");
+        assert_eq!(msgs[4]["content"], "ok-output");
+        assert_eq!(msgs[5]["content"], "final answer");
+        assert!(msgs[5]["reasoning_content"]
+            .as_str()
+            .unwrap()
+            .starts_with("[阶段思考精简]"));
     }
 
     #[test]
