@@ -4,6 +4,7 @@ import { activeConv, exportConversation, makeConv, renderConversations, switchCo
 import { openContextTab } from "./95-context.js";
 import { applyThemeChoice } from "./00-core.js";
 import { openRightDock, refreshDockChanges } from "./20-preview-dock.js";
+import { getPetPaletteActions } from "./97-local-pet.js";
 
 let paletteOpen = false;
 let paletteIdx = 0;
@@ -49,7 +50,7 @@ function buildPaletteItems(query) {
     run: () => switchConversation(c.id),
   }));
 
-  const all = [...actions, ...convs];
+  const all = [...actions, ...getPetPaletteActions(), ...convs];
   if (!q) return all;
   return all.filter((it) => `${it.title} ${it.group} ${it.hint}`.toLowerCase().includes(q));
 }

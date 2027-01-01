@@ -2962,3 +2962,111 @@ body.has-bg .srv-filter-pills .is-active {
 
 /* Custom background transparency compatibility for fused sidebar top */
 body.has-bg .sb-top { background: transparent; }
+
+/* Optional local companion overlay (hidden unless user installs %APPDATA%/PersonalHarness/local-pet/) */
+.local-pet-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  pointer-events: none;
+}
+.local-pet-card {
+  position: fixed;
+  right: 14px;
+  bottom: 76px;
+  width: 280px;
+  pointer-events: auto;
+  user-select: none;
+  cursor: grab;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  touch-action: none;
+}
+.local-pet-card.is-dragging { cursor: grabbing; }
+.local-pet-video {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: transparent;
+  pointer-events: none;
+}
+.local-pet-bubble {
+  position: absolute;
+  bottom: calc(100% - 18px);
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 220px;
+  padding: 6px 11px;
+  border-radius: 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--st-ink, #1f2430);
+  background: var(--st-surface, rgba(255, 255, 255, 0.94));
+  border: 1px solid var(--st-line-soft, rgba(0, 0, 0, 0.12));
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+  white-space: normal;
+  text-align: center;
+  pointer-events: none;
+  z-index: 2;
+}
+.local-pet-toolbar {
+  position: absolute;
+  top: 2px;
+  right: 10px;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+  z-index: 3;
+}
+.local-pet-card:hover .local-pet-toolbar,
+.local-pet-toolbar:focus-within {
+  opacity: 1;
+}
+.local-pet-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid var(--st-line-soft, rgba(0, 0, 0, 0.16));
+  background: var(--st-surface, rgba(255, 255, 255, 0.9));
+  color: var(--st-ink-soft, #333);
+  font-size: 12px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+.local-pet-btn:hover {
+  background: var(--st-hover, rgba(0, 0, 0, 0.08));
+  color: var(--st-ink, #111);
+}
+.local-pet-menu {
+  position: fixed;
+  z-index: 90;
+  min-width: 132px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--st-surface, #fff);
+  border: 1px solid var(--st-line-soft, rgba(0, 0, 0, 0.12));
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  pointer-events: auto;
+}
+.local-pet-menu button {
+  text-align: left;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--st-ink, #1f2430);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.local-pet-menu button:hover {
+  background: var(--st-hover, rgba(0, 0, 0, 0.07));
+}

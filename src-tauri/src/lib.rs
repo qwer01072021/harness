@@ -21,7 +21,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, Theme, WindowEvent};
+use tauri::{
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, RunEvent, Theme, WebviewUrl,
+    WebviewWindowBuilder, WindowEvent,
+};
 use tokio::sync::{oneshot, Mutex, Notify};
 
 use crate::browser::BrowserManager;
@@ -1318,6 +1321,465 @@ async fn load_background_persisted() -> Result<Value, String> {
         })),
         Err(e) => Ok(json!({ "ok": false, "error": e })),
     }
+}
+
+fn local_pet_dir() -> PathBuf {
+    // Portable sidecar mode: prefer `<exe_dir>/local-pet` if a pack exists there,
+    // so copying the application folder to another PC brings the companion along.
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let sidecar = dir.join("local-pet");
+            if sidecar.join("pet.json").is_file() {
+                return sidecar;
+            }
+        }
+    }
+    app_data_dir().join("local-pet")
+}
+
+fn local_pet_state_path() -> PathBuf {
+    local_pet_dir().join("state.json")
+}
+
+fn local_pet_todos_path() -> PathBuf {
+    local_pet_dir().join("todos.json")
+}
+
+fn local_pet_persona_path() -> PathBuf {
+    local_pet_dir().join("persona.json")
+}
+
+fn read_local_pet_state_json() -> Value {
+    let p = local_pet_state_path();
+    let Ok(raw) = std::fs::read_to_string(&p) else {
+        return json!({});
+    };
+    serde_json::from_str::<Value>(&raw)
+        .ok()
+        .filter(|v| v.is_object())
+        .unwrap_or_else(|| json!({}))
+}
+
+fn pet_window_height(w: f64) -> f64 {
+    (w * 0.78).round() + 148.0
+}
+
+fn default_pet_pos(app: &AppHandle, w: f64, h: f64) -> Option<(i32, i32)> {
+    let mon = app.primary_monitor().ok().flatten()?;
+    let scale = mon.scale_factor();
+    let size = mon.size();
+    let pw = (w * scale).round() as i32;
+    let ph = (h * scale).round() as i32;
+    let margin_x = (20.0 * scale).round() as i32;
+    let margin_y = (64.0 * scale).round() as i32;
+    Some((
+        (size.width as i32 - pw - margin_x).max(0),
+        (size.height as i32 - ph - margin_y).max(0),
+    ))
+}
+
+#[tauri::command]
+async fn get_local_pet_pack() -> Result<Value, String> {
+    let manifest_path = local_pet_dir().join("pet.json");
+    if !manifest_path.is_file() {
+        return Ok(json!({ "ok": false }));
+    }
+    let raw = match std::fs::read_to_string(&manifest_path) {
+        Ok(s) => s,
+        Err(e) => return Ok(json!({ "ok": false, "error": format!("Read pet.json failed: {e}") })),
+    };
+    let pack: Value = match serde_json::from_str::<Value>(&raw) {
+        Ok(v) if v.is_object() => v,
+        _ => return Ok(json!({ "ok": false, "error": "Invalid pet.json" })),
+    };
+    let mut available_files: Vec<String> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(local_pet_dir()) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if p.is_file() {
+                if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                    if name.to_ascii_lowercase().ends_with(".webm") {
+                        available_files.push(name.to_string());
+                    }
+                }
+            }
+        }
+    }
+    available_files.sort();
+    Ok(json!({ "ok": true, "pack": pack, "availableFiles": available_files }))
+}
+
+#[tauri::command]
+async fn get_local_pet_persona() -> Result<Value, String> {
+    let p = local_pet_persona_path();
+    if !p.is_file() {
+        return Ok(json!({ "ok": false }));
+    }
+    let raw = std::fs::read_to_string(&p).map_err(|e| format!("Read pet persona failed: {e}"))?;
+    let persona: Value = match serde_json::from_str::<Value>(&raw) {
+        Ok(v) if v.is_object() => v,
+        _ => return Ok(json!({ "ok": false })),
+    };
+    Ok(json!({ "ok": true, "persona": persona }))
+}
+
+#[tauri::command]
+async fn save_local_pet_persona(persona: Value) -> Result<(), String> {
+    if !local_pet_dir().is_dir() {
+        return Ok(());
+    }
+    let pretty = serde_json::to_string_pretty(&persona).map_err(|e| format!("Serialize persona failed: {e}"))?;
+    crate::tools::atomic_write_string(&local_pet_persona_path(), &format!("{pretty}\n"))
+        .map_err(|e| format!("Write persona failed: {e}"))
+}
+
+#[tauri::command]
+async fn get_local_pet_bounds(app: AppHandle) -> Result<Value, String> {
+    let Some(win) = app.get_webview_window("local-pet") else {
+        return Ok(json!({ "ok": false }));
+    };
+    let pos = win.outer_position().map_err(|e| e.to_string())?;
+    let size = win.outer_size().map_err(|e| e.to_string())?;
+    let mon = win
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| app.primary_monitor().ok().flatten());
+    let Some(mon) = mon else {
+        return Ok(json!({ "ok": false }));
+    };
+    let mp = mon.position();
+    let ms = mon.size();
+    let scale = mon.scale_factor();
+    Ok(json!({
+        "ok": true,
+        "win": { "x": pos.x, "y": pos.y, "w": size.width, "h": size.height },
+        "mon": { "x": mp.x, "y": mp.y, "w": ms.width, "h": ms.height, "scale": scale },
+    }))
+}
+
+#[tauri::command]
+async fn move_local_pet_window(app: AppHandle, x: i32, y: i32) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("local-pet") {
+        let _ = win.set_position(PhysicalPosition::new(x, y));
+    }
+    Ok(())
+}
+
+fn classify_dropped_path(p: &std::path::Path) -> (&'static str, String) {
+    if p.is_dir() {
+        return ("folder", String::new());
+    }
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let kind = match ext.as_str() {
+        "exe" | "lnk" | "url" | "appref-ms" => "app",
+        "bat" | "cmd" | "ps1" | "vbs" | "vbe" | "jse" | "msi" | "reg" => "script",
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "svg" => "image",
+        "txt" | "md" | "markdown" | "json" | "jsonc" | "yaml" | "yml" | "toml" | "xml"
+        | "csv" | "log" | "rs" | "js" | "mjs" | "ts" | "tsx" | "jsx" | "py" | "go"
+        | "java" | "c" | "cpp" | "h" | "hpp" | "cs" | "css" | "html" | "sql" | "sh"
+        | "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" => "doc",
+        _ => "other",
+    };
+    (kind, ext)
+}
+
+fn launch_path_with_shell(p: &std::path::Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        Command::new("cmd.exe")
+            .args(["/c", "start", "", &p.to_string_lossy()])
+            .current_dir(p.parent().unwrap_or_else(|| std::path::Path::new(".")))
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Failed to open path: {e}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn open_dropped_path(path: String, force: Option<bool>) -> Result<Value, String> {
+    let p = normalize_display_path(&PathBuf::from(path.trim()));
+    if !p.exists() {
+        return Ok(json!({ "ok": false, "error": "路径不存在" }));
+    }
+    let name = p
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| p.to_string_lossy().to_string());
+    let (kind, ext) = classify_dropped_path(&p);
+    if kind == "script" && !force.unwrap_or(false) {
+        return Ok(json!({
+            "ok": false,
+            "needs_confirm": true,
+            "kind": kind,
+            "ext": ext,
+            "name": name,
+            "path": p.to_string_lossy(),
+        }));
+    }
+    launch_path_with_shell(&p)?;
+    Ok(json!({
+        "ok": true,
+        "kind": kind,
+        "ext": ext,
+        "name": name,
+        "path": p.to_string_lossy(),
+    }))
+}
+
+#[tauri::command]
+async fn get_local_pet_state() -> Result<Value, String> {
+    let st = read_local_pet_state_json();
+    if st.as_object().map(|m| m.is_empty()).unwrap_or(true) {
+        return Ok(json!({ "ok": false }));
+    }
+    Ok(json!({ "ok": true, "state": st }))
+}
+
+#[tauri::command]
+async fn save_local_pet_state(state: Value) -> Result<(), String> {
+    if !local_pet_dir().is_dir() {
+        return Ok(());
+    }
+    let pretty = serde_json::to_string_pretty(&state).map_err(|e| format!("Serialize pet state failed: {e}"))?;
+    crate::tools::atomic_write_string(&local_pet_state_path(), &format!("{pretty}\n"))
+        .map_err(|e| format!("Write pet state failed: {e}"))
+}
+
+#[tauri::command]
+async fn get_local_pet_todos() -> Result<Value, String> {
+    let p = local_pet_todos_path();
+    if !p.is_file() {
+        return Ok(json!({ "ok": true, "todos": [] }));
+    }
+    let raw = std::fs::read_to_string(&p).map_err(|e| format!("Read pet todos failed: {e}"))?;
+    let todos: Value = serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| json!([]));
+    Ok(json!({ "ok": true, "todos": todos }))
+}
+
+#[tauri::command]
+async fn save_local_pet_todos(todos: Value) -> Result<(), String> {
+    if !local_pet_dir().is_dir() {
+        return Ok(());
+    }
+    let pretty = serde_json::to_string_pretty(&todos).map_err(|e| format!("Serialize pet todos failed: {e}"))?;
+    crate::tools::atomic_write_string(&local_pet_todos_path(), &format!("{pretty}\n"))
+        .map_err(|e| format!("Write pet todos failed: {e}"))
+}
+
+#[cfg(windows)]
+#[repr(C)]
+struct WinPoint {
+    x: i32,
+    y: i32,
+}
+
+#[cfg(windows)]
+extern "system" {
+    fn GetCursorPos(lp_point: *mut WinPoint) -> i32;
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct HitRect {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+
+static PET_HIT_RECTS: std::sync::OnceLock<std::sync::Mutex<Vec<HitRect>>> = std::sync::OnceLock::new();
+static PET_POLL_RUNNING: AtomicBool = AtomicBool::new(false);
+
+fn hit_rects_store() -> &'static std::sync::Mutex<Vec<HitRect>> {
+    PET_HIT_RECTS.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
+#[tauri::command]
+async fn set_local_pet_hit_rects(rects: Vec<HitRect>) -> Result<(), String> {
+    if let Ok(mut guard) = hit_rects_store().lock() {
+        *guard = rects;
+    }
+    Ok(())
+}
+
+fn spawn_pet_clickthrough_poller(app: AppHandle) {
+    #[cfg(windows)]
+    {
+        if PET_POLL_RUNNING.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        std::thread::spawn(move || {
+            let mut last_ignore = false;
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(35));
+                let Some(win) = app.get_webview_window("local-pet") else {
+                    break;
+                };
+                let (Ok(pos), Ok(scale)) = (win.outer_position(), win.scale_factor()) else {
+                    continue;
+                };
+                let mut pt = WinPoint { x: 0, y: 0 };
+                let ok = unsafe { GetCursorPos(&mut pt) } != 0;
+                if !ok {
+                    continue;
+                }
+                let lx = (pt.x - pos.x) as f64 / scale.max(0.5);
+                let ly = (pt.y - pos.y) as f64 / scale.max(0.5);
+                let inside = if let Ok(rects) = hit_rects_store().lock() {
+                    if rects.is_empty() {
+                        // Safe default tight center silhouette before JS reports rects
+                        lx >= 74.0 && lx <= 182.0 && ly >= 136.0 && ly <= 326.0
+                    } else {
+                        rects.iter().any(|r| {
+                            lx >= r.x && lx <= r.x + r.w && ly >= r.y && ly <= r.y + r.h
+                        })
+                    }
+                } else {
+                    true
+                };
+                let should_ignore = !inside;
+                if should_ignore != last_ignore {
+                    let _ = win.set_ignore_cursor_events(should_ignore);
+                    last_ignore = should_ignore;
+                }
+            }
+            PET_POLL_RUNNING.store(false, Ordering::SeqCst);
+        });
+    }
+}
+
+#[tauri::command]
+async fn open_local_pet_window(app: AppHandle) -> Result<(), String> {
+    if !local_pet_dir().join("pet.json").is_file() {
+        return Err("No local pet pack installed".into());
+    }
+    if let Some(win) = app.get_webview_window("local-pet") {
+        let _ = win.show();
+        let _ = win.unminimize();
+        spawn_pet_clickthrough_poller(app);
+        return Ok(());
+    }
+    let st = read_local_pet_state_json();
+    let w = st
+        .get("size")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(256.0)
+        .clamp(180.0, 440.0);
+    let h = pet_window_height(w);
+    let always_on_top = st.get("alwaysOnTop").and_then(|v| v.as_bool()).unwrap_or(true);
+    let skip_taskbar = st.get("skipTaskbar").and_then(|v| v.as_bool()).unwrap_or(true);
+
+    let win = WebviewWindowBuilder::new(&app, "local-pet", WebviewUrl::App("pet.html".into()))
+        .title("Desktop Companion")
+        .inner_size(w, h)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .resizable(false)
+        .always_on_top(always_on_top)
+        .skip_taskbar(skip_taskbar)
+        .build()
+        .map_err(|e| format!("Create local-pet window failed: {e}"))?;
+
+    let saved_x = st.get("x").and_then(|v| v.as_i64()).map(|v| v as i32);
+    let saved_y = st.get("y").and_then(|v| v.as_i64()).map(|v| v as i32);
+    if let (Some(x), Some(y)) = (saved_x, saved_y) {
+        let _ = win.set_position(PhysicalPosition::new(x, y));
+    } else if let Some((dx, dy)) = default_pet_pos(&app, w, h) {
+        let _ = win.set_position(PhysicalPosition::new(dx, dy));
+    }
+    spawn_pet_clickthrough_poller(app);
+    Ok(())
+}
+
+#[tauri::command]
+async fn close_local_pet_window(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("local-pet") {
+        let _ = win.close();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_local_pet_window_opts(
+    app: AppHandle,
+    width: Option<f64>,
+    height: Option<f64>,
+    always_on_top: Option<bool>,
+    skip_taskbar: Option<bool>,
+) -> Result<(), String> {
+    let Some(win) = app.get_webview_window("local-pet") else {
+        return Ok(());
+    };
+    if let (Some(w), Some(h)) = (width, height) {
+        let _ = win.set_size(LogicalSize::new(w.clamp(180.0, 440.0), h.clamp(260.0, 520.0)));
+    }
+    if let Some(top) = always_on_top {
+        let _ = win.set_always_on_top(top);
+    }
+    if let Some(skip) = skip_taskbar {
+        let _ = win.set_skip_taskbar(skip);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn reset_local_pet_position(app: AppHandle) -> Result<(), String> {
+    let Some(win) = app.get_webview_window("local-pet") else {
+        return Ok(());
+    };
+    let st = read_local_pet_state_json();
+    let w = st
+        .get("size")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(256.0)
+        .clamp(180.0, 440.0);
+    let h = pet_window_height(w);
+    if let Some((dx, dy)) = default_pet_pos(&app, w, h) {
+        let _ = win.set_position(PhysicalPosition::new(dx, dy));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn show_main_window(app: AppHandle) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn read_local_pet_asset(file: String) -> Result<Value, String> {
+    let trimmed = file.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+        || !trimmed.to_ascii_lowercase().ends_with(".webm")
+    {
+        return Err("Invalid local pet asset filename".into());
+    }
+    let path = local_pet_dir().join(trimmed);
+    if !path.is_file() {
+        return Ok(json!({ "ok": false, "error": "Asset not found" }));
+    }
+    let bytes = std::fs::read(&path).map_err(|e| format!("Read asset failed: {e}"))?;
+    if bytes.len() > 24 * 1024 * 1024 {
+        return Err("Local pet asset larger than 24 MB".into());
+    }
+    Ok(json!({
+        "ok": true,
+        "mime": "video/webm",
+        "data_base64": encode_base64(&bytes),
+    }))
 }
 
 fn build_sync_messages(sys_prompt: &str, turns: Vec<Value>) -> Vec<Value> {
@@ -3064,7 +3526,13 @@ pub fn run() {
 
             let show_i = MenuItem::with_id(app, "tray_show", "显示 Personal Harness", true, None::<&str>)?;
             let quit_i = MenuItem::with_id(app, "tray_quit", "退出", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_i, &quit_i])?;
+            let has_local_pet = local_pet_dir().join("pet.json").is_file();
+            let menu = if has_local_pet {
+                let pet_i = MenuItem::with_id(app, "tray_pet_toggle", "显示 / 隐藏桌面伙伴", true, None::<&str>)?;
+                Menu::with_items(app, &[&show_i, &pet_i, &quit_i])?
+            } else {
+                Menu::with_items(app, &[&show_i, &quit_i])?
+            };
 
             let st_menu = state.inner().clone();
             let mut builder = TrayIconBuilder::new()
@@ -3077,6 +3545,18 @@ pub fn run() {
                             let _ = w.show();
                             let _ = w.unminimize();
                             let _ = w.set_focus();
+                        }
+                    }
+                    "tray_pet_toggle" => {
+                        if let Some(pw) = app.get_webview_window("local-pet") {
+                            let _ = pw.close();
+                            let _ = app.emit("pet:sync_state", json!({ "mode": "off" }));
+                        } else {
+                            let handle = app.clone();
+                            tauri::async_runtime::spawn(async move {
+                                let _ = open_local_pet_window(handle.clone()).await;
+                                let _ = handle.emit("pet:sync_state", json!({ "mode": "desktop" }));
+                            });
                         }
                     }
                     "tray_quit" => {
@@ -3106,6 +3586,9 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
             match event {
                 WindowEvent::CloseRequested { api, .. } => {
                     save_window_state(window);
@@ -3143,6 +3626,23 @@ pub fn run() {
             read_attachment_preview,
             read_background_image,
             load_background_persisted,
+            get_local_pet_pack,
+            get_local_pet_persona,
+            save_local_pet_persona,
+            get_local_pet_state,
+            save_local_pet_state,
+            get_local_pet_bounds,
+            move_local_pet_window,
+            open_dropped_path,
+            get_local_pet_todos,
+            save_local_pet_todos,
+            open_local_pet_window,
+            close_local_pet_window,
+            set_local_pet_hit_rects,
+            set_local_pet_window_opts,
+            reset_local_pet_position,
+            show_main_window,
+            read_local_pet_asset,
             sync_conversation,
             list_workspace_files,
             list_workspace_entries,
@@ -3214,8 +3714,11 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Personal Harness");
 
-    app.run(move |_handle, event| {
+    app.run(move |handle, event| {
         if let RunEvent::Exit = event {
+            if let Some(pw) = handle.get_webview_window("local-pet") {
+                let _ = pw.close();
+            }
             tauri::async_runtime::block_on(cleanup_before_exit(&app_state));
         }
     });

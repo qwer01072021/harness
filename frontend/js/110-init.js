@@ -12,6 +12,7 @@ import { renderMcpServers, renderPlugins } from "./60-plugins-mcp.js";
 import { initContextModule } from "./95-context.js";
 import { initPalette } from "./105-palette.js";
 import { applyBackground, bindBackgroundControls, restoreBackground } from "./96-background.js";
+import { initLocalPet, onPetEvent } from "./97-local-pet.js";
 
   // ---- Reasoning Prune Light Banner (triggered when old reasoning >= 32K chars) ----
   const mutedPruneThresholdByConv = new Map();
@@ -81,6 +82,7 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
         if (!a) return;
         a.thinkingText += payload.delta || "";
         updateThinkingIndicator(a);
+        onPetEvent("thinking");
       });
       let streamRenderRaf = 0;
       let pendingStreamSeg = null;
@@ -183,6 +185,7 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
         const a = appState.activeAssistant;
         if (!a) return;
         a.activeToolName = payload.name || "";
+        onPetEvent("working", { toolName: payload.name || "" });
         const group = ensureToolGroupSegment(a);
         const item = {
           id: payload.id,
@@ -201,6 +204,7 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
         scrollBottom();
       });
       await tauriEvent.listen("chat:tool_confirm", ({ payload }) => {
+        onPetEvent("waiting");
         notifyBackground("Personal Harness 需要您的批准", `${payload.name || "工具"}: ${payload.reason || "请确认是否执行"}`);
         if (appState.settings.done_sound) playApprovalChime();
         const bar = document.createElement("div");
@@ -235,6 +239,7 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
         dock.scrollIntoView({ behavior: "smooth", block: "nearest" });
       });
       await tauriEvent.listen("chat:ask_user", ({ payload }) => {
+        onPetEvent("waiting");
         notifyBackground("Personal Harness 需要您的答复", payload.question || "请选择下一步方案");
         if (appState.settings.done_sound) playQuestionChime();
         const dock = $("approval-dock");
@@ -374,6 +379,7 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
         entry.item._el = updatedEl;
         renderActionGroupHeader(entry.group);
         a.toolHistory.push({ name: entry.name, args: entry.args, result: resObj, ok: Boolean(resObj.ok) });
+        onPetEvent("result");
       });
       await tauriEvent.listen("chat:live_stats", ({ payload }) => {
         patchState({ liveMetrics: payload });
@@ -445,6 +451,7 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
         commitAssistantToConv(payload?.elapsed_ms);
         patchState({ activeAssistant: null });
         setBusy(false);
+        onPetEvent("success");
         if (appState.settings.done_sound) playDoneChime();
         refreshRuntime();
         const hardStop = ["max_steps", "max_tool_calls", "no_progress"].includes(payload?.finish_reason);
@@ -481,6 +488,7 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
           patchState({ activeAssistant: null });
         }
         setBusy(false);
+        onPetEvent("error");
         renderQueueDock();
         refreshRuntime();
       });
@@ -535,6 +543,7 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
       bindBackgroundControls();
       applyBackground();
       restoreBackground();
+      initLocalPet();
       matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
         if (appState.settings.theme === "system") applyThemeChoice("system", true);
       });

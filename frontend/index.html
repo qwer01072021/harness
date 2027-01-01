@@ -10,6 +10,7 @@
 </head>
 <body>
 <div class="bg-layer" id="bg-layer" hidden></div>
+<div class="local-pet-layer" id="local-pet-layer" hidden></div>
 <div class="app-shell" id="app-shell">
   <!-- Left Sidebar -->
   <aside class="st-sidebar" id="st-sidebar">
@@ -2070,6 +2071,43 @@
                       <option value="tile">平铺</option>
                     </select>
                   </label>
+                </div>
+              </div>
+
+              <div class="setting-row" data-skeywords="桌面 伙伴 宠物 companion pet" id="pet-setting-row" hidden>
+                <div class="setting-row__info">
+                  <div class="setting-row__title" id="pet-setting-title">桌面伙伴</div>
+                  <div class="setting-row__hint">仅本机已安装素材包时显示；支持独立透明桌面置顶窗、碎碎念、待办与睡觉接力。</div>
+                </div>
+                <div class="setting-row__ctrl bg-adjust">
+                  <label class="bg-adj-label">
+                    <span>模式</span>
+                    <select class="st-input st-input--ctrl" id="pet-mode-select">
+                      <option value="desktop">桌面置顶窗</option>
+                      <option value="window">仅主窗口内</option>
+                      <option value="off">关闭</option>
+                    </select>
+                  </label>
+                  <label class="bg-adj-label">
+                    <span>大小</span>
+                    <input type="range" id="pet-size-input" min="180" max="440" step="10" value="256">
+                    <span id="pet-size-val" class="muted">256 px</span>
+                  </label>
+                  <label class="bg-adj-label">
+                    <input type="checkbox" id="pet-bubble-toggle" checked>
+                    <span>气泡</span>
+                  </label>
+                  <label class="bg-adj-label">
+                    <input type="checkbox" id="pet-whisper-toggle" checked>
+                    <span>碎碎念</span>
+                  </label>
+                  <label class="bg-adj-label">
+                    <input type="checkbox" id="pet-top-toggle" checked>
+                    <span>置顶</span>
+                  </label>
+                  <button class="st-btn st-btn--xs" id="pet-whisper-btn" type="button">说一句</button>
+                  <button class="st-btn st-btn--xs" id="pet-sleep-btn" type="button">睡觉</button>
+                  <button class="st-btn st-btn--xs" id="pet-reset-btn" type="button">复位</button>
                 </div>
               </div>
 
