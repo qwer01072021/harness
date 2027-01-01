@@ -267,7 +267,7 @@ pub fn build_dynamic_context(workdir: &Path, mcp: &McpManager) -> String {
 /// Insert/replace the marker'd dynamic-context system message right after the base prompt
 /// on a fresh conversation, or return a tail update delta once history exists so the
 /// KV prefix cache is never invalidated mid-conversation.
-fn sync_dynamic_context(sess_messages: &mut Vec<Value>, dyn_ctx: &str) -> Option<String> {
+pub fn sync_dynamic_context(sess_messages: &mut Vec<Value>, dyn_ctx: &str) -> Option<String> {
     let ctx = dyn_ctx.trim();
     let new_content = if ctx.is_empty() {
         String::new()
@@ -3035,11 +3035,47 @@ fn is_verification_command(cmd: &str) -> bool {
     VERIFY_TOKENS.iter().any(|t| low.contains(t))
 }
 
+/// Threshold (in chars) of older turns' `reasoning_content` at which we gently offer
+/// the user an optional prune (never silently mutating prefix KV cache).
+pub const REASONING_PRUNE_THRESHOLD_CHARS: usize = 32_000;
+
+/// Measure count and total char length of `reasoning_content` in assistant messages
+/// strictly older than the last `keep_last_turns` user turns.
+pub fn measure_old_reasoning_content(
+    messages: &[Value],
+    keep_last_turns: usize,
+) -> (usize, usize) {
+    let user_positions: Vec<usize> = messages
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.get("role").and_then(|v| v.as_str()) == Some("user"))
+        .map(|(i, _)| i)
+        .collect();
+    if user_positions.len() <= keep_last_turns {
+        return (0, 0);
+    }
+    let cutoff = user_positions[user_positions.len() - keep_last_turns];
+    let mut count = 0usize;
+    let mut chars = 0usize;
+    for m in &messages[..cutoff] {
+        if m.get("role").and_then(|v| v.as_str()) != Some("assistant") {
+            continue;
+        }
+        if let Some(rc) = m.get("reasoning_content").and_then(|v| v.as_str()) {
+            let len = rc.chars().count();
+            if len > 0 {
+                count += 1;
+                chars += len;
+            }
+        }
+    }
+    (count, chars)
+}
+
 /// Remove `reasoning_content` from assistant messages strictly older than the last
 /// `keep_last_turns` completed user turns when their total size exceeds `min_chars`.
-/// Safe to call at the start of a new user turn; keeps all visible `content`, `tool_calls`,
-/// and `tool` outputs untouched (rely on `[阶段总结]` for cross-turn memory).
-fn prune_old_reasoning_content(
+/// Safe to call at the start of a new user turn or on explicit user confirmation.
+pub fn prune_old_reasoning_content(
     messages: &mut [Value],
     keep_last_turns: usize,
     min_chars: usize,
@@ -3079,6 +3115,28 @@ fn prune_old_reasoning_content(
         }
     }
     (cleared, total_chars)
+}
+
+/// Explicit user-triggered pruning of old assistant `reasoning_content`.
+pub async fn prune_old_reasoning_now(state: &SharedState) -> Result<Value, String> {
+    let mut sess = state.session.lock().await;
+    if sess.busy {
+        return Err("正在生成中，请等本轮完成后再清理思考链。".into());
+    }
+    let (cleared, chars) = prune_old_reasoning_content(&mut sess.messages, 1, 1);
+    if cleared > 0 {
+        crate::context::log_event(
+            "compact",
+            json!({ "action": "prune_old_reasoning_user", "messages": cleared, "chars": chars }),
+        );
+    }
+    let est_tokens = ((chars as f64) / 3.2).round() as u64;
+    Ok(json!({
+        "ok": true,
+        "cleared": cleared,
+        "chars": chars,
+        "est_tokens": est_tokens,
+    }))
 }
 
 fn build_assistant_message(collected: &StreamCollected) -> Value {
@@ -3155,13 +3213,18 @@ pub async fn run_chat_turn(
             return Err("Generation already in progress.".into());
         }
         let dyn_tail_update = sync_dynamic_context(&mut sess.messages, &dyn_ctx);
-        // Only prune older completed turns' reasoning_content at the boundary of a new user turn
-        // (never mid-turn), preserving the most recent completed turn and all visible content/tools.
-        let (pruned_cnt, pruned_chars) = prune_old_reasoning_content(&mut sess.messages, 1, 6_000);
-        if pruned_cnt > 0 {
-            crate::context::log_event(
-                "compact",
-                json!({ "action": "prune_old_reasoning", "messages": pruned_cnt, "chars": pruned_chars }),
+        // Never silently mutate prefix KV cache. When old reasoning exceeds 32K chars,
+        // emit a non-blocking prompt so the user decides whether to prune.
+        let (old_cnt, old_chars) = measure_old_reasoning_content(&sess.messages, 1);
+        if old_cnt > 0 && old_chars >= REASONING_PRUNE_THRESHOLD_CHARS {
+            let est_tokens = ((old_chars as f64) / 3.2).round() as u64;
+            let _ = app.emit(
+                "chat:reasoning_prune_prompt",
+                json!({
+                    "count": old_cnt,
+                    "chars": old_chars,
+                    "est_tokens": est_tokens,
+                }),
             );
         }
         sess.busy = true;

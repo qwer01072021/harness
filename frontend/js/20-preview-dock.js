@@ -3,7 +3,7 @@ import { $, appConfirm, appPrompt, appState, esc, fmtTokens, invoke, patchState,
 import { buildCodePreviewEl } from "./10-highlight.js";
 import { parseUnifiedDiff } from "./05-pure-helpers.js";
 import { clampPaneWidths } from "./110-init.js";
-import { activeConv, exportConversation, fmtBytes } from "./30-conversations.js";
+import { activeConv, exportConversation, fmtBytes, setPendingQuote } from "./30-conversations.js";
 import { revealPath } from "./50-configs-prompt.js";
 import { runCompactCommand, switchTab } from "./40-nav-composer.js";
 
@@ -24,6 +24,7 @@ import { runCompactCommand, switchTab } from "./40-nav-composer.js";
     diffSnapshotId: "",
     diffAdded: 0,
     diffRemoved: 0,
+    diffViewMode: "diff",
     headed: false,
     action: "",
     cursor: null,
@@ -175,6 +176,8 @@ import { runCompactCommand, switchTab } from "./40-nav-composer.js";
       const wrap = document.createElement("div");
       wrap.className = "diff-viewer";
       const rows = parseUnifiedDiff(previewState.diffText);
+      const hasFileContent = Boolean(previewState.text !== null || previewState.html !== null);
+      const mode = previewState.diffViewMode || "diff";
       const toolbar = document.createElement("div");
       toolbar.className = "diff-viewer__bar";
       toolbar.innerHTML = `
@@ -182,26 +185,32 @@ import { runCompactCommand, switchTab } from "./40-nav-composer.js";
           <span class="diff-add">+${previewState.diffAdded || 0}</span>
           <span class="diff-del">-${previewState.diffRemoved || 0}</span>
         </span>
+        <span class="diff-mode-switch" role="tablist">
+          <button type="button" class="diff-mode-btn${mode === "diff" ? " is-active" : ""}" data-dv-mode="diff">变更 Diff</button>
+          <button type="button" class="diff-mode-btn${mode === "inline" ? " is-active" : ""}" data-dv-mode="inline">高亮完整文件</button>
+          <button type="button" class="diff-mode-btn${mode === "raw" ? " is-active" : ""}" data-dv-mode="raw">纯源码</button>
+        </span>
         <span class="row-gap">
-          ${previewState.absPath ? `<button class="st-btn st-btn--xs" type="button" id="dv-open-file">打开文件</button>` : ""}
           ${previewState.diffSnapshotId ? `<button class="st-btn st-btn--xs st-btn--danger" type="button" id="dv-undo-snap">撤销改动</button>` : ""}
         </span>`;
-      toolbar.querySelector("#dv-open-file")?.addEventListener("click", async () => {
-        try {
-          const p = isAbsPath(previewState.absPath)
-            ? await invoke("read_preview_file_abs", { path: previewState.absPath })
-            : await invoke("read_preview_file", { relPath: previewState.absPath });
-          openPreviewDrawer({
-            title: previewState.title.replace(/^Diff · /, ""),
-            url: stripWinPrefix(p.abs_path || previewState.absPath),
-            absPath: p.abs_path || previewState.absPath,
-            image: p.kind === "image" ? p.data_url : null,
-            html: p.kind === "html" || p.kind === "svg" ? p.content : null,
-            text: p.kind === "text" ? p.content : null,
-            binary: p.kind === "binary",
-            truncated: Boolean(p.truncated),
-          });
-        } catch (err) { toast("打开文件失败：" + String(err)); }
+      const ensureFileTextLoaded = async () => {
+        if (previewState.text !== null || previewState.html !== null || !previewState.absPath) return;
+        const p = isAbsPath(previewState.absPath)
+          ? await invoke("read_preview_file_abs", { path: previewState.absPath })
+          : await invoke("read_preview_file", { relPath: previewState.absPath });
+        if (p.kind === "html" || p.kind === "svg") previewState.html = p.content;
+        else if (p.kind === "text") previewState.text = p.content;
+        previewState.truncated = Boolean(p.truncated);
+      };
+      toolbar.querySelectorAll("[data-dv-mode]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const nextMode = btn.dataset.dvMode;
+          if ((nextMode === "inline" || nextMode === "raw") && !hasFileContent) {
+            try { await ensureFileTextLoaded(); } catch (err) { toast("读取文件失败：" + String(err)); return; }
+          }
+          previewState.diffViewMode = nextMode;
+          renderPreviewDrawerBody();
+        });
       });
       toolbar.querySelector("#dv-undo-snap")?.addEventListener("click", async () => {
         const ok = await appConfirm({ title: "撤销此文件改动？", msg: `将恢复 ${previewState.title.replace(/^Diff · /, "")} 到修改前的快照状态。`, okText: "确认撤销", cancelText: "取消" });
@@ -210,13 +219,35 @@ import { runCompactCommand, switchTab } from "./40-nav-composer.js";
           await invoke("undo_file_snapshot", { id: previewState.diffSnapshotId });
           toast("已撤销文件改动");
           previewState.diffSnapshotId = "";
-          previewState.diffText = "";
+          previewState.diffText = null;
           await refreshDockChanges();
           renderPreviewDrawerBody();
         } catch (err) { toast("撤销失败：" + String(err)); }
       });
       wrap.append(toolbar);
-      if (!rows.length) {
+      if (mode === "raw") {
+        const codeStr = previewState.html || previewState.text || "";
+        const extHint = (previewState.absPath || previewState.url || "").split(".").pop() || "";
+        wrap.append(buildCodePreviewEl(codeStr, extHint, { editable: false, truncated: Boolean(previewState.truncated) }));
+      } else if (mode === "inline") {
+        const addedLines = new Set(rows.filter((r) => r.kind === "add" && Number.isFinite(Number(r.newLn))).map((r) => Number(r.newLn)));
+        const fullText = previewState.text ?? previewState.html ?? "";
+        const lines = String(fullText).replace(/\r\n?/g, "\n").split("\n");
+        const table = document.createElement("div");
+        table.className = "diff-viewer__lines";
+        table.innerHTML = lines.map((line, i) => {
+          const ln = i + 1;
+          const isAdd = addedLines.has(ln);
+          return `<div class="diff-inline-row${isAdd ? " diff-inline-row--add" : ""}">
+            <span class="diff-line__ln">${ln}</span>
+            <span class="diff-line__code">${esc(line)}${isAdd ? ' <span class="diff-inline-tag">← 新增</span>' : ""}</span>
+          </div>`;
+        }).join("");
+        wrap.append(table);
+        requestAnimationFrame(() => {
+          table.querySelector(".diff-inline-row--add")?.scrollIntoView({ block: "center" });
+        });
+      } else if (!rows.length) {
         const empty = document.createElement("div");
         empty.className = "muted";
         empty.style.padding = "20px 14px";
@@ -399,6 +430,17 @@ import { runCompactCommand, switchTab } from "./40-nav-composer.js";
       $("dock-ctx-nums").title = aligned
         ? `总计已按引擎实测 prompt_tokens (${fmtTokens(d.reported_prompt_tokens)}) 对齐；本地各分项估算合计 ${fmtTokens(d.estimated_used_tokens || 0)}`
         : "当前尚未收到引擎实测 prompt_tokens，全部为本地估算值";
+      if (appState.lastMetrics && typeof appState.lastMetrics === "object") {
+        appState.lastMetrics.ctx_used_tokens = used;
+      }
+      if ($("cs-pct-text")) $("cs-pct-text").textContent = `${((used / maxC) * 100).toFixed(1)}%`;
+      if ($("top-perf-ctx")) $("top-perf-ctx").textContent = `${fmtTokens(used)} / ${fmtTokens(maxC)}`;
+      const topFill = $("top-ctx-fill");
+      const ringFg = $("cs-ring-fg");
+      const pctExact = Math.min(100, (used / maxC) * 100);
+      const lvl = pctExact >= 88 ? "danger" : pctExact >= 70 ? "warn" : "ok";
+      if (topFill) { topFill.style.width = `${pctExact.toFixed(1)}%`; topFill.dataset.level = lvl; }
+      if (ringFg) { ringFg.style.strokeDashoffset = (31.42 - (31.42 * pctExact) / 100).toFixed(2); ringFg.dataset.level = lvl; }
       $("dock-ctx-tools-cnt").textContent = `${d.enabled_tools_count ?? 0} 个`;
       $("dock-ctx-skills-cnt").textContent = `${d.skills_count ?? 0} 个`;
 
@@ -508,9 +550,15 @@ import { runCompactCommand, switchTab } from "./40-nav-composer.js";
         row.addEventListener("click", async () => {
           try {
             const targetP = f.abs_path || f.rel_path;
-            const p = isAbsPath(targetP)
-              ? await invoke("read_preview_file_abs", { path: targetP })
-              : await invoke("read_preview_file", { relPath: targetP });
+            const [p, d] = await Promise.all([
+              isAbsPath(targetP)
+                ? invoke("read_preview_file_abs", { path: targetP })
+                : invoke("read_preview_file", { relPath: targetP }),
+              (snap
+                ? invoke("get_file_snapshot_diff", { id: snap.id })
+                : invoke("get_git_file_diff", { relPath: f.rel_path })).catch(() => null),
+            ]);
+            const hasDiff = Boolean(d && typeof d.diff === "string" && d.diff.trim());
             openPreviewDrawer({
               title: f.rel_path.split(/[\\/]/).pop() || f.rel_path,
               url: stripWinPrefix(p.abs_path || f.abs_path),
@@ -520,6 +568,11 @@ import { runCompactCommand, switchTab } from "./40-nav-composer.js";
               text: p.kind === "text" ? p.content : null,
               binary: p.kind === "binary",
               truncated: Boolean(p.truncated),
+              diffText: hasDiff ? d.diff : null,
+              diffSnapshotId: hasDiff && snap?.can_undo ? snap.id : "",
+              diffAdded: hasDiff ? (d.added ?? f.added ?? 0) : 0,
+              diffRemoved: hasDiff ? (d.removed ?? f.removed ?? 0) : 0,
+              diffViewMode: hasDiff ? "diff" : "raw",
             });
           } catch (err) {}
         });
@@ -811,6 +864,7 @@ import { runCompactCommand, switchTab } from "./40-nav-composer.js";
       diffSnapshotId: opts.diffSnapshotId || "",
       diffAdded: Number(opts.diffAdded || 0),
       diffRemoved: Number(opts.diffRemoved || 0),
+      diffViewMode: opts.diffViewMode || "diff",
     });
     openRightDock("preview");
     $("preview-drawer-title").textContent = previewState.title;
@@ -1030,4 +1084,162 @@ import { runCompactCommand, switchTab } from "./40-nav-composer.js";
       browserActionBusy = false;
     }
   });
+
+  // ---- Preview Drawer Selection Popover: 「评论 C | 添加到对话 Ctrl+L」 ----
+  (() => {
+    const body = $("preview-drawer-body");
+    if (!body) return;
+    let pop = null;
+    let commentBox = null;
+    let activeSel = null; // { text, fileLabel }
+
+    function currentFileLabel() {
+      const raw = previewState.absPath || previewState.title || previewState.url || "预览文件";
+      return String(raw).replace(/^Diff · /, "").split(/[\\/]/).pop() || "预览文件";
+    }
+
+    function hideAll() {
+      activeSel = null;
+      if (pop) pop.hidden = true;
+      if (commentBox) commentBox.hidden = true;
+    }
+
+    function formatFileRefSnippet(fileLabel, text, comment = "") {
+      const bodyTxt = String(text || "").trim().slice(0, 1000);
+      const header = `[文件: ${fileLabel}]`;
+      const quoted = bodyTxt.split("\n").map((l) => `  ${l}`).join("\n");
+      if (comment && comment.trim()) {
+        return `${header}\n${quoted}\n评论：${comment.trim()}`;
+      }
+      return `${header}\n${quoted}`;
+    }
+
+    function addSelectionToChat(comment = "") {
+      if (!activeSel?.text) return;
+      const snippet = formatFileRefSnippet(activeSel.fileLabel, activeSel.text, comment);
+      setPendingQuote("assistant", snippet, { append: true });
+      toast(comment ? `已添加评论到对话：${activeSel.fileLabel}` : `已添加到对话：${activeSel.fileLabel}`);
+      hideAll();
+      try { window.getSelection?.()?.removeAllRanges(); } catch {}
+    }
+
+    function openCommentBox() {
+      if (!activeSel?.text || !pop) return;
+      if (!commentBox) {
+        commentBox = document.createElement("div");
+        commentBox.className = "preview-comment-pop";
+        commentBox.hidden = true;
+        commentBox.innerHTML = `
+          <div class="preview-comment-pop__ref" id="pcp-ref"></div>
+          <textarea class="preview-comment-pop__ta" id="pcp-ta" rows="2" placeholder="输入对此处内容的评论或修改要求…"></textarea>
+          <div class="preview-comment-pop__foot">
+            <span class="preview-comment-pop__hint">Enter 添加 · Esc 取消</span>
+            <span class="row-gap" style="gap:6px;">
+              <button type="button" class="st-btn st-btn--xs" id="pcp-cancel">取消</button>
+              <button type="button" class="st-btn st-btn--xs st-btn--primary" id="pcp-submit">添加到对话</button>
+            </span>
+          </div>`;
+        commentBox.addEventListener("mousedown", (e) => e.stopPropagation());
+        commentBox.querySelector("#pcp-cancel").addEventListener("click", hideAll);
+        commentBox.querySelector("#pcp-submit").addEventListener("click", () => {
+          const val = commentBox.querySelector("#pcp-ta").value.trim();
+          addSelectionToChat(val);
+        });
+        commentBox.querySelector("#pcp-ta").addEventListener("keydown", (e) => {
+          if (e.isComposing) return;
+          if (e.key === "Escape") { e.preventDefault(); hideAll(); }
+          else if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            const val = e.currentTarget.value.trim();
+            addSelectionToChat(val);
+          }
+        });
+        document.body.append(commentBox);
+      }
+      const refEl = commentBox.querySelector("#pcp-ref");
+      const previewTxt = activeSel.text.replace(/\s+/g, " ");
+      refEl.textContent = `${activeSel.fileLabel} · ${previewTxt.slice(0, 68)}${previewTxt.length > 68 ? "…" : ""}`;
+      const ta = commentBox.querySelector("#pcp-ta");
+      ta.value = "";
+      const rect = pop.getBoundingClientRect();
+      commentBox.style.top = `${Math.min(window.innerHeight - 148, rect.bottom + 8)}px`;
+      commentBox.style.left = `${Math.min(window.innerWidth - 332, Math.max(12, rect.left - 80))}px`;
+      commentBox.hidden = false;
+      ta.focus();
+    }
+
+    function ensurePop() {
+      if (pop) return pop;
+      pop = document.createElement("div");
+      pop.className = "preview-sel-popover";
+      pop.hidden = true;
+      pop.innerHTML = `
+        <button type="button" class="psp-btn" data-psp="comment"><span>评论</span><kbd>C</kbd></button>
+        <span class="psp-sep"></span>
+        <button type="button" class="psp-btn" data-psp="add"><span>添加到对话</span><kbd>Ctrl+L</kbd></button>`;
+      pop.addEventListener("mousedown", (e) => e.preventDefault());
+      pop.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-psp]");
+        if (!btn) return;
+        e.stopPropagation();
+        if (btn.dataset.psp === "comment") openCommentBox();
+        else if (btn.dataset.psp === "add") addSelectionToChat("");
+      });
+      document.body.append(pop);
+      return pop;
+    }
+
+    function updateFromSelection() {
+      if ($("preview-drawer")?.hidden || previewState.isBrowser) { hideAll(); return; }
+      const sel = window.getSelection?.();
+      if (!sel || sel.isCollapsed || !sel.rangeCount) {
+        if (!commentBox || commentBox.hidden) hideAll();
+        return;
+      }
+      const text = String(sel.toString() || "").trim();
+      if (!text) {
+        if (!commentBox || commentBox.hidden) hideAll();
+        return;
+      }
+      const range = sel.getRangeAt(0);
+      const common = range.commonAncestorContainer;
+      const node = common?.nodeType === 1 ? common : common?.parentElement;
+      if (!node || !body.contains(node)) {
+        if (!commentBox || commentBox.hidden) hideAll();
+        return;
+      }
+      const rect = range.getBoundingClientRect();
+      if (!rect || (rect.width === 0 && rect.height === 0)) { hideAll(); return; }
+      activeSel = { text, fileLabel: currentFileLabel() };
+      const el = ensurePop();
+      el.hidden = false;
+      const top = rect.bottom + 42 < window.innerHeight ? rect.bottom + 8 : Math.max(48, rect.top - 40);
+      const left = Math.min(window.innerWidth - 130, Math.max(120, rect.left + rect.width / 2));
+      el.style.top = `${Math.round(top)}px`;
+      el.style.left = `${Math.round(left)}px`;
+    }
+
+    body.addEventListener("mouseup", () => setTimeout(updateFromSelection, 0));
+    body.addEventListener("keyup", () => setTimeout(updateFromSelection, 0));
+    body.addEventListener("scroll", () => { if (!commentBox || commentBox.hidden) hideAll(); }, { passive: true, capture: true });
+    document.addEventListener("mousedown", (e) => {
+      if (pop && !pop.hidden && !pop.contains(e.target) && (!commentBox || !commentBox.contains(e.target))) {
+        hideAll();
+      }
+    });
+    document.addEventListener("keydown", (e) => {
+      if (!activeSel || !pop || pop.hidden) return;
+      const tag = document.activeElement?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || document.activeElement?.isContentEditable) return;
+      if (e.key === "Escape") { e.preventDefault(); hideAll(); }
+      else if ((e.key === "c" || e.key === "C") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        openCommentBox();
+      } else if ((e.key === "l" || e.key === "L") && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        addSelectionToChat("");
+      }
+    });
+    window.addEventListener("resize", hideAll);
+  })();
 

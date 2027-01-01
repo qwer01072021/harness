@@ -646,6 +646,37 @@ import { esc } from "./00-core.js";
     return `<div class="md-table-wrap"><table class="md-table"><thead>${headHtml}</thead><tbody>${bodyHtml}</tbody></table></div>`;
   }
 
+  function buildStageSummaryCard(rawBody) {
+    const lines = String(rawBody || "")
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (!lines.length) return "";
+    const pills = [];
+    const hasDone = lines.some((l) => /完成|通过|成功|已确认/.test(l));
+    const hasPit = lines.some((l) => /踩坑|原因|已排除|修复|回退/.test(l));
+    const hasVerify = lines.some((l) => /验证|测试|构建/.test(l));
+    const hasPending = lines.some((l) => /待你确认|未验证|待确认|需你/.test(l));
+    if (hasDone) pills.push(`<span class="ss-pill ss-pill--ok">已完成</span>`);
+    if (hasPit) pills.push(`<span class="ss-pill ss-pill--warn">原因/踩坑</span>`);
+    if (hasVerify) pills.push(`<span class="ss-pill ss-pill--accent">验证</span>`);
+    if (hasPending) pills.push(`<span class="ss-pill ss-pill--warn">待确认</span>`);
+    const rowsHtml = lines
+      .map((line) => {
+        const clean = line.replace(/^[-*•]\s+/, "");
+        const dotCls = /待你确认|未验证|待确认/.test(clean)
+          ? "ss-dot--warn"
+          : /踩坑|原因|已排除|失败/.test(clean)
+            ? "ss-dot--amber"
+            : /验证|测试|构建/.test(clean)
+              ? "ss-dot--accent"
+              : "ss-dot--ok";
+        return `<div class="ss-row"><span class="ss-dot ${dotCls}"></span><span class="ss-row__txt">${renderInlineMarkdown(clean)}</span></div>`;
+      })
+      .join("");
+    return `<details class="stage-summary-card"><summary class="stage-summary-card__head"><span class="stage-summary-card__chev">›</span><span class="stage-summary-card__title">阶段总结</span>${pills.slice(0, 3).join("")}<span class="stage-summary-card__hint">展开</span></summary><div class="stage-summary-card__body">${rowsHtml}</div></details>`;
+  }
+
   export function renderMarkdown(raw) {
     const blocks = [];
     let text = String(raw || "").replace(/\r\n?/g, "\n").replace(/```([\w.-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
@@ -654,6 +685,18 @@ import { esc } from "./00-core.js";
       blocks.push(`<pre><div class="code-head"><span class="code-lang">${esc(langLbl)}</span><span class="code-head__acts"><button class="wrap-btn" type="button">换行</button><button class="copy-btn" type="button">复制</button></span></div><code>${highlightCodeHtml(code, lang)}</code></pre>`);
       return `\n\n\u0000BLOCK_${idx}\u0000\n\n`;
     });
+
+    // Collapse [阶段总结] / 【阶段总结】 sections into compact expandable cards (default collapsed)
+    text = text.replace(
+      /(?:^|\n)(?:[\[【]阶段总结[\]】]|#{1,3}\s*阶段总结)[ \t]*\n((?:[ \t]*[-*•][^\n]*(?:\n|$))+)/g,
+      (_, body) => {
+        const card = buildStageSummaryCard(body);
+        if (!card) return _;
+        const idx = blocks.length;
+        blocks.push(card);
+        return `\n\n\u0000BLOCK_${idx}\u0000\n\n`;
+      }
+    );
 
     // Extract GFM tables before paragraph splitting so rows stay cleanly grouped
     const lines = text.split("\n");

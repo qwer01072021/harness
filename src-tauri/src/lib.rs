@@ -26,8 +26,9 @@ use tokio::sync::{oneshot, Mutex, Notify};
 
 use crate::browser::BrowserManager;
 use crate::chat::{
-    build_system_prompt, compact_conversation_history, get_context_breakdown_data, run_chat_turn,
-    run_side_chat_turn,
+    build_dynamic_context, build_system_prompt, compact_conversation_history,
+    get_context_breakdown_data, prune_old_reasoning_now, run_chat_turn, run_side_chat_turn,
+    sync_dynamic_context,
 };
 use crate::config_store::{
     read_raw_config_file, save_knobs_to_config, save_raw_config_file, scan_local_configs,
@@ -1351,28 +1352,63 @@ async fn sync_conversation(
     session_tokens: Option<u64>,
 ) -> Result<(), String> {
     state.cancel_flag.store(true, Ordering::Relaxed);
-    let mut sess = state.session.lock().await;
-    if sess.busy {
-        return Err("Cannot switch conversation while busy.".into());
-    }
-    if let Some(wd) = workdir {
-        let p = PathBuf::from(wd.trim());
-        if p.is_dir() {
-            if let Ok(canon) = std::fs::canonicalize(&p) {
-                sess.workdir = normalize_display_path(&canon);
+    let (model_name, builtin_override, custom_prompt, effective_workdir) = {
+        let mut sess = state.session.lock().await;
+        if sess.busy {
+            return Err("Cannot switch conversation while busy.".into());
+        }
+        if let Some(wd) = workdir {
+            let p = PathBuf::from(wd.trim());
+            if p.is_dir() {
+                if let Ok(canon) = std::fs::canonicalize(&p) {
+                    sess.workdir = normalize_display_path(&canon);
+                }
             }
         }
-    }
+        (
+            sess.model_name.clone(),
+            sess.builtin_prompt_override.clone(),
+            sess.custom_system_prompt.clone(),
+            sess.workdir.clone(),
+        )
+    };
     let layout = state.settings.lock().await.workspace_layout.clone();
-    let sys_prompt = build_system_prompt(&sess.model_name, &sess.builtin_prompt_override, &sess.custom_system_prompt, Some(&sess.workdir), &layout);
-    let msgs = build_sync_messages(&sys_prompt, turns);
-    sess.messages = msgs;
-    sess.always_allowed_tools.clear();
-    sess.workdir_announced = sess.messages.len() > 1;
-    sess.turn_count = turn_count.unwrap_or(0);
-    sess.step_count = step_count.unwrap_or(0);
-    sess.session_tokens = session_tokens.unwrap_or(0);
-    sess.session_changed_files.clear();
+    let dyn_ctx = {
+        let mcp = state.mcp.lock().await;
+        build_dynamic_context(&effective_workdir, &mcp)
+    };
+    let sys_prompt = build_system_prompt(
+        &model_name,
+        &builtin_override,
+        &custom_prompt,
+        Some(&effective_workdir),
+        &layout,
+    );
+    let mut msgs = build_sync_messages(&sys_prompt, turns);
+    // Keep canonical dynamic context at messages[1] on resumed conversations so prefix KV
+    // stays consistent across turns and the right context panel shows injected tokens immediately.
+    if !dyn_ctx.trim().is_empty() {
+        let dyn_msg = json!({
+            "role": "system",
+            "content": format!("{}\n{}", crate::chat::DYN_CONTEXT_MARKER, dyn_ctx.trim()),
+        });
+        msgs.insert(1.min(msgs.len()), dyn_msg);
+    } else {
+        sync_dynamic_context(&mut msgs, &dyn_ctx);
+    }
+    {
+        let mut sess = state.session.lock().await;
+        if sess.busy {
+            return Err("Cannot switch conversation while busy.".into());
+        }
+        sess.messages = msgs;
+        sess.always_allowed_tools.clear();
+        sess.workdir_announced = sess.messages.len() > 2;
+        sess.turn_count = turn_count.unwrap_or(0);
+        sess.step_count = step_count.unwrap_or(0);
+        sess.session_tokens = session_tokens.unwrap_or(0);
+        sess.session_changed_files.clear();
+    }
     state.inject_queue.lock().await.clear();
     Ok(())
 }
@@ -2844,6 +2880,13 @@ async fn compact_conversation(
 }
 
 #[tauri::command]
+async fn prune_old_reasoning(
+    state: tauri::State<'_, Arc<SharedState>>,
+) -> Result<Value, String> {
+    prune_old_reasoning_now(&state).await
+}
+
+#[tauri::command]
 async fn get_log_tail(log_path: String) -> Result<String, String> {
     read_log_tail(&PathBuf::from(log_path), 24_576)
 }
@@ -3127,6 +3170,7 @@ pub fn run() {
             set_serving_config,
             clear_chat,
             compact_conversation,
+            prune_old_reasoning,
             send_chat,
             stop_chat,
             resolve_tool_confirm,

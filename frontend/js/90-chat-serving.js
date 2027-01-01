@@ -76,26 +76,47 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     } catch (e) {}
   }
 
+  function extractSuggestionSnippet(text, maxChars = 560) {
+    const s = String(text || "").trim();
+    if (s.length <= maxChars) return s;
+    const summaryIdx = s.search(/[\[【]阶段总结[\]】]|#{1,3}\s*阶段总结/);
+    if (summaryIdx >= 0) {
+      const fromSummary = s.slice(summaryIdx);
+      if (fromSummary.length <= maxChars) return fromSummary;
+      return `${fromSummary.slice(0, maxChars - 120)}\n…\n${fromSummary.slice(-120)}`;
+    }
+    const headLen = Math.floor(maxChars * 0.35);
+    const tailLen = maxChars - headLen - 4;
+    return `${s.slice(0, headLen)}\n…\n${s.slice(-tailLen)}`;
+  }
+
   export async function maybeGenerateSuggestion(conv) {
     if (!conv || !appState.settings.next_turn_suggestion) return;
     const entries = conv.entries || [];
     const tail = entries.slice(-4).filter((e) => e.role === "user" || e.role === "assistant");
     if (tail.length < 2) return;
     const summary = tail
-      .map((e) => `${e.role === "user" ? "用户" : "助手"}：${String(e.text || e.answer || "").slice(0, 260)}`)
+      .map((e) => {
+        const raw = e.role === "user" ? (e.text || "") : (e.answer || e.text || "");
+        const maxLen = e.role === "user" ? 220 : 600;
+        return `${e.role === "user" ? "用户" : "助手"}：${extractSuggestionSnippet(raw, maxLen)}`;
+      })
       .join("\n");
     const mySeq = ++suggestionSeq;
     const targetId = conv.id;
     try {
       const raw = await invoke("quick_complete", {
-        system: "你是对话输入预测助手。根据最近一轮对话，预测用户最可能发出的下一句简短中文指令或追问（不超过 28 个字，一句完整的话）。只输出这句话本身，不要引号、序号或解释。",
+        system: "你是对话输入预测助手。请仔细阅读助手回复末尾（尤其是阶段总结/验证结果/待确认事项）。如果任务已经完全做完且没有后续待办、确认或待验证项，只输出 NONE；如果助手提出了明确待确认项（如是否删除临时文件、是否安装、重启验证）或仍有合理下一步，请预测用户最可能发出的下一句简短中文指令（不超过 28 个字，一句完整的话）。切勿再问“怎么修复”已解决的问题。只输出这句话本身或 NONE，不要引号、序号或解释。",
         user: summary,
         maxTokens: 64,
       });
       if (mySeq !== suggestionSeq || appState.busy || appState.activeConvId !== targetId) return;
       if (($("prompt-input")?.value || "").trim()) return;
       const text = cleanOneLine(raw, 48);
-      if (!text || text.length < 2) return;
+      if (!text || text.length < 2 || /^(none|null|无|无需|没有|已完成)$/i.test(text)) {
+        clearSuggestion();
+        return;
+      }
       activeSuggestionText = text;
       const txtEl = $("suggestion-text");
       const bar = $("suggestion-bar");
@@ -362,11 +383,22 @@ import { renderPlugins } from "./60-plugins-mcp.js";
   async function openFilePreviewInDock(absPath) {
     const clean = stripWinPrefix(absPath || "");
     if (!clean) return;
-    const p = await invoke("read_preview_file_abs", { path: clean });
+    const [p, snapRes] = await Promise.all([
+      invoke("read_preview_file_abs", { path: clean }),
+      invoke("list_file_snapshots").catch(() => ({ snapshots: [] })),
+    ]);
     const resolved = stripWinPrefix(p.abs_path || clean);
     if (!isPathInsideWorkdir(resolved)) {
       registerExternalFile({ abs_path: resolved, rel_path: resolved });
     }
+    const snaps = Array.isArray(snapRes?.snapshots) ? snapRes.snapshots : [];
+    const normRes = resolved.replace(/\\/g, "/").toLowerCase();
+    const matchSnap = snaps.find((s) => String(s.abs_path || "").replace(/\\/g, "/").toLowerCase() === normRes);
+    let diffPayload = null;
+    if (matchSnap) {
+      diffPayload = await invoke("get_file_snapshot_diff", { id: matchSnap.id }).catch(() => null);
+    }
+    const hasDiff = Boolean(diffPayload && typeof diffPayload.diff === "string" && diffPayload.diff.trim());
     openPreviewDrawer({
       title: baseFileName(resolved) || resolved,
       url: resolved,
@@ -376,6 +408,11 @@ import { renderPlugins } from "./60-plugins-mcp.js";
       text: p.kind === "text" ? p.content : null,
       binary: p.kind === "binary",
       truncated: Boolean(p.truncated),
+      diffText: hasDiff ? diffPayload.diff : null,
+      diffSnapshotId: hasDiff && matchSnap?.can_undo ? matchSnap.id : "",
+      diffAdded: hasDiff ? Number(diffPayload.added || 0) : 0,
+      diffRemoved: hasDiff ? Number(diffPayload.removed || 0) : 0,
+      diffViewMode: hasDiff ? "diff" : "raw",
     });
   }
 
@@ -460,14 +497,45 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     return `正在调用 ${n}`;
   }
 
+  function formatToolCardMeta(name) {
+    const n = String(name || "");
+    if (n.startsWith("browser_")) return { icon: "globe", label: "浏览器操作" };
+    if (n.startsWith("mcp__")) return { icon: "plug", label: n.split("__").slice(-1)[0] || "MCP" };
+    const map = {
+      run_command: { icon: "terminal", label: "执行命令" },
+      read_file: { icon: "file", label: "读取文件" },
+      write_file: { icon: "file", label: "写入文件" },
+      edit_file: { icon: "file", label: "编辑文件" },
+      list_dir: { icon: "folder", label: "浏览目录" },
+      glob_files: { icon: "search", label: "查找文件" },
+      search_text: { icon: "search", label: "搜索内容" },
+      web_search: { icon: "globe", label: "联网搜索" },
+      fetch_url: { icon: "globe", label: "读取网页" },
+      job_status: { icon: "terminal", label: "检查任务" },
+      stop_job: { icon: "terminal", label: "停止任务" },
+      todo_write: { icon: "check", label: "更新清单" },
+      ask_user: { icon: "circle", label: "等待确认" },
+      subagent: { icon: "spark", label: "子助手" },
+      use_skill: { icon: "spark", label: "加载技能" },
+    };
+    return map[n] || { icon: "terminal", label: n || "工具" };
+  }
+
   export function buildToolCardElement(t) {
     const tc = document.createElement("div");
     const isRunning = t.status === "running";
     const isFailed = !isRunning && t.ok === false;
-    tc.className = "tool-card" + (isFailed ? " is-failed" : "");
+    tc.className = "tool-card" + (isFailed ? " is-failed" : "") + (isRunning ? " is-running" : "");
     const argStr = JSON.stringify(t.args || {});
-    const badgeCls = isRunning ? "tool-badge--run" : isFailed ? "tool-badge--err" : "tool-badge--ok";
-    const badgeTxt = isRunning ? "运行中" : isFailed ? "失败" : "成功";
+    const meta = formatToolCardMeta(t.name);
+    const exitCode = (!isRunning && t.result && typeof t.result.exit_code === "number" && t.result.exit_code !== 0)
+      ? `<span class="tool-exit-tag">exit ${t.result.exit_code}</span>`
+      : "";
+    const statusIcon = isRunning
+      ? `<span class="tool-status-ico tool-status-ico--run" aria-label="运行中"></span>`
+      : isFailed
+        ? `<span class="tool-status-ico tool-status-ico--err" title="失败">×</span>`
+        : `<span class="tool-status-ico tool-status-ico--ok" title="成功">✓</span>`;
     const bodyTxt = isRunning
       ? `ARGS:\n${argStr}`
       : `ARGS:\n${argStr}\n\nRESULT:\n${JSON.stringify(t.result || {}, null, 2)}`;
@@ -480,11 +548,13 @@ import { renderPlugins } from "./60-plugins-mcp.js";
       ? `<button class="st-btn st-btn--xs tool-snap-btn" type="button" data-tc-diff="${esc(snapId)}" title="查看逐行 Diff">Diff</button><button class="st-btn st-btn--xs tool-snap-btn" type="button" data-tc-undo="${esc(snapId)}" data-tc-file="${esc(String(fileLabel || ""))}" title="撤销此操作">撤销</button>`
       : "";
     tc.innerHTML = `
-      <div class="tool-card__head">
-        <span class="tool-card__name">${esc(t.name)}</span>
-        <span class="tool-card__preview">${esc(String(shortPreview))}</span>
+      <div class="tool-card__head" title="${esc(t.name)}">
+        <span class="tool-card__ico">${uiIcon(meta.icon, "ui-ico--xs")}</span>
+        <span class="tool-card__name">${esc(meta.label)}</span>
+        <code class="tool-card__preview">${esc(String(shortPreview))}</code>
+        ${exitCode}
         ${snapBtns}
-        <span class="tool-badge ${badgeCls}">${badgeTxt}</span>
+        ${statusIcon}
       </div>
       <div class="tool-card__body">${esc(bodyTxt)}</div>`;
     return tc;
@@ -827,11 +897,28 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     todoEl.className = "todo-card";
     todoEl.hidden = true;
 
-    // Slim header bar: status/time on left, collapsed thinking toggle on right
+    // Slim header bar: 3-state animated status pill on left, collapsed thinking toggle on right
     const summaryBar = document.createElement("div");
     summaryBar.className = "work-bar";
+    summaryBar.dataset.workState = "idle";
     summaryBar.innerHTML = `
-      <span class="work-bar__label">准备中…</span>
+      <div class="work-bar__main">
+        <span class="work-bar__fx" aria-hidden="true">
+          <span class="wb-orb"></span>
+          <span class="wb-spinner"></span>
+          <span class="wb-done-wrap">
+            <span class="wb-ring wb-ring--1"></span>
+            <span class="wb-ring wb-ring--2"></span>
+            <span class="wb-done-badge">
+              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path class="wb-check-path" d="M5 13l4 4L19 7"/></svg>
+            </span>
+          </span>
+        </span>
+        <span class="work-bar__label">准备中…</span>
+        <span class="work-bar__meta-pill" hidden></span>
+        <span class="work-bar__wave" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      </div>
+      <span class="work-bar__beam" aria-hidden="true"></span>
       <details class="think-toggle-wrap" hidden>
         <summary class="think-toggle">
           <span class="think-toggle__label">思考过程</span>
@@ -906,15 +993,23 @@ import { renderPlugins } from "./60-plugins-mcp.js";
   }
 
   export function startWorkTicker(a) {
+    if (a.summaryEl) a.summaryEl.dataset.workState = "idle";
     a.ticker = setInterval(() => {
       const sec = Math.max(0, Math.round((Date.now() - a.startedAt) / 1000));
       let hint = " · 思考中";
+      let isActive = false;
       if (a.activeToolName) {
         hint = ` · 正在执行 ${a.activeToolName}`;
+        isActive = true;
       } else if (a.streamPhase === "calling_tool") {
         hint = " · 正在准备工具调用";
+        isActive = true;
       } else if (a.streamPhase === "drafting") {
         hint = a.draftChars > 0 ? ` · 正在整理回复（${a.draftChars} 字）` : " · 正在整理回复";
+        isActive = true;
+      }
+      if (a.summaryEl) {
+        a.summaryEl.dataset.workState = isActive ? "running" : "idle";
       }
       a.summaryLabel.textContent = `正在工作 ${sec} 秒${hint}`;
       const todoTime = a.todoEl?.querySelector(".todo-card__time");
@@ -935,7 +1030,18 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     const text = toolCnt > 0
       ? `${statusLabel} · ${toolCnt} 步操作 · ${fmtSecs(ms)}`
       : `${statusLabel} · ${fmtSecs(ms)}`;
-    a.summaryLabel.textContent = text;
+    a.summaryLabel.textContent = statusLabel;
+    if (a.summaryEl) {
+      a.summaryEl.dataset.workState = "done";
+      a.summaryEl.classList.remove("is-settled");
+      const metaPill = a.summaryEl.querySelector(".work-bar__meta-pill");
+      if (metaPill) {
+        metaPill.textContent = toolCnt > 0 ? `${toolCnt} 步 · ${fmtSecs(ms)}` : fmtSecs(ms);
+        metaPill.hidden = false;
+      }
+      // After the completion glow finishes (~1.5s), settle into a calm static state
+      setTimeout(() => a.summaryEl?.classList.add("is-settled"), 1550);
+    }
     if (Array.isArray(a.todos) && a.todos.length) {
       renderTodoStages(a.todoEl, a.todos, ms, { finished: true });
     } else {
@@ -1117,7 +1223,10 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     const attHtml = Array.isArray(userEnt.attachments) && userEnt.attachments.length
       ? `<div class="msg__atts">${userEnt.attachments.map((a) => `<span class="msg__att-tag">${esc(a.name)}</span>`).join("")}</div>`
       : "";
-    userMsg.innerHTML = `${steerHtml}${quoteHtml}${attHtml}<div class="msg__bubble">${esc(userEnt.text || "(已附加文件)")}</div>`;
+    const bubbleHtml = (userEnt.text || userEnt.attachments?.length || !userEnt.quote)
+      ? `<div class="msg__bubble">${esc(userEnt.text || "(已附加文件)")}</div>`
+      : "";
+    userMsg.innerHTML = `${steerHtml}${quoteHtml}${attHtml}${bubbleHtml}`;
     userMsg.append(buildMessageFooter(userEnt, userIdx));
     $("chat-thread").append(userMsg);
   }
@@ -1126,7 +1235,8 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     e.preventDefault();
     const text = $("prompt-input").value.trim();
     const atts = appState.attachments.slice();
-    if (!text && !atts.length) return;
+    const hasQuote = Boolean(appState.pendingQuote?.text);
+    if (!text && !atts.length && !hasQuote) return;
 
     if (appState.busy) {
       const mode = appState.settings.while_busy || "queue";
@@ -1237,7 +1347,11 @@ import { renderPlugins } from "./60-plugins-mcp.js";
   function formatPromptWithQuote(text, quote) {
     if (!quote) return text;
     const roleLabel = quote.role === "assistant" ? "助手" : "用户";
-    return `> 引用(${roleLabel}): ${quote.text}\n\n${text}`;
+    const body = String(text || "").trim();
+    if (!body) {
+      return `> 引用(${roleLabel}): ${quote.text}\n\n请按以上引用内容继续处理。`;
+    }
+    return `> 引用(${roleLabel}): ${quote.text}\n\n${body}`;
   }
 
   async function steerMessageNow(text, atts = [], quote = null, existingId = null) {

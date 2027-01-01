@@ -631,13 +631,17 @@ import { buildSyncTurns, formatConversationHtml, formatConversationJson, formatC
     return text;
   }
 
-  export function setPendingQuote(role, text) {
+  export function setPendingQuote(role, text, opts = {}) {
     const raw = String(text || "").replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
     if (!raw) return;
-    const stored = raw.slice(0, 1200);
-    const preview = raw.replace(/\s+/g, " ");
-    patchState({ pendingQuote: { role, text: stored } });
-    $("quote-banner-text").textContent = preview.length > 90 ? preview.slice(0, 90) + "…" : preview;
+    const stored = raw.slice(0, 2400);
+    const prev = opts.append ? appState.pendingQuote : null;
+    const nextText = prev?.text
+      ? `${prev.text}\n\n---\n\n${stored}`.slice(0, 3200)
+      : stored;
+    const preview = nextText.replace(/\s+/g, " ");
+    patchState({ pendingQuote: { role: role || prev?.role || "assistant", text: nextText } });
+    $("quote-banner-text").textContent = preview.length > 96 ? preview.slice(0, 96) + "…" : preview;
     $("quote-banner").hidden = false;
     $("prompt-input").focus();
   }
@@ -858,7 +862,10 @@ import { buildSyncTurns, formatConversationHtml, formatConversationJson, formatC
         const attHtml = Array.isArray(ent.attachments) && ent.attachments.length
           ? `<div class="msg__atts">${ent.attachments.map((a) => `<span class="msg__att-tag">${esc(a.name)}</span>`).join("")}</div>`
           : "";
-        userMsg.innerHTML = `${steerHtml}${quoteHtml}${attHtml}<div class="msg__bubble">${esc(ent.text || "(已附加文件)")}</div>`;
+        const bubbleHtml = (ent.text || ent.attachments?.length || !ent.quote)
+          ? `<div class="msg__bubble">${esc(ent.text || "(已附加文件)")}</div>`
+          : "";
+        userMsg.innerHTML = `${steerHtml}${quoteHtml}${attHtml}${bubbleHtml}`;
         userMsg.append(buildMessageFooter(ent, idx));
         thread.append(userMsg);
       } else {
@@ -896,6 +903,10 @@ import { buildSyncTurns, formatConversationHtml, formatConversationJson, formatC
         if (Array.isArray(ent.previews)) ent.previews.forEach((p) => upsertPreviewArtifact(card.previewsWrap, p, ent.previews));
         card.answerText = ent.text || "";
         card.summaryLabel.textContent = ent.summaryText || `已完成 · ${fmtSecs(ent.elapsedMs || 1000)}`;
+        if (card.summaryEl) {
+          card.summaryEl.dataset.workState = "done";
+          card.summaryEl.classList.add("is-settled");
+        }
         card.footEl.replaceWith(buildMessageFooter(ent, idx));
       }
     });

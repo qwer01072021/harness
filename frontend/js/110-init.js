@@ -13,6 +13,65 @@ import { initContextModule } from "./95-context.js";
 import { initPalette } from "./105-palette.js";
 import { applyBackground, bindBackgroundControls, restoreBackground } from "./96-background.js";
 
+  // ---- Reasoning Prune Light Banner (triggered when old reasoning >= 32K chars) ----
+  const mutedPruneThresholdByConv = new Map();
+  let lastPrunePayload = null;
+  function hideReasoningPruneBar() {
+    const bar = $("reasoning-prune-bar");
+    if (bar) bar.hidden = true;
+  }
+  function showReasoningPruneBar(payload) {
+    const bar = $("reasoning-prune-bar");
+    const titleEl = $("reasoning-prune-title");
+    if (!bar || !payload) return;
+    const convId = appState.activeConvId || "";
+    const chars = Number(payload.chars || 0);
+    const mutedUntil = mutedPruneThresholdByConv.get(convId) || 0;
+    if (chars > 0 && mutedUntil > 0 && chars < mutedUntil) return;
+    lastPrunePayload = payload;
+    const estTok = Number(payload.est_tokens || Math.round(chars / 3.2));
+    const kChars = (chars / 1000).toFixed(1);
+    const kTok = (estTok / 1000).toFixed(1);
+    if (titleEl) {
+      titleEl.textContent = `较早 ${payload.count || ""} 条思考链已达 ${kChars}K 字符（约 ${kTok}K 词元）`;
+    }
+    bar.hidden = false;
+  }
+  $("reasoning-prune-skip-btn")?.addEventListener("click", () => {
+    const convId = appState.activeConvId || "";
+    const chars = Number(lastPrunePayload?.chars || 32000);
+    mutedPruneThresholdByConv.set(convId, chars + 16000);
+    hideReasoningPruneBar();
+    toast("已保留旧思考链，暂不触发重新预填充");
+  });
+  $("reasoning-prune-close-btn")?.addEventListener("click", () => {
+    const convId = appState.activeConvId || "";
+    const chars = Number(lastPrunePayload?.chars || 32000);
+    mutedPruneThresholdByConv.set(convId, chars + 16000);
+    hideReasoningPruneBar();
+  });
+  $("reasoning-prune-confirm-btn")?.addEventListener("click", async () => {
+    const btn = $("reasoning-prune-confirm-btn");
+    if (btn) btn.disabled = true;
+    try {
+      const res = await invoke("prune_old_reasoning");
+      hideReasoningPruneBar();
+      const cleared = Number(res?.cleared || 0);
+      const estTok = Number(res?.est_tokens || 0);
+      if (cleared > 0) {
+        toast(`已清理 ${cleared} 条旧思考链，释放约 ${(estTok / 1000).toFixed(1)}K 词元`);
+      } else {
+        toast("当前没有需要清理的旧思考链");
+      }
+      refreshDockContext();
+      refreshRuntime();
+    } catch (err) {
+      toast(String(err));
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
   export async function init() {
     initContextModule();
     initPalette();
@@ -377,6 +436,9 @@ import { applyBackground, bindBackgroundControls, restoreBackground } from "./96
       });
       await tauriEvent.listen("chat:steer_cancelled", ({ payload }) => {
         handleSteerCancelledEvent(payload);
+      });
+      await tauriEvent.listen("chat:reasoning_prune_prompt", ({ payload }) => {
+        showReasoningPruneBar(payload);
       });
       await tauriEvent.listen("chat:done", async ({ payload }) => {
         flushStreamRender();

@@ -171,14 +171,6 @@
       </div>
 
       <div class="st-topbar__right" data-tauri-drag-region>
-        <div class="topbar-perf" id="topbar-perf" data-tauri-drag-region title="生成速度 · Prefill 速度 | 上下文占用 / 总上限">
-          <span id="top-perf-speed" data-tauri-drag-region>0.0 tok/s · 0 ppts</span>
-          <span class="topbar-perf__sep" data-tauri-drag-region>|</span>
-          <span id="top-perf-ctx" data-tauri-drag-region>0 / 262.1K</span>
-          <span class="topbar-ctx-bar" data-tauri-drag-region>
-            <span class="topbar-ctx-bar__fill" id="top-ctx-fill" style="width:0%"></span>
-          </span>
-        </div>
         <div class="topbar-actions" aria-label="快捷工具">
           <button class="dock-icon-btn" id="open-palette-btn" type="button" title="命令面板 (Ctrl+K)">
             <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7">
@@ -381,17 +373,30 @@
                   <span class="loop-banner__text" id="loop-banner-text">定时循环运行中</span>
                   <button class="st-btn st-btn--xs st-btn--danger" id="loop-stop-btn" type="button">停止循环</button>
                 </div>
-                <div class="quote-banner" id="quote-banner" hidden>
-                  <div class="quote-banner__body">
-                    <span class="quote-banner__tag">引用回复</span>
-                    <span class="quote-banner__text" id="quote-banner-text"></span>
+                <div class="reasoning-prune-bar" id="reasoning-prune-bar" hidden>
+                  <div class="reasoning-prune-bar__left">
+                    <span class="reasoning-prune-bar__ico" aria-hidden="true">✦</span>
+                    <div class="reasoning-prune-bar__text">
+                      <div class="reasoning-prune-bar__title" id="reasoning-prune-title">较早思考链已累计 32K+ 字符</div>
+                      <div class="reasoning-prune-bar__sub">清理后可释放上下文空间；下轮会重新预填充一次</div>
+                    </div>
                   </div>
-                  <button class="icon-btn icon-btn--xs" id="quote-clear-btn" type="button" title="取消引用"><svg class="ui-ico ui-ico--xs" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+                  <div class="reasoning-prune-bar__acts">
+                    <button class="rp-btn rp-btn--ghost" id="reasoning-prune-skip-btn" type="button">暂不清理</button>
+                    <button class="rp-btn rp-btn--primary" id="reasoning-prune-confirm-btn" type="button">立即清理</button>
+                    <button class="icon-btn icon-btn--xs" id="reasoning-prune-close-btn" type="button" title="忽略"><svg class="ui-ico ui-ico--xs" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+                  </div>
                 </div>
                 <div class="approval-dock" id="approval-dock" hidden></div>
                 <div class="staging-dock" id="staging-dock" hidden></div>
                 <form class="composer" id="composer">
-                  <div class="attachments-row" id="attachments-row" hidden></div>
+                  <div class="quote-banner" id="quote-banner" hidden>
+                    <div class="quote-banner__body">
+                      <span class="quote-banner__tag">引用回复</span>
+                      <span class="quote-banner__text" id="quote-banner-text"></span>
+                    </div>
+                    <button class="icon-btn icon-btn--xs" id="quote-clear-btn" type="button" title="取消引用"><svg class="ui-ico ui-ico--xs" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+                  </div>
                   <div class="suggestion-bar" id="suggestion-bar" hidden>
                     <button class="suggestion-bar__main" id="suggestion-accept-btn" type="button" title="按 Tab 或点击填入草稿">
                       <span class="suggestion-bar__tag">建议</span>
@@ -400,6 +405,7 @@
                     </button>
                     <button class="icon-btn icon-btn--xs" id="suggestion-dismiss-btn" type="button" title="忽略建议"><svg class="ui-ico ui-ico--xs" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
                   </div>
+                  <div class="attachments-row" id="attachments-row" hidden></div>
                   <textarea id="prompt-input" rows="1" placeholder="输入指令或问题（/ 呼出命令，Ctrl+Shift+A 添加文件，Enter 发送）…"></textarea>
                   <div class="composer-bar">
                     <button class="composer-plus-btn" id="plus-btn" type="button" title="添加文件、文件夹或命令"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -715,13 +721,17 @@
             <textarea class="cfg-json-textarea" id="cfg-json-textarea" spellcheck="false"></textarea>
           </div>
 
-          <!-- Reordered 5-Tab Bar: Model Config FIRST, Serving & Port LAST -->
+          <!-- Unified 8-Tab Bar: Model Config (1-5) + File / Connection / Prompt (6-8) -->
           <div class="cfg-tabs" id="cfg-tabs" role="tablist" aria-label="模型配置分区">
             <button type="button" role="tab" class="cfg-tab is-active" data-cfg-tab="core">1. 模型与思考</button>
             <button type="button" role="tab" class="cfg-tab" data-cfg-tab="memory">2. 显存与上下文</button>
             <button type="button" role="tab" class="cfg-tab" data-cfg-tab="speed">3. 加速与投机</button>
             <button type="button" role="tab" class="cfg-tab" data-cfg-tab="env">4. 高级环境变量</button>
             <button type="button" role="tab" class="cfg-tab" data-cfg-tab="serving">5. 服务与端口</button>
+            <span class="cfg-tabs__sep" aria-hidden="true"></span>
+            <button type="button" role="tab" class="cfg-tab" data-cfg-tab="file">6. 设置文件</button>
+            <button type="button" role="tab" class="cfg-tab" data-cfg-tab="connect">7. 连接信息</button>
+            <button type="button" role="tab" class="cfg-tab" data-cfg-tab="prompt">8. 提示词与规则</button>
           </div>
 
           <div id="cfg-form" class="cfg-groups">
@@ -1286,56 +1296,64 @@
                   </div>
                 </div>
               </section>
-          </div>
-
-          <!-- Settings File & Extra Panels -->
-          <div class="cfg-bottom-grid">
-            <div class="cfg-mini-card cfg-file-card">
-              <div class="cfg-mini-card__head">
-                <strong>设置文件</strong>
-                <span class="muted">下次启动模型时生效</span>
-              </div>
-              <div class="row-gap" style="flex-wrap:wrap;">
-                <button class="st-btn st-btn--sm" id="cfg-reveal-file-btn" type="button">所在目录</button>
-                <button class="st-btn st-btn--sm" id="cfg-inline-json-btn" type="button">软件内修改</button>
-                <button class="st-btn st-btn--sm cfg-pill-open-btn" id="cfg-open-file-btn" type="button">打开设置文件</button>
-              </div>
-            </div>
-
-            <details class="cfg-group cfg-mini-accordion">
-              <summary class="cfg-group__summary">
-                <span>模型后端连接信息</span>
-                <span class="muted">端点 / 端口 / 运行时详情</span>
-              </summary>
-              <div class="cfg-group__body">
-                <dl class="kv-list" id="api-info-list"></dl>
-              </div>
-            </details>
-          </div>
-
-          <details class="cfg-group">
-            <summary class="cfg-group__summary">
-              <span>系统提示词与自定义规则</span>
-              <span class="muted">内置指令与个人附加规则（立即生效）</span>
-            </summary>
-            <div class="cfg-group__body">
-              <div class="row-gap" style="justify-content:flex-end;margin-bottom:10px;">
-                <button class="st-btn st-btn--sm st-btn--primary" id="prompt-save-btn" type="button">保存规则</button>
-              </div>
-              <details class="prompt-builtin-box">
-                <summary>查看 / 编辑内置系统提示词</summary>
-                <textarea class="st-input prompt-builtin-edit" id="builtin-prompt-input" rows="12" spellcheck="false" placeholder="内置系统提示词…"></textarea>
-                <div class="prompt-builtin-actions">
-                  <button class="st-btn st-btn--sm" id="builtin-prompt-reset-btn" type="button">恢复默认</button>
-                  <span class="muted">修改后点右上角“保存规则”生效；保存内容与默认一致时自动恢复默认。</span>
+              <!-- Tab 6: Settings File -->
+              <section class="cfg-group cfg-tab-panel" data-cfg-panel="file" hidden>
+                <div class="cfg-panel-head">
+                  <div>
+                    <div class="cfg-panel-title">设置文件</div>
+                    <span class="muted">下次启动模型时生效</span>
+                  </div>
+                  <div class="row-gap" style="flex-wrap:wrap;">
+                    <button class="st-btn st-btn--sm" id="cfg-reveal-file-btn" type="button">所在目录</button>
+                    <button class="st-btn st-btn--sm" id="cfg-inline-json-btn" type="button">软件内修改</button>
+                    <button class="st-btn st-btn--sm cfg-pill-open-btn" id="cfg-open-file-btn" type="button">打开设置文件</button>
+                  </div>
                 </div>
-              </details>
-              <label class="form-field" style="margin-top:12px;">
-                <span>自定义附加规则（可选）</span>
-                <textarea class="st-input" id="custom-prompt-input" rows="3" placeholder="例如：始终使用简体中文回答、代码优先清晰模块化、修改网页后自动检查布局与报错…"></textarea>
-              </label>
-            </div>
-          </details>
+                <div class="cfg-group__body">
+                  <p class="muted" style="margin:0;font-size:12.5px;line-height:1.6;">
+                    可直接点击「软件内修改」展开 JSON 原文编辑器，或点击「打开设置文件」用系统默认编辑器查看完整配置。修改保存后将在下次启动模型时生效。
+                  </p>
+                </div>
+              </section>
+
+              <!-- Tab 7: Backend Connection Info -->
+              <section class="cfg-group cfg-tab-panel" data-cfg-panel="connect" hidden>
+                <div class="cfg-panel-head">
+                  <div>
+                    <div class="cfg-panel-title">模型后端连接信息</div>
+                    <span class="muted">端点 / 端口 / 运行时详情</span>
+                  </div>
+                </div>
+                <div class="cfg-group__body">
+                  <dl class="kv-list" id="api-info-list"></dl>
+                </div>
+              </section>
+
+              <!-- Tab 8: System Prompt & Custom Rules -->
+              <section class="cfg-group cfg-tab-panel" data-cfg-panel="prompt" hidden>
+                <div class="cfg-panel-head">
+                  <div>
+                    <div class="cfg-panel-title">系统提示词与自定义规则</div>
+                    <span class="muted">内置指令与个人附加规则（立即生效）</span>
+                  </div>
+                  <button class="st-btn st-btn--sm st-btn--primary" id="prompt-save-btn" type="button">保存规则</button>
+                </div>
+                <div class="cfg-group__body">
+                  <details class="prompt-builtin-box">
+                    <summary>查看 / 编辑内置系统提示词</summary>
+                    <textarea class="st-input prompt-builtin-edit" id="builtin-prompt-input" rows="12" spellcheck="false" placeholder="内置系统提示词…"></textarea>
+                    <div class="prompt-builtin-actions">
+                      <button class="st-btn st-btn--sm" id="builtin-prompt-reset-btn" type="button">恢复默认</button>
+                      <span class="muted">修改后点右上角“保存规则”生效；保存内容与默认一致时自动恢复默认。</span>
+                    </div>
+                  </details>
+                  <label class="form-field" style="margin-top:12px;">
+                    <span>自定义附加规则（可选）</span>
+                    <textarea class="st-input" id="custom-prompt-input" rows="4" placeholder="例如：始终使用简体中文回答、代码优先清晰模块化、修改网页后自动检查布局与报错…"></textarea>
+                  </label>
+                </div>
+              </section>
+          </div>
         </div>
       </section>
 

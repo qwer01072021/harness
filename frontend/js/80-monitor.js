@@ -39,21 +39,28 @@ import { disconnectCloudMode, getActiveCloudMeta, revealPath, updateComposerMode
     const ppts = typeof m.prompt_tok_s === "number" ? m.prompt_tok_s : 0;
     const promptTokens = m.prompt_tokens ?? 0;
     const reusedTokens = m.reused_tokens ?? 0;
+    const ctxUsedTokens = m.ctx_used_tokens ?? promptTokens;
     const sessionTokens = m.session_tokens ?? conv.sessionTokens ?? 0;
     const cachePct = promptTokens > 0 ? Math.min(100, Math.round((reusedTokens / promptTokens) * 100)) : 0;
     const ctxLimit = appState.maxContext || 262144;
-    const ctxPct = ctxLimit > 0 ? Math.min(100, (promptTokens / ctxLimit) * 100) : 0;
+    const ctxPct = ctxLimit > 0 ? Math.min(100, (ctxUsedTokens / ctxLimit) * 100) : 0;
     const daily = loadDailyTokens();
     const isKnowledge = (appState.settings.workspace_layout || "engineering") === "knowledge";
 
-    $("top-perf-speed").textContent = isKnowledge
-      ? `${tokS.toFixed(1)} 词元/秒`
-      : `${tokS.toFixed(1)} tok/s · ${Math.round(ppts)} ppts`;
+    const topPerfSpeed = $("top-perf-speed");
+    if (topPerfSpeed) {
+      topPerfSpeed.textContent = isKnowledge
+        ? `${tokS.toFixed(1)} 词元/秒`
+        : `${tokS.toFixed(1)} tok/s · ${Math.round(ppts)} ppts`;
+    }
     const ctxLevel = ctxPct >= 88 ? "danger" : ctxPct >= 70 ? "warn" : "ok";
-    $("top-perf-ctx").textContent = `${fmtTokens(promptTokens)} / ${fmtTokens(ctxLimit)}`;
+    const topPerfCtx = $("top-perf-ctx");
+    if (topPerfCtx) topPerfCtx.textContent = `${fmtTokens(ctxUsedTokens)} / ${fmtTokens(ctxLimit)}`;
     const topCtxFill = $("top-ctx-fill");
-    topCtxFill.style.width = `${ctxPct.toFixed(1)}%`;
-    topCtxFill.dataset.level = ctxLevel;
+    if (topCtxFill) {
+      topCtxFill.style.width = `${ctxPct.toFixed(1)}%`;
+      topCtxFill.dataset.level = ctxLevel;
+    }
 
     $("cs-turns-text").textContent = isKnowledge
       ? `${turns} 轮对话 · ${tokS.toFixed(1)} 词元/秒`
@@ -181,8 +188,24 @@ import { disconnectCloudMode, getActiveCloudMeta, revealPath, updateComposerMode
         ? live.tok_s
         : (typeof hwMetrics.tok_s === "number" && hwMetrics.tok_s > 0 ? hwMetrics.tok_s : (appState.liveMetrics?.stream_tok_s || latestReq.decode_tok_s || baseM.tok_s || 0));
       const livePpts = effectivePrefillTokS(live, latestReq, baseM.prompt_tok_s || 0);
-      const livePromptTok = live.prompt_tokens ?? latestReq.prompt_tokens ?? baseM.prompt_tokens ?? 0;
-      const liveReused = live.reused ?? latestReq.reused ?? baseM.reused_tokens ?? 0;
+      // Avoid polluting active session context with engine-global quick_complete/sidechat requests.
+      const sessBusy = Boolean(sess.busy);
+      const sessPrompt = Number(baseM.prompt_tokens || 0);
+      const livePromptTok = (sessBusy && Number(live.prompt_tokens || 0) > 0)
+        ? Number(live.prompt_tokens)
+        : (sessPrompt > 0 ? sessPrompt : Number(live.prompt_tokens ?? 0));
+      const liveReused = (sessBusy && Number(live.prompt_tokens || 0) > 0)
+        ? Number(live.reused ?? baseM.reused_tokens ?? 0)
+        : Number(baseM.reused_tokens ?? 0);
+
+      let ctxUsedTokens = Number(baseM.ctx_used_tokens || 0);
+      if (!sessBusy) {
+        try {
+          const br = await invoke("get_context_breakdown", { maxContext: appState.maxContext || 262144 });
+          if (br && typeof br.total_used === "number") ctxUsedTokens = Number(br.total_used);
+        } catch {}
+      }
+      if (!ctxUsedTokens) ctxUsedTokens = livePromptTok;
 
       const merged = {
         ...baseM,
@@ -193,6 +216,7 @@ import { disconnectCloudMode, getActiveCloudMeta, revealPath, updateComposerMode
         prompt_tok_s: Number(livePpts || 0),
         prompt_tokens: Number(livePromptTok || 0),
         reused_tokens: Number(liveReused || 0),
+        ctx_used_tokens: Number(ctxUsedTokens || 0),
       };
       if (snap.metrics || Object.keys(merged).length) {
         patchState({ lastMetrics: merged });
@@ -327,8 +351,9 @@ import { disconnectCloudMode, getActiveCloudMeta, revealPath, updateComposerMode
       const stateMap = { idle: "空闲就绪", generating: "生成中", reading: "预填充提示词", unloaded: "模型未加载" };
       $("ms-state").textContent = d.connected ? (stateMap[live.state] || live.state || "运行中") : "引擎未连接";
 
-      // Context Gauge + Experts + RAM
-      const activePrompt = live.prompt_tokens ?? lastReq.prompt_tokens ?? appState.lastMetrics?.prompt_tokens ?? 0;
+      // Context Gauge + Experts + RAM (prefer active session metrics over global latestReq)
+      const activePrompt = Number(appState.lastMetrics?.ctx_used_tokens || appState.lastMetrics?.prompt_tokens || 0)
+        || Number(live.prompt_tokens ?? 0);
       const ctxPct = ctxMax > 0 ? Math.min(100, Math.round((activePrompt / ctxMax) * 100)) : 0;
       $("mon-ctx-pct").textContent = `${ctxPct}%`;
       $("mon-ctx-frac").textContent = `${fmtTokens(activePrompt)} / ${fmtTokens(ctxMax)}`;
