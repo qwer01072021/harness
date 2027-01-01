@@ -524,13 +524,14 @@ pub fn fs_tool_schemas() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
-                "name": "list_dir",
-                "description": "List files and subdirectories inside the active workspace.",
+                "name": "find_files",
+                "description": "List a directory (omit pattern) or find files matching a wildcard pattern (e.g. '*.html', 'src/**/*.rs') inside the workspace.",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "path": { "type": "string", "description": "Relative path (defaults to '.')." },
-                        "max_entries": { "type": "integer", "description": "Maximum entries (default 200)." }
+                        "path": { "type": "string", "description": "Directory relative path (default '.')." },
+                        "pattern": { "type": "string", "description": "Optional wildcard filename/path pattern." },
+                        "max_results": { "type": "integer", "description": "Maximum entries/paths (default 100)." }
                     }
                 }
             }
@@ -538,32 +539,28 @@ pub fn fs_tool_schemas() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
-                "name": "glob_files",
-                "description": "Find files by wildcard pattern (e.g. '*.html', 'src/*.rs') inside the workspace.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "pattern": { "type": "string", "description": "Wildcard filename or path pattern." },
-                        "path": { "type": "string", "description": "Base relative directory (default '.')." },
-                        "max_results": { "type": "integer", "description": "Maximum matching paths (default 100)." }
-                    },
-                    "required": ["pattern"]
-                }
-            }
-        }),
-        json!({
-            "type": "function",
-            "function": {
                 "name": "read_file",
-                "description": "Read a UTF-8 file with 1-based line numbers.",
+                "description": "Read a UTF-8 file with 1-based line numbers. For 2+ file ranges in one call, pass requests[] instead of path.",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "path": { "type": "string", "description": "File path to read." },
+                        "path": { "type": "string", "description": "File path to read (single-file mode)." },
                         "start_line": { "type": "integer", "description": "1-based start line (default 1)." },
-                        "end_line": { "type": "integer", "description": "1-based end line (default 200)." }
-                    },
-                    "required": ["path"]
+                        "end_line": { "type": "integer", "description": "1-based end line (default 200)." },
+                        "requests": {
+                            "type": "array",
+                            "description": "Batch mode: read up to 12 file line ranges in one call.",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "path": { "type": "string" },
+                                    "start_line": { "type": "integer" },
+                                    "end_line": { "type": "integer" }
+                                },
+                                "required": ["path"]
+                            }
+                        }
+                    }
                 }
             }
         }),
@@ -666,26 +663,13 @@ pub fn fs_tool_schemas() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
-                "name": "reveal_in_explorer",
-                "description": "Open Windows Explorer with a file or folder selected inside it. Use when the user asks to show, locate or select a file in Explorer.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "path": { "type": "string", "description": "Workspace-relative or absolute path to reveal." }
-                    },
-                    "required": ["path"]
-                }
-            }
-        }),
-        json!({
-            "type": "function",
-            "function": {
                 "name": "open_path",
-                "description": "Open a file with its default Windows application, or open a folder in Explorer.",
+                "description": "Open a file with its default Windows application, or pass reveal=true to select it in Windows Explorer.",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "path": { "type": "string", "description": "Workspace-relative or absolute path to open." }
+                        "path": { "type": "string", "description": "Workspace-relative or absolute path." },
+                        "reveal": { "type": "boolean", "description": "If true, reveal and select the path in Explorer instead of launching it." }
                     },
                     "required": ["path"]
                 }
@@ -695,7 +679,7 @@ pub fn fs_tool_schemas() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "file_outline",
-                "description": "Extract symbol/section outline with 1-based line numbers for code, Markdown, or JSON files before ranged read_file.",
+                "description": "Extract symbol/section outline with 1-based line numbers for code, Markdown, or JSON files before ranged read_file (>300 lines).",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -703,31 +687,6 @@ pub fn fs_tool_schemas() -> Vec<Value> {
                         "max_items": { "type": "integer", "description": "Maximum outline items (default 120)." }
                     },
                     "required": ["path"]
-                }
-            }
-        }),
-        json!({
-            "type": "function",
-            "function": {
-                "name": "batch_read",
-                "description": "Read multiple file line ranges in one call (up to 12 requests).",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "requests": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "properties": {
-                                    "path": { "type": "string" },
-                                    "start_line": { "type": "integer" },
-                                    "end_line": { "type": "integer" }
-                                },
-                                "required": ["path"]
-                            }
-                        }
-                    },
-                    "required": ["requests"]
                 }
             }
         }),
@@ -949,44 +908,19 @@ pub fn utility_tool_schemas() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
-                "name": "git_status",
-                "description": "Read-only short git status for the workspace.",
+                "name": "git",
+                "description": "Read-only git inspection (status, diff, or log).",
                 "parameters": {
                     "type": "object",
                     "properties": {
+                        "action": { "type": "string", "enum": ["status", "diff", "log"], "description": "Git operation to run." },
+                        "path": { "type": "string", "description": "Optional path filter for diff/log." },
+                        "stat_only": { "type": "boolean", "description": "For diff: show --stat summary only." },
+                        "staged": { "type": "boolean", "description": "For diff: show staged changes (--cached)." },
+                        "limit": { "type": "integer", "description": "For log: max commits (default 15, max 50)." },
                         "cwd": { "type": "string", "description": "Optional relative subdirectory." }
-                    }
-                }
-            }
-        }),
-        json!({
-            "type": "function",
-            "function": {
-                "name": "git_diff",
-                "description": "Read-only git diff (supports path, stat_only, staged).",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "path": { "type": "string" },
-                        "stat_only": { "type": "boolean" },
-                        "staged": { "type": "boolean" },
-                        "cwd": { "type": "string" }
-                    }
-                }
-            }
-        }),
-        json!({
-            "type": "function",
-            "function": {
-                "name": "git_log",
-                "description": "Read-only recent git commits in one-line format.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "limit": { "type": "integer", "description": "Max commits (default 15, max 50)." },
-                        "path": { "type": "string" },
-                        "cwd": { "type": "string" }
-                    }
+                    },
+                    "required": ["action"]
                 }
             }
         }),
@@ -1122,6 +1056,53 @@ pub async fn execute_builtin_tool_with_cancel(
     cancel: Option<Arc<AtomicBool>>,
 ) -> Value {
     match name {
+        "find_files" => {
+            if let Some(pattern) = args.get("pattern").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+                let rel = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
+                let max_results = args.get("max_results").and_then(|v| v.as_u64()).unwrap_or(100).clamp(1, 500) as usize;
+                let root = match resolve_safe_path(workdir, rel, allow_outside) {
+                    Ok(p) => p,
+                    Err(e) => return json!({ "ok": false, "error": e }),
+                };
+                let mut matched = Vec::new();
+                let norm_pat = pattern.replace('\\', "/");
+                collect_glob(&root, &root, &norm_pat, max_results + 1, &mut matched);
+                let truncated = matched.len() > max_results;
+                matched.truncate(max_results);
+                json!({ "ok": true, "count": matched.len(), "truncated": truncated, "files": matched })
+            } else {
+                let rel = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
+                let max_entries = args
+                    .get("max_results")
+                    .or_else(|| args.get("max_entries"))
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(200)
+                    .clamp(1, 1000) as usize;
+                let target = match resolve_safe_path(workdir, rel, allow_outside) {
+                    Ok(p) => p,
+                    Err(e) => return json!({ "ok": false, "error": e }),
+                };
+                let Ok(rd) = fs::read_dir(&target) else {
+                    return json!({ "ok": false, "error": format!("Cannot list directory: {}", target.display()) });
+                };
+                let mut items: Vec<(bool, String)> = rd
+                    .flatten()
+                    .map(|ent| {
+                        let is_dir = ent.path().is_dir();
+                        let label = if is_dir {
+                            format!("{}/", ent.file_name().to_string_lossy())
+                        } else {
+                            let size = ent.metadata().map(|m| m.len()).unwrap_or(0);
+                            format!("{} ({} B)", ent.file_name().to_string_lossy(), size)
+                        };
+                        (!is_dir, label)
+                    })
+                    .collect();
+                items.sort();
+                let entries: Vec<String> = items.into_iter().take(max_entries).map(|(_, s)| s).collect();
+                json!({ "ok": true, "path": target.to_string_lossy(), "entries": entries })
+            }
+        }
         "list_dir" => {
             let rel = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
             let max_entries = args.get("max_entries").and_then(|v| v.as_u64()).unwrap_or(200).clamp(1, 1000) as usize;
@@ -1428,6 +1409,41 @@ pub async fn execute_builtin_tool_with_cancel(
                 "results": results,
             })
         }
+        "git" => {
+            let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("status");
+            let run_cwd = resolve_optional_cwd(workdir, args.get("cwd").and_then(|v| v.as_str()), allow_outside);
+            let Ok(cwd) = run_cwd else { return json!({ "ok": false, "error": run_cwd.unwrap_err() }); };
+            match action {
+                "status" => run_git_readonly(&cwd, &["status", "--short", "--branch"]),
+                "diff" => {
+                    let mut gargs: Vec<String> = vec!["diff".into()];
+                    if args.get("staged").and_then(|v| v.as_bool()).unwrap_or(false) {
+                        gargs.push("--cached".into());
+                    }
+                    if args.get("stat_only").and_then(|v| v.as_bool()).unwrap_or(false) {
+                        gargs.push("--stat".into());
+                    }
+                    if let Some(p) = args.get("path").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+                        gargs.push("--".into());
+                        gargs.push(p.to_string());
+                    }
+                    let refs: Vec<&str> = gargs.iter().map(|s| s.as_str()).collect();
+                    run_git_readonly(&cwd, &refs)
+                }
+                "log" => {
+                    let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(15).clamp(1, 50);
+                    let limit_flag = format!("-{limit}");
+                    let mut gargs: Vec<String> = vec!["log".into(), limit_flag, "--oneline".into(), "--decorate".into()];
+                    if let Some(p) = args.get("path").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+                        gargs.push("--".into());
+                        gargs.push(p.to_string());
+                    }
+                    let refs: Vec<&str> = gargs.iter().map(|s| s.as_str()).collect();
+                    run_git_readonly(&cwd, &refs)
+                }
+                other => json!({ "ok": false, "error": format!("Unsupported git action '{other}'. Use status, diff, or log.") }),
+            }
+        }
         "git_status" => {
             let run_cwd = resolve_optional_cwd(workdir, args.get("cwd").and_then(|v| v.as_str()), allow_outside);
             let Ok(cwd) = run_cwd else { return json!({ "ok": false, "error": run_cwd.unwrap_err() }); };
@@ -1475,8 +1491,65 @@ pub async fn execute_builtin_tool_with_cancel(
             handle_memory(workdir, action, scope, key, content)
         }
         "read_file" => {
+            if let Some(arr) = args.get("requests").and_then(|v| v.as_array()) {
+                let slice = &arr[..arr.len().min(12)];
+                let per_file_cap = (MAX_OUTPUT_CHARS / slice.len().max(1)).max(1500);
+                let mut results = Vec::with_capacity(slice.len());
+                for item in slice {
+                    let Some(rel) = item.get("path").and_then(|v| v.as_str()) else {
+                        results.push(json!({ "ok": false, "error": "Missing 'path'." }));
+                        continue;
+                    };
+                    let target = match resolve_safe_path(workdir, rel, allow_outside) {
+                        Ok(p) => p,
+                        Err(e) => {
+                            results.push(json!({ "ok": false, "path": rel, "error": e }));
+                            continue;
+                        }
+                    };
+                    let Ok(bytes) = fs::read(&target) else {
+                        results.push(json!({ "ok": false, "path": rel, "error": format!("Cannot read file: {}", target.display()) }));
+                        continue;
+                    };
+                    let (raw, encoding) = decode_text_bytes(&bytes);
+                    let start = item.get("start_line").and_then(|v| v.as_u64()).unwrap_or(1).max(1) as usize;
+                    let mut end = item.get("end_line").and_then(|v| v.as_u64()).unwrap_or((start + 119) as u64) as usize;
+                    if end < start { end = start; }
+                    if end - start > 300 { end = start + 300; }
+                    let lines: Vec<&str> = raw.lines().collect();
+                    let s_idx = (start - 1).min(lines.len());
+                    let e_idx = end.min(lines.len());
+                    let mut out_lines = Vec::new();
+                    let mut used = 0usize;
+                    let mut actual_end = s_idx;
+                    let mut truncated = false;
+                    for (off, l) in lines[s_idx..e_idx].iter().enumerate() {
+                        let f = format!("{}: {l}", s_idx + off + 1);
+                        let fl = f.chars().count() + 1;
+                        if !out_lines.is_empty() && used + fl > per_file_cap {
+                            truncated = true;
+                            break;
+                        }
+                        used += fl;
+                        out_lines.push(f);
+                        actual_end = s_idx + off + 1;
+                    }
+                    results.push(json!({
+                        "ok": true,
+                        "path": rel,
+                        "encoding": encoding,
+                        "total_lines": lines.len(),
+                        "shown_start": if lines.is_empty() { 0 } else { s_idx + 1 },
+                        "shown_end": actual_end,
+                        "has_more": actual_end < lines.len(),
+                        "truncated": truncated,
+                        "content": out_lines.join("\n"),
+                    }));
+                }
+                return json!({ "ok": true, "count": results.len(), "results": results });
+            }
             let Some(rel) = args.get("path").and_then(|v| v.as_str()) else {
-                return json!({ "ok": false, "error": "Missing required parameter 'path'." });
+                return json!({ "ok": false, "error": "Missing required parameter 'path' (or batch 'requests')." });
             };
             let target = match resolve_safe_path(workdir, rel, allow_outside) {
                 Ok(p) => p,
@@ -1628,7 +1701,9 @@ pub async fn execute_builtin_tool_with_cancel(
                     }
                     Err(e) => {
                         let prefix = if hunks.len() > 1 { format!("edits[{idx}]: ") } else { String::new() };
-                        return json!({ "ok": false, "error": format!("{prefix}{e}") });
+                        let mut err_obj = json!({ "ok": false, "error": format!("{prefix}{e}") });
+                        attach_edit_mismatch_hint(&mut err_obj, &updated, old_t);
+                        return err_obj;
                     }
                 }
             }
@@ -1784,6 +1859,7 @@ pub async fn execute_builtin_tool_with_cancel(
         }
         "open_path" => {
             let rel = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
+            let reveal = args.get("reveal").and_then(|v| v.as_bool()).unwrap_or(false);
             let target = match resolve_safe_path(workdir, rel, allow_outside) {
                 Ok(p) => p,
                 Err(e) => return json!({ "ok": false, "error": e }),
@@ -1793,9 +1869,19 @@ pub async fn execute_builtin_tool_with_cancel(
             }
             #[cfg(windows)]
             {
-                match shell_execute_open(&target) {
-                    Ok(()) => json!({ "ok": true, "path": target.to_string_lossy(), "opened": true }),
-                    Err(e) => json!({ "ok": false, "error": format!("Failed to open path: {e}") }),
+                if reveal {
+                    match Command::new("explorer.exe")
+                        .arg(format!("/select,{}", normalize_display_path(&target).display()))
+                        .spawn()
+                    {
+                        Ok(_) => json!({ "ok": true, "path": target.to_string_lossy(), "revealed": true }),
+                        Err(e) => json!({ "ok": false, "error": format!("Failed to reveal in Explorer: {e}") }),
+                    }
+                } else {
+                    match shell_execute_open(&target) {
+                        Ok(()) => json!({ "ok": true, "path": target.to_string_lossy(), "opened": true }),
+                        Err(e) => json!({ "ok": false, "error": format!("Failed to open path: {e}") }),
+                    }
                 }
             }
             #[cfg(not(windows))]
@@ -1820,7 +1906,7 @@ pub async fn execute_builtin_tool_with_cancel(
             };
 
             let pure_file_tip = if is_plain_file_shell_command(command) {
-                Some("Prefer dedicated read_file / list_dir / search_text / glob_files over shell commands for plain file inspection.")
+                Some("Prefer dedicated read_file / find_files / search_text over shell commands for plain file inspection.")
             } else {
                 None
             };
@@ -1917,6 +2003,13 @@ pub async fn execute_builtin_tool_with_cancel(
                     if let Some(tip) = pure_file_tip {
                         if let Some(obj) = out_json.as_object_mut() {
                             obj.insert("tip".into(), json!(tip));
+                        }
+                    }
+                    if res.exit_code != 0 {
+                        if let Some(next_step) = infer_shell_error_hint(&res.stderr, &res.stdout, &shell_label) {
+                            if let Some(obj) = out_json.as_object_mut() {
+                                obj.insert("next_step".into(), json!(next_step));
+                            }
                         }
                     }
                     out_json
@@ -2046,7 +2139,120 @@ fn apply_one_edit(current: &str, old_text: &str, new_text: &str, replace_all: bo
             return Err(format!("old_text matched {c2} times; provide more surrounding context or pass replace_all=true."));
         }
     }
-    Err("old_text not found in file. Use read_file on this path to inspect exact current lines before retrying edit_file.".into())
+    Err("old_text not found in file. Use the closest_lines snippet below (or read_file) before retrying edit_file.".into())
+}
+
+fn infer_shell_error_hint(stderr: &str, stdout: &str, shell_label: &str) -> Option<&'static str> {
+    let combined = format!("{stderr}\n{stdout}").to_ascii_lowercase();
+    if combined.contains("token '&&'") || combined.contains("token '||'") {
+        return Some("PowerShell 5.1 does not support '&&'/'||'. Use ';' and check $LASTEXITCODE, or pass shell='pwsh' / 'bash'.");
+    }
+    if combined.contains("commandnotfoundexception") || combined.contains("is not recognized as the name of a cmdlet") {
+        if shell_label.contains("pwsh") || shell_label.contains("powershell") {
+            return Some("Command not found in PowerShell. If it is a Unix tool (grep/sed/awk/find), retry with shell='bash'; otherwise verify the binary name/PATH.");
+        }
+        return Some("Command not found. Verify the binary is installed and in PATH before retrying.");
+    }
+    if combined.contains("cannot find path") || combined.contains("no such file or directory") {
+        return Some("Target path was not found. Verify the path with find_files before retrying.");
+    }
+    None
+}
+
+/// Attach actionable mismatch diagnostics directly inside the failed `edit_file` result
+/// so the model sees the real file lines immediately without an extra round-trip.
+fn attach_edit_mismatch_hint(err_obj: &mut Value, current: &str, old_text: &str) {
+    let Some(map) = err_obj.as_object_mut() else { return };
+    if old_text.is_empty() {
+        return;
+    }
+    // 1. Ambiguous exact match: report exact 1-based starting line numbers.
+    let needle_crlf = if current.contains("\r\n") && !old_text.contains("\r\n") && old_text.contains('\n') {
+        Some(old_text.replace('\n', "\r\n"))
+    } else {
+        None
+    };
+    let active_needle = if current.matches(old_text).count() > 1 {
+        Some(old_text)
+    } else {
+        needle_crlf.as_deref().filter(|n| current.matches(*n).count() > 1)
+    };
+    if let Some(needle) = active_needle {
+        let match_lines: Vec<usize> = current
+            .match_indices(needle)
+            .take(10)
+            .map(|(byte_idx, _)| current[..byte_idx].bytes().filter(|&b| b == b'\n').count() + 1)
+            .collect();
+        map.insert("match_lines".into(), json!(match_lines));
+        map.insert("hint".into(), json!("Include 2-3 surrounding unique lines in old_text, or pass replace_all=true if every match should change."));
+        return;
+    }
+
+    // 2. Not found: find the best-matching line window using trimmed non-empty lines.
+    let file_lines: Vec<&str> = current.lines().collect();
+    let needle_lines: Vec<&str> = old_text
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if file_lines.is_empty() || needle_lines.is_empty() {
+        return;
+    }
+    let anchor = needle_lines[0];
+    let mut best_score = 0usize;
+    let mut best_start = 0usize;
+    let win_len = old_text.lines().count().max(needle_lines.len()).min(file_lines.len());
+    for (i, fl) in file_lines.iter().enumerate() {
+        let ft = fl.trim();
+        if ft.is_empty() {
+            continue;
+        }
+        let anchor_hit = ft == anchor || ft.contains(anchor) || anchor.contains(ft);
+        if !anchor_hit && needle_lines.len() == 1 {
+            continue;
+        }
+        let mut score = if anchor_hit { 2 } else { 0 };
+        let span_end = (i + win_len + 2).min(file_lines.len());
+        if needle_lines.len() > 1 {
+            for nl in &needle_lines[1..] {
+                if file_lines[i..span_end].iter().any(|l| {
+                    let t = l.trim();
+                    !t.is_empty() && (t == *nl || t.contains(*nl) || nl.contains(t))
+                }) {
+                    score += 1;
+                }
+            }
+        }
+        if score > best_score {
+            best_score = score;
+            best_start = i;
+        }
+    }
+    if best_score == 0 {
+        map.insert("hint".into(), json!("No matching lines found. Use search_text or read_file to locate the current text before editing."));
+        return;
+    }
+    let ctx_start = best_start.saturating_sub(2);
+    let ctx_end = (best_start + win_len + 3).min(file_lines.len());
+    let mut snippet_lines = Vec::new();
+    let mut used = 0usize;
+    for idx in ctx_start..ctx_end {
+        let line_str = format!("{}: {}", idx + 1, file_lines[idx]);
+        used += line_str.chars().count() + 1;
+        if used > 900 && !snippet_lines.is_empty() {
+            break;
+        }
+        snippet_lines.push(line_str);
+    }
+    map.insert(
+        "closest_lines".into(),
+        json!({
+            "start_line": ctx_start + 1,
+            "end_line": ctx_start + snippet_lines.len(),
+            "snippet": snippet_lines.join("\n"),
+        }),
+    );
+    map.insert("hint".into(), json!("old_text did not match verbatim (check indentation, quotes, or edited lines). Copy the exact text from closest_lines."));
 }
 
 fn expand_braces(pat: &str) -> Vec<String> {
@@ -3246,5 +3452,21 @@ mod tests {
         assert!(!is_plain_file_shell_command("Get-Content a.txt | Select-Object -First 5"));
         assert!(!is_plain_file_shell_command("cargo test --lib"));
         assert!(!is_plain_file_shell_command("npm run build"));
+    }
+
+    #[test]
+    fn edit_mismatch_reports_closest_lines_and_ambiguous_lines() {
+        let content = "fn a() {\n    let x = 1;\n    let y = 2;\n}\nfn b() {\n    let x = 1;\n}\n";
+        let mut nf = json!({ "ok": false, "error": "not found" });
+        attach_edit_mismatch_hint(&mut nf, content, "    let x = 999;\n    let y = 2;");
+        assert!(nf.get("closest_lines").is_some(), "expected closest_lines: {nf}");
+        assert!(nf["closest_lines"]["snippet"].as_str().unwrap().contains("let y = 2;"));
+
+        let mut amb = json!({ "ok": false, "error": "ambiguous" });
+        attach_edit_mismatch_hint(&mut amb, content, "let x = 1;");
+        let lines = amb["match_lines"].as_array().expect("match_lines array");
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0], 2);
+        assert_eq!(lines[1], 6);
     }
 }

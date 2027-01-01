@@ -1186,11 +1186,54 @@ impl BrowserManager {
         if let Err(e) = self.ensure_alive() {
             return json!({ "ok": false, "error": e });
         }
+        // Map consolidated browser tools to underlying runner commands (keeping legacy names working).
+        let (eff_tool, eff_args): (&str, Value) = match tool {
+            "browser_navigate" => {
+                if let Some(html) = args.get("html").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                    let mut m = json!({ "html": html });
+                    if let Some(t) = args.get("title") { m["title"] = t.clone(); }
+                    if let Some(fp) = args.get("filePath") { m["filePath"] = fp.clone(); }
+                    ("browser_update_html", m)
+                } else if let Some(url) = args.get("url").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+                    ("browser_open", json!({ "url": url }))
+                } else if let Some(preset) = args.get("viewport").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+                    ("browser_set_viewport", json!({ "preset": preset }))
+                } else {
+                    return json!({ "ok": false, "error": "browser_navigate requires url, html, or viewport." });
+                }
+            }
+            "browser_interact" => {
+                let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("snapshot");
+                let mapped = match action {
+                    "snapshot" => "browser_snapshot",
+                    "click" => "browser_click",
+                    "hover" => "browser_hover",
+                    "type" => "browser_type",
+                    "press" => "browser_press",
+                    "scroll" => "browser_scroll",
+                    "inspect" | "inspect_design" => "browser_inspect_design",
+                    other => {
+                        return json!({
+                            "ok": false,
+                            "error": format!("Unsupported browser_interact action '{other}'. Use snapshot, click, hover, type, press, scroll, or inspect.")
+                        });
+                    }
+                };
+                (mapped, args.clone())
+            }
+            other => (other, args.clone()),
+        };
+        let mut viewport_after: Option<String> = None;
+        if tool == "browser_navigate" && eff_tool != "browser_set_viewport" {
+            if let Some(vp) = args.get("viewport").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+                viewport_after = Some(vp.to_string());
+            }
+        }
         self.seq += 1;
         let payload = json!({
             "id": self.seq,
-            "tool": tool,
-            "args": args,
+            "tool": eff_tool,
+            "args": eff_args,
             "workdir": workdir.to_string_lossy(),
         });
         let Some(stdin) = self.stdin.as_mut() else {
@@ -1200,26 +1243,34 @@ impl BrowserManager {
             self.stop();
             return json!({ "ok": false, "error": "Failed to send command to browser runner" });
         }
-        let Some(stdout) = self.stdout.as_mut() else {
-            return json!({ "ok": false, "error": "Browser runner stdout unavailable" });
-        };
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match stdout.read_line(&mut line) {
-                Ok(0) | Err(_) => {
-                    self.stop();
-                    return json!({ "ok": false, "error": "Visual browser process exited unexpectedly." });
-                }
-                Ok(_) => match serde_json::from_str::<Value>(&line) {
-                    Ok(val) if val.get("event").and_then(|v| v.as_str()) == Some("frame") => {
-                        on_event(&val);
+        let result = {
+            let Some(stdout) = self.stdout.as_mut() else {
+                return json!({ "ok": false, "error": "Browser runner stdout unavailable" });
+            };
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match stdout.read_line(&mut line) {
+                    Ok(0) | Err(_) => {
+                        self.stop();
+                        return json!({ "ok": false, "error": "Visual browser process exited unexpectedly." });
                     }
-                    Ok(val) => return val,
-                    Err(e) => return json!({ "ok": false, "error": format!("Invalid browser JSON: {e}") }),
-                },
+                    Ok(_) => match serde_json::from_str::<Value>(&line) {
+                        Ok(val) if val.get("event").and_then(|v| v.as_str()) == Some("frame") => {
+                            on_event(&val);
+                        }
+                        Ok(val) => break val,
+                        Err(e) => break json!({ "ok": false, "error": format!("Invalid browser JSON: {e}") }),
+                    },
+                }
+            }
+        };
+        if let Some(vp) = viewport_after {
+            if result.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+                let _ = self.call_with_events("browser_set_viewport", &json!({ "preset": vp }), workdir, on_event);
             }
         }
+        result
     }
 
     pub fn stop(&mut self) {
@@ -1244,132 +1295,39 @@ pub fn visual_browser_tool_schemas() -> Vec<Value> {
         json!({
             "type": "function",
             "function": {
-                "name": "browser_open",
-                "description": "Open an http(s) URL, workspace .html path (via 'url'), or 'current_html' in the live browser and capture DOM + screenshot.",
+                "name": "browser_navigate",
+                "description": "Open a URL / workspace .html path / 'current_html', render raw HTML markup (with optional filePath save), or switch viewport preset (desktop/tablet/mobile).",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "url": { "type": "string", "description": "http(s) URL, relative .html path, or 'current_html'." },
-                        "html": { "type": "string", "description": "Raw HTML markup (never a file path)." }
-                    }
-                }
-            }
-        }),
-        json!({
-            "type": "function",
-            "function": {
-                "name": "browser_snapshot",
-                "description": "Read current page title, URL, @e1..@eN interactive element coordinates, console errors, and visible text.",
-                "parameters": { "type": "object", "properties": {} }
-            }
-        }),
-        json!({
-            "type": "function",
-            "function": {
-                "name": "browser_click",
-                "description": "Move cursor to @ref or (x, y) and click.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "ref": { "type": "string", "description": "Element ref from browser_snapshot, e.g. 'e1'." },
-                        "x": { "type": "number" },
-                        "y": { "type": "number" }
-                    }
-                }
-            }
-        }),
-        json!({
-            "type": "function",
-            "function": {
-                "name": "browser_hover",
-                "description": "Move cursor onto @ref or (x, y) to trigger hover state.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "ref": { "type": "string", "description": "Element ref from browser_snapshot, e.g. 'e1'." },
-                        "x": { "type": "number" },
-                        "y": { "type": "number" }
-                    }
-                }
-            }
-        }),
-        json!({
-            "type": "function",
-            "function": {
-                "name": "browser_type",
-                "description": "Focus input @ref, type text, and optionally press Enter.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "ref": { "type": "string" },
-                        "text": { "type": "string" },
-                        "submit": { "type": "boolean" }
-                    },
-                    "required": ["ref", "text"]
-                }
-            }
-        }),
-        json!({
-            "type": "function",
-            "function": {
-                "name": "browser_press",
-                "description": "Press a keyboard key in the live browser (Enter, Tab, Escape, ArrowDown, Space).",
-                "parameters": {
-                    "type": "object",
-                    "properties": { "key": { "type": "string" } },
-                    "required": ["key"]
-                }
-            }
-        }),
-        json!({
-            "type": "function",
-            "function": {
-                "name": "browser_scroll",
-                "description": "Scroll the browser page (down, up, top, bottom).",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "direction": { "type": "string", "enum": ["down", "up", "top", "bottom"] },
-                        "amount": { "type": "number" }
-                    }
-                }
-            }
-        }),
-        json!({
-            "type": "function",
-            "function": {
-                "name": "browser_set_viewport",
-                "description": "Switch browser viewport between desktop (1280x800), tablet (820x1080), and mobile (390x844).",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "preset": { "type": "string", "enum": ["desktop", "tablet", "mobile"] }
-                    },
-                    "required": ["preset"]
-                }
-            }
-        }),
-        json!({
-            "type": "function",
-            "function": {
-                "name": "browser_inspect_design",
-                "description": "Self-audit open page for horizontal overflow, broken images, small tap targets, text clipping, and JS console errors.",
-                "parameters": { "type": "object", "properties": {} }
-            }
-        }),
-        json!({
-            "type": "function",
-            "function": {
-                "name": "browser_update_html",
-                "description": "Render raw HTML in the live browser, run design audit, and update preview.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
                         "html": { "type": "string", "description": "Raw <!doctype html>...</html> markup (never a file path)." },
-                        "title": { "type": "string" },
-                        "filePath": { "type": "string", "description": "Optional relative .html path to also save to disk." }
+                        "title": { "type": "string", "description": "Optional preview title when rendering raw html." },
+                        "filePath": { "type": "string", "description": "Optional relative .html path to also save raw html to disk." },
+                        "viewport": { "type": "string", "enum": ["desktop", "tablet", "mobile"], "description": "Switch viewport preset (1280x800, 820x1080, 390x844)." }
+                    }
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": "browser_interact",
+                "description": "Inspect or interact with the live browser page: snapshot DOM/@refs, click, hover, type, press key, scroll, or run design audit (inspect).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "action": { "type": "string", "enum": ["snapshot", "click", "hover", "type", "press", "scroll", "inspect"], "description": "Interaction action." },
+                        "ref": { "type": "string", "description": "Element ref from snapshot (e.g. 'e1') for click/hover/type." },
+                        "x": { "type": "number", "description": "Optional X coordinate for click/hover." },
+                        "y": { "type": "number", "description": "Optional Y coordinate for click/hover." },
+                        "text": { "type": "string", "description": "Text to type when action='type'." },
+                        "submit": { "type": "boolean", "description": "Press Enter after typing." },
+                        "key": { "type": "string", "description": "Key name for action='press' (Enter, Tab, Escape, ArrowDown, Space)." },
+                        "direction": { "type": "string", "enum": ["down", "up", "top", "bottom"], "description": "Scroll direction." },
+                        "amount": { "type": "number", "description": "Scroll distance in pixels." }
                     },
-                    "required": ["html"]
+                    "required": ["action"]
                 }
             }
         }),

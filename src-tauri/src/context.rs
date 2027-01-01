@@ -90,15 +90,17 @@ pub fn read_events(limit: usize) -> Vec<Value> {
 
 // ---- 消息分类 ----
 
-pub const CAT_LABELS: [(&str, &str); 8] = [
+pub const CAT_LABELS: [(&str, &str); 10] = [
     ("system_prompt", "系统提示词"),
     ("tool_definitions", "工具定义"),
     ("user_messages", "用户消息"),
     ("injected_context", "注入上下文"),
     ("assistant_answers", "助手回复"),
+    ("reasoning", "思维链/推理"),
     ("tool_calls", "工具调用"),
     ("tool_results", "工具结果"),
     ("compacted_summary", "压缩摘要"),
+    ("unaccounted", "分词/模板差异"),
 ];
 
 fn cat_label(cat: &str) -> &str {
@@ -143,19 +145,15 @@ pub fn classify_messages(msgs: &[Value], tool_tokens: u64) -> Vec<(String, u64)>
             "assistant" => "assistant_answers",
             _ => "user_messages",
         };
-        add_cat(&mut acc, cat, crate::chat::estimate_msg_tokens(m));
+        add_cat(&mut acc, cat, crate::chat::estimate_msg_content_tokens(m));
+        let rtok = crate::chat::estimate_msg_reasoning_tokens(m);
+        if rtok > 0 {
+            add_cat(&mut acc, "reasoning", rtok);
+        }
         if role == "assistant" {
             if let Some(tcs) = m.get("tool_calls").and_then(|v| v.as_array()) {
-                let chars: usize = tcs
-                    .iter()
-                    .map(|tc| {
-                        tc.pointer("/function/arguments")
-                            .and_then(|v| v.as_str())
-                            .map(|s| s.chars().count())
-                            .unwrap_or(0)
-                    })
-                    .sum();
-                let t = ((chars as f64) / 3.2).ceil() as u64;
+                let s = serde_json::to_string(tcs).unwrap_or_default();
+                let t = crate::chat::estimate_text_tokens(&s);
                 add_cat(&mut acc, "tool_calls", t);
             }
         }
@@ -293,9 +291,9 @@ pub fn browser_data(msgs: &[Value], tools: &[Value], tool_tokens: u64) -> Value 
 
 // ---- 工具事件提取 ----
 
-const READ_TOOLS: [&str; 6] = ["read_file", "read_preview_file", "list_dir", "glob_files", "search_text", "fetch_url"];
+const READ_TOOLS: [&str; 7] = ["read_file", "read_preview_file", "find_files", "list_dir", "glob_files", "search_text", "fetch_url"];
 const WRITE_TOOLS: [&str; 4] = ["write_file", "edit_file", "create_file", "apply_edits"];
-const SEARCH_TOOLS: [&str; 3] = ["search_text", "glob_files", "web_search"];
+const SEARCH_TOOLS: [&str; 4] = ["search_text", "find_files", "glob_files", "web_search"];
 const SHELL_TOOLS: [&str; 3] = ["run_command", "execute_command", "powershell"];
 
 fn extract_files(_name: &str, args: &Value) -> Vec<String> {
@@ -395,22 +393,40 @@ pub fn conv_events(events: &[Value], conv: &str) -> Vec<Value> {
 
 /// 当前会话仪表板：组成、浏览器、请求历史、工具/文件/命令/子代理事件、时间统计。
 pub async fn build_dashboard(state: &SharedState) -> Value {
-    let (msgs, model, workdir) = {
+    let (msgs, model, workdir, reported_prompt) = {
         let sess = state.session.lock().await;
-        (sess.messages.clone(), sess.model_name.clone(), sess.workdir.to_string_lossy().to_string())
+        let ptok = sess
+            .last_metrics
+            .get("prompt_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        (
+            sess.messages.clone(),
+            sess.model_name.clone(),
+            sess.workdir.to_string_lossy().to_string(),
+            ptok,
+        )
     };
+    let compact_pct = state.settings.lock().await.compact_threshold_pct.clamp(50, 98);
     let tools = {
         let mcp = state.mcp.lock().await;
         crate::chat::build_active_tool_list(&mcp)
     };
-    let tool_tokens: u64 = ((tools
+    let tool_tokens: u64 = tools
         .iter()
-        .map(|t| serde_json::to_string(t).map(|s| s.chars().count()).unwrap_or(0))
-        .sum::<usize>() as f64)
-        / 3.2)
-        .ceil() as u64;
+        .map(|t| {
+            serde_json::to_string(t)
+                .map(|s| crate::chat::estimate_text_tokens(&s))
+                .unwrap_or(0)
+        })
+        .sum();
 
-    let comp = classify_messages(&msgs, tool_tokens);
+    let mut comp = classify_messages(&msgs, tool_tokens);
+    let est_total: u64 = comp.iter().map(|(_, t)| *t).sum();
+    if reported_prompt > est_total {
+        add_cat(&mut comp, "unaccounted", reported_prompt - est_total);
+    }
+    let total_used = est_total.max(reported_prompt);
     let browser = browser_data(&msgs, &tools, tool_tokens);
 
     let conv = current_conv();
@@ -473,6 +489,10 @@ pub async fn build_dashboard(state: &SharedState) -> Value {
         "browser": browser,
         "tool_tokens": tool_tokens,
         "tools_count": tools.len(),
+        "estimated_used_tokens": est_total,
+        "reported_prompt_tokens": reported_prompt,
+        "total_used": total_used,
+        "compact_threshold_pct": compact_pct,
         "requests": requests,
         "tool_events": tool_evs,
         "other_events": other_evs,

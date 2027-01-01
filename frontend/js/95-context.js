@@ -12,17 +12,20 @@ const CAT_META = {
   user_messages: { label: "用户消息", color: "#10b981" },
   injected_context: { label: "注入上下文", color: "#0ea5e9" },
   assistant_answers: { label: "助手回复", color: "#8b5cf6" },
+  reasoning: { label: "思维链/推理", color: "#ec4899" },
   tool_calls: { label: "工具调用", color: "#e06c88" },
   tool_results: { label: "工具结果", color: "#14b8a6" },
   compacted_summary: { label: "压缩摘要", color: "#94a3b8" },
+  unaccounted: { label: "分词/模板差异", color: "#64748b" },
 };
 
 // 全站内置工具中文简介与分类
 const TOOL_CN_META = {
   // 文件与代码
+  find_files: { cat: "文件", cls: "search", desc: "列出目录内容，或按通配符（如 *.html、src/**/*.rs）查找文件路径。" },
   list_dir: { cat: "文件", cls: "read", desc: "列出工作区目录中的文件与子文件夹。" },
   glob_files: { cat: "文件", cls: "search", desc: "按通配符（如 *.html、src/*.rs）在工作区查找文件路径。" },
-  read_file: { cat: "文件", cls: "read", desc: "按行号读取文本文件内容（自动识别 UTF-8 / GBK，整行截断不丢行号）。" },
+  read_file: { cat: "文件", cls: "read", desc: "按行号读取文本文件（传 requests[] 可一次批量读取最多 12 处区间）。" },
   batch_read: { cat: "文件", cls: "read", desc: "一次并行读取多个文件的指定行范围，减少往返次数。" },
   file_outline: { cat: "文件", cls: "read", desc: "快速提取代码/Markdown/JSON 的符号与章节行号大纲，大文件先看大纲再按行读取。" },
   read_image: { cat: "文件", cls: "read", desc: "读取工作区本地图片（PNG/JPG/WebP/GIF）并提供给视觉模型查看。" },
@@ -32,7 +35,7 @@ const TOOL_CN_META = {
   move_file: { cat: "文件", cls: "write", desc: "重命名或移动工作区内的文件与目录。" },
   search_text: { cat: "搜索", cls: "search", desc: "在工作区文件中跨文件搜索（支持字面/正则、忽略大小写、glob 与上下文行）。" },
   reveal_in_explorer: { cat: "文件", cls: "read", desc: "在系统文件资源管理器中定位并高亮显示路径。" },
-  open_path: { cat: "文件", cls: "read", desc: "使用系统默认程序打开指定文件或路径。" },
+  open_path: { cat: "文件", cls: "read", desc: "使用系统默认程序打开文件；传 reveal=true 时在资源管理器中定位高亮。" },
   // 终端与后台任务
   run_command: { cat: "终端", cls: "term", desc: "在工作区（或指定 cwd）执行 PowerShell 命令；background=true 后台运行并捕获日志。" },
   run_checks: { cat: "终端", cls: "term", desc: "并行运行多个构建/测试/检查命令，返回精简汇总与失败日志。" },
@@ -41,6 +44,8 @@ const TOOL_CN_META = {
   // 联网与浏览器
   web_search: { cat: "搜索", cls: "search", desc: "免 Key 联网检索（Bing / DuckDuckGo Lite），返回标题、链接与摘要。" },
   fetch_url: { cat: "联网", cls: "read", desc: "抓取指定网页或接口 URL 的文本内容。" },
+  browser_navigate: { cat: "浏览器", cls: "browser", desc: "打开 URL / 本地 HTML、直接渲染 HTML 或切换视口预设（desktop / tablet / mobile）。" },
+  browser_interact: { cat: "浏览器", cls: "browser", desc: "对实时浏览器执行快照、点击、悬停、输入、按键、滚动或设计自检（inspect）。" },
   browser_open: { cat: "浏览器", cls: "browser", desc: "在内置无头浏览器中打开 URL、本地 HTML 或实时 HTML，并抓取快照与截图。" },
   browser_snapshot: { cat: "浏览器", cls: "browser", desc: "读取当前页面标题、URL、可交互元素 @ref 坐标、控制台报错与可见文本。" },
   browser_click: { cat: "浏览器", cls: "browser", desc: "平滑移动可见鼠标至 @ref 元素或 (x, y) 坐标并执行真实点击。" },
@@ -59,6 +64,7 @@ const TOOL_CN_META = {
   subagent: { cat: "协作", cls: "agent", desc: "委派独立子助手执行只读/搜索/调研任务，并收回精简报告。" },
   run_subagent_task: { cat: "协作", cls: "agent", desc: "委派独立子助手执行子任务并收回精简报告。" },
   // 内置插件
+  git: { cat: "Git", cls: "term", desc: "原生只读 Git 检查（action: status / diff / log）。" },
   git_status: { cat: "Git", cls: "term", desc: "原生只读查看当前工作区的精简 Git 状态（免弹窗）。" },
   git_diff: { cat: "Git", cls: "term", desc: "原生只读查看 Git 变更 diff（支持 stat_only、staged 与指定路径）。" },
   git_log: { cat: "Git", cls: "term", desc: "原生只读查看近期 Git 提交历史（单行精简格式）。" },
@@ -385,11 +391,16 @@ function renderOverviewInsights(body, d) {
   const cost = reqs.reduce((a, r) => a + costOf(r, pricing), 0);
   const hitRate = fmtHitRate(totalReused, totalPrompt);
   const pairs = compPairs(d);
-  const usedTok = pairs.reduce((a, p) => a + p.tok, 0);
-  const maxCtx = appState.maxContext || 262144;
-  const free = Math.max(0, maxCtx - usedTok);
-  const outReserve = Math.min(32768, Math.round((maxCtx * 3) / 10));
-  const usedPct = Math.min(100, (usedTok / Math.max(1, maxCtx)) * 100);
+  const estTok = pairs.reduce((a, p) => a + p.tok, 0);
+  const usedTok = Math.max(estTok, Number(d.total_used || 0), Number(d.reported_prompt_tokens || 0));
+  const maxCtx = Math.max(1, appState.maxContext || 262144);
+  const compactPct = Math.min(98, Math.max(50, Number(d.compact_threshold_pct || appState.settings?.compact_threshold_pct || 80)));
+  const compactTrigger = Math.round((maxCtx * compactPct) / 100);
+  const reserveTotal = Math.max(0, maxCtx - compactTrigger);
+  const freeTotal = Math.max(0, maxCtx - usedTok);
+  const outReserve = Math.min(freeTotal, reserveTotal);
+  const free = Math.max(0, freeTotal - outReserve);
+  const usedPct = Math.min(100, (usedTok / maxCtx) * 100);
 
   const kpis = [
     { label: "当前占用", val: `${usedPct.toFixed(1)}%`, sub: `${fmtTokens(usedTok)} / ${fmtTokens(maxCtx)}`, accent: true },
@@ -415,8 +426,8 @@ function renderOverviewInsights(body, d) {
           ${donutSvg([...pairs, { label: "压缩预留", color: "#64748b", tok: outReserve }, { label: "剩余空间", color: "rgba(148,163,184,.22)", tok: free }], maxCtx, `${usedPct.toFixed(0)}%`, "已用")}
           <div class="ctx-legend" style="flex:1;margin-top:0;">
             ${legendRow({ label: "已用上下文", color: "#6366f1", tok: usedTok }, maxCtx)}
-            ${legendRow({ label: "自动压缩预留", color: "#64748b", tok: outReserve }, maxCtx)}
-            ${legendRow({ label: "剩余可用", color: "rgba(148,163,184,.35)", tok: free }, maxCtx)}
+            ${legendRow({ label: `自动压缩预留 (${100 - compactPct}%)`, color: "#64748b", tok: outReserve }, maxCtx)}
+            ${legendRow({ label: "剩余可用 (压缩前)", color: "rgba(148,163,184,.35)", tok: free }, maxCtx)}
           </div>
         </div>
       </div>

@@ -477,12 +477,12 @@ fn extract_workspace_paths<'a>(tool_name: &str, args: &'a Value) -> Vec<&'a str>
             }
         }
     }
-    if tool_name == "run_command" || tool_name == "git_status" || tool_name == "git_diff" || tool_name == "git_log" {
+    if matches!(tool_name, "run_command" | "git" | "git_status" | "git_diff" | "git_log") {
         if let Some(p) = args.get("cwd").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
             paths.push(p);
         }
     }
-    if tool_name == "batch_read" {
+    if matches!(tool_name, "batch_read" | "read_file") {
         if let Some(arr) = args.get("requests").and_then(|v| v.as_array()) {
             for item in arr {
                 if let Some(p) = item.get("path").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
@@ -500,12 +500,12 @@ fn extract_workspace_paths<'a>(tool_name: &str, args: &'a Value) -> Vec<&'a str>
             }
         }
     }
-    if tool_name == "browser_update_html" {
+    if matches!(tool_name, "browser_update_html" | "browser_navigate") {
         if let Some(p) = args.get("filePath").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
             paths.push(p);
         }
     }
-    if tool_name == "browser_open" {
+    if matches!(tool_name, "browser_open" | "browser_navigate") {
         if let Some(u) = args.get("url").and_then(|v| v.as_str()).map(|s| s.trim()) {
             if !u.is_empty()
                 && u != "current_html"
@@ -531,13 +531,15 @@ pub fn is_readonly_tool(tool_name: &str, hint: &ToolHint) -> bool {
     }
     matches!(
         tool_name,
-        "list_dir"
+        "find_files"
+            | "list_dir"
             | "glob_files"
             | "read_file"
             | "batch_read"
             | "file_outline"
             | "read_image"
             | "search_text"
+            | "git"
             | "git_status"
             | "git_diff"
             | "git_log"
@@ -582,13 +584,15 @@ pub fn classify_tool_risk(tool_name: &str, args: &Value, hint: &ToolHint) -> (To
     }
 
     match tool_name {
-        "list_dir"
+        "find_files"
+        | "list_dir"
         | "glob_files"
         | "read_file"
         | "batch_read"
         | "file_outline"
         | "read_image"
         | "search_text"
+        | "git"
         | "git_status"
         | "git_diff"
         | "git_log"
@@ -616,6 +620,40 @@ pub fn classify_tool_risk(tool_name: &str, args: &Value, hint: &ToolHint) -> (To
                 (ToolRisk::Write, None)
             } else {
                 (ToolRisk::Read, None)
+            }
+        }
+
+        "browser_navigate" => {
+            if args.get("html").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).is_some() {
+                if args.get("filePath").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()).is_some() {
+                    (ToolRisk::Write, None)
+                } else {
+                    (ToolRisk::Read, None)
+                }
+            } else {
+                let u = args.get("url").and_then(|v| v.as_str()).unwrap_or("").trim();
+                if u.to_ascii_lowercase().starts_with("http://") || u.to_ascii_lowercase().starts_with("https://") {
+                    match classify_url(u) {
+                        UrlClass::MetadataBlocked => (ToolRisk::Destructive, Some("已拦截云元数据或链路本地地址访问")),
+                        UrlClass::PrivateLan => (ToolRisk::External, Some("浏览器请求访问内网/私有地址，需确认")),
+                        UrlClass::Loopback => (ToolRisk::Read, None),
+                        UrlClass::Public => (ToolRisk::External, None),
+                        UrlClass::InvalidScheme => (ToolRisk::Destructive, Some("不支持的 URL 协议")),
+                    }
+                } else {
+                    (ToolRisk::Read, None)
+                }
+            }
+        }
+
+        "browser_interact" => {
+            let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("snapshot");
+            if matches!(action, "snapshot" | "inspect" | "inspect_design" | "hover" | "scroll") {
+                (ToolRisk::Read, None)
+            } else if hint.current_browser_is_external {
+                (ToolRisk::External, Some("浏览器将在外部网页执行点击/输入/提交操作，需确认"))
+            } else {
+                (ToolRisk::Write, None)
             }
         }
 
@@ -653,11 +691,15 @@ pub fn classify_tool_risk(tool_name: &str, args: &Value, hint: &ToolHint) -> (To
         }
 
         "open_path" => {
-            let p = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
-            if is_executable_extension(p) {
-                (ToolRisk::Execute, Some("将使用系统默认程序启动可执行或脚本文件，需确认"))
+            if args.get("reveal").and_then(|v| v.as_bool()).unwrap_or(false) {
+                (ToolRisk::Read, None)
             } else {
-                (ToolRisk::External, Some("将使用系统默认程序打开文件，需确认"))
+                let p = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                if is_executable_extension(p) {
+                    (ToolRisk::Execute, Some("将使用系统默认程序启动可执行或脚本文件，需确认"))
+                } else {
+                    (ToolRisk::External, Some("将使用系统默认程序打开文件，需确认"))
+                }
             }
         }
 

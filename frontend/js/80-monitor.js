@@ -69,19 +69,44 @@ import { disconnectCloudMode, getActiveCloudMeta, revealPath, updateComposerMode
   // 预填充速率只应统计 GPU 真正新读取的词元：引擎的 prefill_tok_s_mean 以及
   // prompt_tokens/prompt_ms 兜底算法都把前缀缓存已复用的词元算进去，缓存命中时
   // 会得出几十万词元/秒的荒谬值。这里用 (prompt_tokens - reused) / prompt_s 修正。
+  export function computePrefillInfo(live = {}, lastReq = {}, fallback = 0) {
+    const liveState = String(live.state || "");
+    const liveRate = () => {
+      for (const k of ["prefill_tok_s", "prompt_tok_s", "prompt_per_second"]) {
+        const v = Number(live[k]);
+        if (Number.isFinite(v) && v > 0) return v;
+      }
+      const mean = Number(live.prefill_tok_s_mean);
+      if (Number.isFinite(mean) && mean > 0) {
+        const total = Number(live.prompt_tokens) || 0;
+        const reused = Number(live.reused) || 0;
+        return total > 0 ? mean * (Math.max(0, total - reused) / total) : mean;
+      }
+      return 0;
+    };
+    const reqRate = () => {
+      const total = Number(lastReq.prompt_tokens) || 0;
+      const reused = Number(lastReq.reused) || 0;
+      const promptMs = Number(lastReq.prompt_ms) || 0;
+      if (promptMs > 0 && total > 0) {
+        return Math.max(0, total - reused) / (promptMs / 1000);
+      }
+      return null;
+    };
+
+    if (liveState === "reading") {
+      const lv = liveRate();
+      if (lv > 0) return { tokS: lv, isLive: true };
+    }
+    const rv = reqRate();
+    if (rv !== null) return { tokS: rv, isLive: false };
+    const lv = liveRate();
+    if (lv > 0) return { tokS: lv, isLive: liveState === "reading" };
+    return { tokS: Number(fallback) || 0, isLive: false };
+  }
+
   export function effectivePrefillTokS(live = {}, lastReq = {}, fallback = 0) {
-    const total = Number(lastReq.prompt_tokens ?? live.prompt_tokens ?? 0) || 0;
-    const reused = Number(lastReq.reused ?? live.reused ?? 0) || 0;
-    const promptMs = Number(lastReq.prompt_ms) || 0;
-    if (promptMs > 0 && total > 0) {
-      const fresh = Math.max(0, total - reused);
-      return fresh / (promptMs / 1000);
-    }
-    const mean = live.prefill_tok_s_mean;
-    if (typeof mean === "number" && mean > 0) {
-      return total > 0 ? mean * (Math.max(0, total - reused) / total) : mean;
-    }
-    return Number(fallback) || 0;
+    return computePrefillInfo(live, lastReq, fallback).tokS;
   }
 
   export async function refreshRuntime() {
@@ -202,7 +227,15 @@ import { disconnectCloudMode, getActiveCloudMeta, revealPath, updateComposerMode
 
       const lastReq = reqs[0] || {};
       const decTokS = live.tok_s ?? lastReq.decode_tok_s ?? appState.lastMetrics?.tok_s ?? 0;
-      const ppts = effectivePrefillTokS(live, lastReq, appState.lastMetrics?.prompt_tok_s || 0);
+      const pf = d.prefill && typeof d.prefill.tok_s === "number"
+        ? { tokS: d.prefill.tok_s, isLive: Boolean(d.prefill.is_live) }
+        : computePrefillInfo(live, lastReq, appState.lastMetrics?.prompt_tok_s || 0);
+      const ppts = pf.tokS;
+      const prefillTag = pf.isLive ? "实时" : "上次";
+      const prefillTime = lastReq.time ? new Date(lastReq.time * 1000).toLocaleTimeString("zh-CN", { hour12: false }) : "";
+      const prefillTitle = pf.isLive
+        ? "正在读取提示词，显示实时预填充速度（仅计新读取词元）"
+        : `预填充仅在读取提示词时刷新；当前显示最近一次已完成请求的速率${prefillTime ? `（${prefillTime}）` : ""}`;
 
       const vramUsedGb = (hw.gpu_mem_used || 0) / (1024 ** 3);
       const vramTotalGb = Math.max(0.1, (hw.gpu_mem_total || 1) / (1024 ** 3));
@@ -224,7 +257,7 @@ import { disconnectCloudMode, getActiveCloudMeta, revealPath, updateComposerMode
           big: `${Number(decTokS).toFixed(1)}`, unit: "",
           rightBig: `${Math.round(ppts)}`, rightUnit: "",
           subTitle: "左侧：解码速度 · 右侧：预填充速度（仅计新读取词元）",
-          subHtml: `<div class="mon-card__legend" title="左侧：解码速度 · 右侧：预填充速度（仅计新读取词元）"><span class="mon-legend-item"><i class="mon-legend-dot" style="background:#10b981;"></i>解码</span><span class="mon-legend-item"><i class="mon-legend-dot" style="background:#3b82f6;"></i>预填充</span></div>`,
+          subHtml: `<div class="mon-card__legend" title="${esc(prefillTitle)}"><span class="mon-legend-item"><i class="mon-legend-dot" style="background:#10b981;"></i>解码</span><span class="mon-legend-item"><i class="mon-legend-dot" style="background:#3b82f6;"></i>预填充 · ${esc(prefillTag)}</span></div>`,
           spark: makeDualSparkline(hist.tok_s, prefillHist, {
             colorA: "#10b981", fillA: "rgba(16,185,129,.16)", labelA: "解码速度", unitA: "词元/秒", decA: 1,
             colorB: "#3b82f6", fillB: "rgba(59,130,246,.10)", labelB: "预填充速度", unitB: "词元/秒", decB: 0,

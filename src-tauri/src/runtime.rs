@@ -534,30 +534,8 @@ impl MonitorCollector {
             .and_then(|v| v.get("requests"))
             .and_then(|v| v.as_array())
             .and_then(|a| a.first());
-        let prefill_tok_s = {
-            let total = latest_req
-                .and_then(|r| r.get("prompt_tokens"))
-                .or_else(|| live.and_then(|l| l.get("prompt_tokens")))
-                .and_then(|v| v.as_f64())
-                .unwrap_or(0.0);
-            let reused = latest_req
-                .and_then(|r| r.get("reused"))
-                .or_else(|| live.and_then(|l| l.get("reused")))
-                .and_then(|v| v.as_f64())
-                .unwrap_or(0.0);
-            let fresh = (total - reused).max(0.0);
-            let prompt_ms = latest_req
-                .and_then(|r| r.get("prompt_ms"))
-                .and_then(|v| v.as_f64())
-                .unwrap_or(0.0);
-            if prompt_ms > 0.0 && total > 0.0 {
-                fresh / (prompt_ms / 1000.0)
-            } else if let Some(mean) = live.and_then(|l| l.get("prefill_tok_s_mean")).and_then(|v| v.as_f64()).filter(|&v| v > 0.0) {
-                if total > 0.0 { mean * (fresh / total) } else { mean }
-            } else {
-                0.0
-            }
-        };
+        let (prefill_tok_s, prefill_is_live) = compute_prefill_tok_s(live, latest_req);
+        let prefill_req_time = latest_req.and_then(|r| r.get("time")).cloned().unwrap_or(Value::Null);
 
         if dt_h > 0.0 && power > 0.0 {
             self.energy_wh += power * dt_h;
@@ -608,6 +586,11 @@ impl MonitorCollector {
             "connected": metrics_json.is_some(),
             "engine": engine.cloned().unwrap_or_else(|| json!({})),
             "live": live.cloned().unwrap_or_else(|| json!({})),
+            "prefill": {
+                "tok_s": prefill_tok_s,
+                "is_live": prefill_is_live,
+                "req_time": prefill_req_time,
+            },
             "requests": requests,
             "requests_kept": m.and_then(|v| v.get("requests_kept")).and_then(|v| v.as_u64()).unwrap_or(0),
             "totals": m.and_then(|v| v.get("totals")).cloned().unwrap_or_else(|| json!({})),
@@ -653,6 +636,57 @@ impl MonitorCollector {
     }
 }
 
+/// Compute effective prefill rate (fresh non-cached tokens / sec).
+/// Prioritizes live metrics during active `reading` state so a completed
+/// `requests[0]` never masks an in-progress prefill, and never mixes
+/// `prompt_tokens` / `reused` across different requests.
+fn compute_prefill_tok_s(live: Option<&Value>, latest_req: Option<&Value>) -> (f64, bool) {
+    let live_rate = |l: &Value| -> Option<f64> {
+        for key in ["prefill_tok_s", "prompt_tok_s", "prompt_per_second"] {
+            if let Some(v) = l.get(key).and_then(|x| x.as_f64()).filter(|&v| v > 0.0) {
+                return Some(v);
+            }
+        }
+        None
+    };
+    let live_scaled_mean = |l: &Value| -> Option<f64> {
+        let mean = l.get("prefill_tok_s_mean").and_then(|x| x.as_f64()).filter(|&v| v > 0.0)?;
+        let total = l.get("prompt_tokens").and_then(|x| x.as_f64()).unwrap_or(0.0);
+        let reused = l.get("reused").and_then(|x| x.as_f64()).unwrap_or(0.0);
+        if total > 0.0 {
+            Some(mean * ((total - reused).max(0.0) / total))
+        } else {
+            Some(mean)
+        }
+    };
+    let req_rate = |r: &Value| -> Option<f64> {
+        let prompt_ms = r.get("prompt_ms").and_then(|x| x.as_f64()).filter(|&v| v > 0.0)?;
+        let total = r.get("prompt_tokens").and_then(|x| x.as_f64()).filter(|&v| v > 0.0)?;
+        let reused = r.get("reused").and_then(|x| x.as_f64()).unwrap_or(0.0);
+        Some((total - reused).max(0.0) / (prompt_ms / 1000.0))
+    };
+
+    let state = live.and_then(|l| l.get("state")).and_then(|x| x.as_str()).unwrap_or("");
+    if state == "reading" {
+        if let Some(l) = live {
+            if let Some(v) = live_rate(l).or_else(|| live_scaled_mean(l)) {
+                return (v, true);
+            }
+        }
+    }
+    if let Some(r) = latest_req {
+        if let Some(v) = req_rate(r) {
+            return (v, false);
+        }
+    }
+    if let Some(l) = live {
+        if let Some(v) = live_rate(l).or_else(|| live_scaled_mean(l)) {
+            return (v, state == "reading");
+        }
+    }
+    (0.0, false)
+}
+
 pub async fn collect_monitor_snapshot(
     collector: &tokio::sync::Mutex<MonitorCollector>,
     url: &str,
@@ -671,4 +705,27 @@ pub async fn collect_monitor_snapshot(
     let gpu_smi = smi_res.unwrap_or_default();
     let mut guard = collector.lock().await;
     guard.build_snapshot(metrics_res, gpu_smi, electricity_price)
+}
+
+#[cfg(test)]
+mod prefill_tests {
+    use super::*;
+
+    #[test]
+    fn reading_state_prefers_live_over_stale_request() {
+        let live = json!({ "state": "reading", "prefill_tok_s": 880.0, "prompt_tokens": 1000, "reused": 200 });
+        let req = json!({ "prompt_tokens": 2000, "reused": 1000, "prompt_ms": 2364.0 });
+        let (rate, is_live) = compute_prefill_tok_s(Some(&live), Some(&req));
+        assert!(is_live);
+        assert!((rate - 880.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn completed_request_does_not_mix_live_reused() {
+        let live = json!({ "state": "generating", "reused": 9999 });
+        let req = json!({ "prompt_tokens": 1000, "prompt_ms": 2000.0 });
+        let (rate, is_live) = compute_prefill_tok_s(Some(&live), Some(&req));
+        assert!(!is_live);
+        assert!((rate - 500.0).abs() < 1e-6);
+    }
 }

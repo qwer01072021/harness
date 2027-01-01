@@ -1,7 +1,7 @@
 {
     "name":  "personal-harness",
     "private":  true,
-    "version":  "0.4.6",
+    "version":  "0.4.7",
     "description":  "Personal Harness (Tauri v2) — Local AI Workspace, Model Config \u0026 Plugin System",
     "type":  "module",
     "scripts":  {

@@ -391,27 +391,37 @@ import { runCompactCommand, switchTab } from "./40-nav-composer.js";
       const d = await invoke("get_context_breakdown", { maxContext: appState.maxContext || 262144 });
       $("dock-env-workdir").textContent = stripWinPrefix(d.workdir || appState.workdir || "-");
       const used = Number(d.total_used || 0);
-      const maxC = Number(d.max_context || 262144);
-      const pct = maxC > 0 ? Math.min(100, Math.round((used / maxC) * 100)) : 0;
-      $("dock-ctx-nums").textContent = `已使用 ${pct}% · ${fmtTokens(used)} / ${fmtTokens(maxC)}`;
+      const maxC = Math.max(1, Number(d.max_context || 262144));
+      const pct = Math.min(100, Math.round((used / maxC) * 100));
+      const aligned = Number(d.reported_prompt_tokens || 0) > 0;
+      const pctLabel = `${pct}%`;
+      $("dock-ctx-nums").textContent = `已使用 ${pctLabel} · ${fmtTokens(used)} / ${fmtTokens(maxC)}`;
+      $("dock-ctx-nums").title = aligned
+        ? `总计已按引擎实测 prompt_tokens (${fmtTokens(d.reported_prompt_tokens)}) 对齐；本地各分项估算合计 ${fmtTokens(d.estimated_used_tokens || 0)}`
+        : "当前尚未收到引擎实测 prompt_tokens，全部为本地估算值";
       $("dock-ctx-tools-cnt").textContent = `${d.enabled_tools_count ?? 0} 个`;
       $("dock-ctx-skills-cnt").textContent = `${d.skills_count ?? 0} 个`;
 
+      const compactPct = Number(d.compact_threshold_pct || 80);
+      const reserveLabel = `自动压缩预留 (${Math.max(0, 100 - compactPct)}%)`;
       const buckets = [
         { name: "系统提示词", val: Number(d.system_tokens || 0), color: "#f59e0b" },
+        { name: "注入上下文", val: Number(d.injected_tokens || 0), color: "#0ea5e9", hideIfZero: true },
         { name: "工具定义", val: Number(d.tool_tokens || 0), color: "#3b82f6" },
         { name: "对话消息", val: Number(d.history_tokens || 0), color: "#10b981" },
+        { name: "思维链/推理", val: Number(d.reasoning_tokens || 0), color: "#ec4899", hideIfZero: true },
         { name: "压缩摘要", val: Number(d.summary_tokens || 0), color: "#8b5cf6" },
-        { name: "自动压缩预留", val: Number(d.compact_reserve || 0), color: "#64748b" },
-        { name: "剩余可用空间", val: Number(d.free_space || 0), color: "rgba(148,163,184,0.28)" },
-      ];
+        { name: "分词/模板差异", val: Number(d.unaccounted_tokens || 0), color: "#94a3b8", hideIfZero: true },
+        { name: reserveLabel, val: Number(d.compact_reserve || 0), color: "#64748b" },
+        { name: "剩余可用 (压缩前)", val: Number(d.free_space || 0), color: "rgba(148,163,184,0.28)" },
+      ].filter((b) => !(b.hideIfZero && b.val <= 0));
       $("dock-ctx-bar").innerHTML = buckets
         .filter((b) => b.val > 0)
-        .map((b) => `<div class="ctx-seg" style="width:${((b.val / Math.max(1, maxC)) * 100).toFixed(2)}%;background:${b.color};" title="${esc(b.name)}: ${fmtTokens(b.val)}"></div>`)
+        .map((b) => `<div class="ctx-seg" style="width:${((b.val / maxC) * 100).toFixed(2)}%;background:${b.color};" title="${esc(b.name)}: ${fmtTokens(b.val)} (${((b.val / maxC) * 100).toFixed(1)}%)"></div>`)
         .join("");
       $("dock-ctx-legend").innerHTML = buckets
         .map((b) => {
-          const bp = ((b.val / Math.max(1, maxC)) * 100).toFixed(1);
+          const bp = ((b.val / maxC) * 100).toFixed(1);
           return `<div class="ctx-legend-row"><span class="ctx-dot" style="background:${b.color};"></span><span class="ctx-legend-row__name">${esc(b.name)}</span><span class="ctx-legend-row__val">${fmtTokens(b.val)}</span><span class="ctx-legend-row__pct">${bp}%</span></div>`;
         })
         .join("");
