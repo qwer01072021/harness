@@ -110,8 +110,8 @@ import { isCloudModeActive, renderComposerModelMenu, updateWorkdirUI } from "./5
   });
 
   $("theme-btn").addEventListener("click", () => {
-    const cur = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
-    const next = cur === "dark" ? "light" : "dark";
+    const cur = document.documentElement.dataset.theme || "light";
+    const next = cur === "light" ? "dark" : cur === "dark" ? "starlight" : "light";
     appState.settings.theme = next;
     applyThemeChoice(next, true);
   });
@@ -394,14 +394,32 @@ import { isCloudModeActive, renderComposerModelMenu, updateWorkdirUI } from "./5
     $("prompt-input").focus();
   }
 
-  if (tauriEvent?.listen) {
-    tauriEvent.listen("tauri://drag-enter", () => composerEl.classList.add("is-dragover"));
-    tauriEvent.listen("tauri://drag-leave", () => composerEl.classList.remove("is-dragover"));
+  // Scope native drag-drop strictly to the main webview so drops on local-pet never upload into Harness
+  const currentWebview = window.__TAURI__?.webview?.getCurrentWebview?.();
+  if (currentWebview?.onDragDropEvent) {
+    currentWebview.onDragDropEvent(async (event) => {
+      const p = event?.payload;
+      if (!p) return;
+      if (p.type === "enter") {
+        composerEl.classList.add("is-dragover");
+      } else if (p.type === "leave") {
+        composerEl.classList.remove("is-dragover");
+      } else if (p.type === "drop") {
+        composerEl.classList.remove("is-dragover");
+        const paths = Array.isArray(p.paths) ? p.paths : [];
+        if (paths.length) await attachPaths(paths);
+      }
+    });
+  } else if (tauriEvent?.listen) {
+    const label = window.__TAURI__?.window?.getCurrentWindow?.()?.label || "main";
+    const targetOpts = { target: { kind: "Webview", label } };
+    tauriEvent.listen("tauri://drag-enter", () => composerEl.classList.add("is-dragover"), targetOpts);
+    tauriEvent.listen("tauri://drag-leave", () => composerEl.classList.remove("is-dragover"), targetOpts);
     tauriEvent.listen("tauri://drag-drop", async ({ payload }) => {
       composerEl.classList.remove("is-dragover");
       const paths = Array.isArray(payload?.paths) ? payload.paths : [];
       if (paths.length) await attachPaths(paths);
-    });
+    }, targetOpts);
   }
 
   // ---- Composer Auto-Resize & Slash Commands ----

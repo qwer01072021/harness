@@ -891,6 +891,21 @@ import { renderPlugins } from "./60-plugins-mcp.js";
   export function createAssistantCard() {
     const card = document.createElement("div");
     card.className = "msg msg--assistant";
+    card.dataset.avatarState = "idle";
+
+    const avatarCol = document.createElement("div");
+    avatarCol.className = "msg-avatar-col";
+    avatarCol.innerHTML = `
+      <div class="msg-avatar-wrap">
+        <img class="msg-avatar-img" alt="" />
+        <span class="msg-avatar-dot" aria-hidden="true"></span>
+      </div>`;
+
+    const bodyCol = document.createElement("div");
+    bodyCol.className = "msg-body-col";
+
+    const senderName = document.createElement("div");
+    senderName.className = "msg-sender-name";
 
     // Collapsible todo summary pill (matches Image 2 top bar when stages exist)
     const todoEl = document.createElement("details");
@@ -943,8 +958,10 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     telEl.className = "telemetry-line";
     footEl.append(telEl);
 
-    card.append(todoEl, summaryBar, urgentWrap, timelineEl, previewsWrap, footEl);
+    bodyCol.append(senderName, todoEl, summaryBar, urgentWrap, timelineEl, previewsWrap, footEl);
+    card.append(avatarCol, bodyCol);
     $("chat-thread").append(card);
+    document.dispatchEvent(new CustomEvent("pet:sync_avatars"));
 
     return {
       card,

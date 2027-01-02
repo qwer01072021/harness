@@ -467,6 +467,7 @@ import { buildSyncTurns, formatConversationHtml, formatConversationJson, formatC
             </button>`).join("")}
         </div>
       </div>`;
+    document.dispatchEvent(new CustomEvent("pet:sync_avatars"));
   }
 
   $("chat-thread").addEventListener("click", (e) => {
@@ -910,6 +911,7 @@ import { buildSyncTurns, formatConversationHtml, formatConversationJson, formatC
         card.footEl.replaceWith(buildMessageFooter(ent, idx));
       }
     });
+    document.dispatchEvent(new CustomEvent("pet:sync_avatars"));
     renderTurnNavigator(conv);
     scrollBottom();
   }

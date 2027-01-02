@@ -554,6 +554,13 @@
                   <span class="hub-item__label">侧栏提问</span>
                   <span class="hub-item__meta">Ctrl+;</span>
                 </button>
+                <button class="hub-item" type="button" data-dock-launch="petnotes" id="hub-petnotes-btn">
+                  <span class="hub-item__ico">
+                    <svg class="ui-ico" viewBox="0 0 24 24" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/><path d="M8 13h8M8 17h5"/></svg>
+                  </span>
+                  <span class="hub-item__label">便签与待办</span>
+                  <span class="hub-item__meta">与桌宠同步</span>
+                </button>
               </div>
 
               <div class="hub-sep"></div>
@@ -661,6 +668,44 @@
                 <textarea id="dock-sidechat-input" rows="2" placeholder="输入临时提问 (Enter 发送)…"></textarea>
                 <button class="st-btn st-btn--sm st-btn--primary" id="dock-sidechat-send" type="submit">发送</button>
               </form>
+            </div>
+            <!-- Synced Pet Notes & Due Todos -->
+            <div class="dock-pane" id="dock-pane-petnotes" hidden>
+              <div class="pn-sec">
+                <div class="pn-sec__head">
+                  <span>同步便签</span>
+                  <button class="st-btn st-btn--xs st-btn--primary" id="pn-note-new-btn" type="button">＋ 新建</button>
+                </div>
+                <div id="pn-note-editor" class="pn-editor" hidden>
+                  <input class="st-input" id="pn-note-title" type="text" placeholder="标题（可选）" maxlength="60" />
+                  <textarea class="st-input" id="pn-note-body" rows="4" placeholder="支持随手记，会自动与桌面伙伴双向同步…"></textarea>
+                  <div class="row-gap" style="justify-content:space-between;">
+                    <label class="muted" style="font-size:12px;display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" id="pn-note-pin" />置顶</label>
+                    <div class="row-gap-xs">
+                      <button class="st-btn st-btn--xs" id="pn-note-cancel" type="button">收起</button>
+                      <button class="st-btn st-btn--xs st-btn--primary" id="pn-note-save" type="button">保存</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="pn-list" id="pn-notes-list"></div>
+              </div>
+              <div class="hub-sep" style="margin:12px 0;"></div>
+              <div class="pn-sec">
+                <div class="pn-sec__head">
+                  <span>快捷待办（支持到期提醒）</span>
+                </div>
+                <form class="pn-todo-form" id="pn-todo-form">
+                  <input class="st-input" id="pn-todo-input" type="text" placeholder="添加待办…" maxlength="120" />
+                  <select class="st-input st-input--ctrl" id="pn-todo-due" style="width:92px;flex-shrink:0;">
+                    <option value="">不提醒</option>
+                    <option value="15">15 分钟后</option>
+                    <option value="30">30 分钟后</option>
+                    <option value="60">1 小时后</option>
+                  </select>
+                  <button class="st-btn st-btn--xs st-btn--primary" type="submit">加</button>
+                </form>
+                <div class="pn-list" id="pn-todos-list"></div>
+              </div>
             </div>
           </aside>
         </div>
@@ -2005,10 +2050,10 @@
           <div class="settings-tabpanel is-active" data-spanel="appearance">
             <h3 class="settings-sec-title">阅读与专注</h3>
             <div class="settings-card">
-              <div class="setting-row setting-row--stack" data-skeywords="外观 主题 浅色 深色 跟随系统 theme dark light">
+              <div class="setting-row setting-row--stack" data-skeywords="外观 主题 浅色 深色 星辉 派蒙 跟随系统 theme dark light starlight">
                 <div class="setting-row__info">
                   <div class="setting-row__title">外观主题</div>
-                  <div class="setting-row__hint">浅色、深色或跟随系统。</div>
+                  <div class="setting-row__hint">浅色、深色、星辉（星空蓝 + 香槟金）或跟随系统。</div>
                 </div>
                 <div class="theme-card-grid" id="set-theme-cards" role="radiogroup" aria-label="外观主题">
                   <button type="button" class="theme-card" data-theme-pick="light">
@@ -2019,6 +2064,10 @@
                     <span class="theme-card__swatch theme-card__swatch--dark"></span>
                     <span>深色</span>
                   </button>
+                  <button type="button" class="theme-card" data-theme-pick="starlight">
+                    <span class="theme-card__swatch theme-card__swatch--starlight"></span>
+                    <span>星辉</span>
+                  </button>
                   <button type="button" class="theme-card" data-theme-pick="system">
                     <span class="theme-card__swatch theme-card__swatch--sys"></span>
                     <span>跟随系统</span>
@@ -2027,6 +2076,7 @@
                 <select class="st-input st-input--ctrl" id="set-theme" hidden aria-hidden="true">
                   <option value="light">浅色</option>
                   <option value="dark">深色</option>
+                  <option value="starlight">星辉</option>
                   <option value="system">跟随系统</option>
                 </select>
               </div>

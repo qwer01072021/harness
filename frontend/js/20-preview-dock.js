@@ -341,6 +341,7 @@ import { runCompactCommand, switchTab } from "./40-nav-composer.js";
     preview: "实时预览",
     files: "工作区文件",
     sidechat: "侧聊",
+    petnotes: "便签与待办",
   };
 
   export function updateDockTabHighlight() {
@@ -813,7 +814,7 @@ import { runCompactCommand, switchTab } from "./40-nav-composer.js";
     $("preview-resizer").hidden = false;
     clampPaneWidths();
     $("preview-drawer-title").textContent = DOCK_TITLES[tabName] || "快捷面板";
-    ["hub", "context", "terminal", "changes", "preview", "files", "sidechat"].forEach((t) => {
+    ["hub", "context", "terminal", "changes", "preview", "files", "sidechat", "petnotes"].forEach((t) => {
       const el = $(`dock-pane-${t}`);
       if (el) el.hidden = t !== tabName;
     });
@@ -835,6 +836,8 @@ import { runCompactCommand, switchTab } from "./40-nav-composer.js";
       $("dock-term-input").focus();
     } else if (tabName === "sidechat") {
       $("dock-sidechat-input").focus();
+    } else if (tabName === "petnotes") {
+      document.dispatchEvent(new CustomEvent("pet:refresh_dock"));
     } else if (tabName === "preview") {
       syncBrowserToolbar();
       if (!previewState.frame && !previewState.html && !previewState.image && !previewState.text && !previewState.binary) {
@@ -914,6 +917,10 @@ import { runCompactCommand, switchTab } from "./40-nav-composer.js";
     if (appState.activeDockTab === "context") return refreshDockContext();
     if (appState.activeDockTab === "changes") return refreshDockChanges();
     if (appState.activeDockTab === "files") return refreshDockFiles(appState.dockFilesPath || ".");
+    if (appState.activeDockTab === "petnotes") {
+      document.dispatchEvent(new CustomEvent("pet:refresh_dock"));
+      return Promise.resolve();
+    }
     if (appState.activeDockTab === "preview" && appState.lastBrowserFrame) openPreviewDrawer(appState.lastBrowserFrame);
     return Promise.resolve();
   }));

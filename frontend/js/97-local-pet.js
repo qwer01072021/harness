@@ -1,7 +1,7 @@
 // Personal Harness — optional local companion controller (no built-in assets)
 // Only activates when the user manually places %APPDATA%/PersonalHarness/local-pet/pet.json.
-import { $, appState, invoke, tauriEvent } from "./00-core.js";
-import { attachPaths } from "./40-nav-composer.js";
+import { $, appState, esc, invoke, tauriEvent, toast } from "./00-core.js";
+import { attachPaths, renderAttachments } from "./40-nav-composer.js";
 import { createNewConversation, dispatchPromptSubmission } from "./90-chat-serving.js";
 
 let pack = null;
@@ -17,6 +17,9 @@ let petState = {
 };
 
 let blobUrls = new Map();
+let avatarUrls = new Map();
+let stickerUrls = new Map();
+let avatarLoaded = false;
 let loadingPromise = null;
 let layerEl = null;
 let cardEl = null;
@@ -346,7 +349,149 @@ export function togglePetSleep() {
   playInWindowState(isSleeping() ? "sleep_end" : "sleep_start", { speak: true, force: true });
 }
 
+async function preloadCompanionAvatars() {
+  const map = pack?.avatars;
+  const stkStateMap = pack?.stickers?.byState;
+  const fileCache = new Map();
+  const loadImg = async (file) => {
+    if (!file || typeof file !== "string") return "";
+    if (fileCache.has(file)) return fileCache.get(file);
+    const res = await invoke("read_local_pet_image", { file });
+    if (res?.ok && res.data_base64) {
+      const url = base64ToBlobUrl(res.data_base64, res.mime || "image/png");
+      fileCache.set(file, url);
+      return url;
+    }
+    return "";
+  };
+
+  if (map && typeof map === "object") {
+    const entries = Object.entries(map).filter(([, f]) => typeof f === "string" && f.trim());
+    await Promise.allSettled(entries.map(async ([key, file]) => {
+      const url = await loadImg(file);
+      if (url) avatarUrls.set(key, url);
+    }));
+  }
+  if (stkStateMap && typeof stkStateMap === "object") {
+    const allStkFiles = [...new Set(Object.values(stkStateMap).flat().filter((f) => typeof f === "string" && f.trim()))];
+    await Promise.allSettled(allStkFiles.map(async (file) => {
+      const url = await loadImg(file);
+      if (url) stickerUrls.set(file, url);
+    }));
+  }
+  if (avatarUrls.size > 0) {
+    avatarLoaded = true;
+    document.body.classList.add("has-pet-avatars");
+    syncAllChatAvatars();
+  }
+}
+
+function pickStickerForChat(state, textHint = "") {
+  const cfg = pack?.stickers?.byState;
+  if (!cfg || stickerUrls.size === 0) return "";
+  let pool = [];
+  if (textHint) {
+    if (/截图|图片|照片|留影/.test(textHint)) pool = cfg.camera || [];
+    else if (/摩拉|余额|预算|费用/.test(textHint)) pool = cfg.mora || [];
+    else if (/吃饭|饿|午饭|晚饭|早餐|甜甜花/.test(textHint)) pool = cfg.meal || [];
+    else if (/喝水|饮品|咖啡|奶茶|茶/.test(textHint)) pool = cfg.drink || [];
+    else if (/抱抱|安慰|贴贴/.test(textHint)) pool = ["image (27).png"];
+    else if (/睡|晚安|熬夜|休息/.test(textHint)) pool = cfg.sleep || [];
+  }
+  if (!pool.length) pool = cfg[state] || [];
+  const valid = pool.filter((f) => stickerUrls.has(f));
+  if (!valid.length) return "";
+  return stickerUrls.get(valid[Math.floor(Math.random() * valid.length)]) || "";
+}
+
+function stampCardSticker(cardEl, state, textHint = "") {
+  if (!cardEl || !stickerUrls.size) return;
+  const bodyCol = cardEl.querySelector(".msg-body-col");
+  if (!bodyCol) return;
+  const url = pickStickerForChat(state, textHint);
+  if (!url) return;
+  let badge = bodyCol.querySelector(".msg-sticker-stamp");
+  if (!badge) {
+    badge = document.createElement("button");
+    badge.type = "button";
+    badge.className = "msg-sticker-stamp";
+    badge.title = "点一下换一张派蒙表情包";
+    badge.innerHTML = `<img alt="" />`;
+    badge.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const all = [...stickerUrls.values()];
+      if (!all.length) return;
+      const next = all[Math.floor(Math.random() * all.length)];
+      badge.querySelector("img").src = next;
+      badge.classList.remove("is-pop");
+      void badge.offsetWidth;
+      badge.classList.add("is-pop");
+    });
+    bodyCol.appendChild(badge);
+  }
+  const img = badge.querySelector("img");
+  if (img) img.src = url;
+  badge.classList.remove("is-pop");
+  void badge.offsetWidth;
+  badge.classList.add("is-pop");
+}
+
+export function getCompanionName() {
+  return pack?.name || "伙伴";
+}
+
+export function getCompanionAvatarUrl(state = "default") {
+  if (!avatarLoaded) return "";
+  return avatarUrls.get(state) || avatarUrls.get("default") || avatarUrls.get("idle") || "";
+}
+
+export function applyAvatarToAssistantCard(cardEl, state = "idle") {
+  if (!cardEl || !avatarLoaded) return;
+  const url = getCompanionAvatarUrl(state);
+  if (!url) return;
+  cardEl.dataset.avatarState = state;
+  const img = cardEl.querySelector(".msg-avatar-img");
+  if (img && img.src !== url) img.src = url;
+  const nameEl = cardEl.querySelector(".msg-sender-name");
+  if (nameEl) nameEl.textContent = getCompanionName();
+}
+
+export function syncAllChatAvatars() {
+  if (!avatarLoaded) return;
+  document.querySelectorAll(".msg--assistant").forEach((el) => {
+    const st = el.dataset.avatarState || "idle";
+    applyAvatarToAssistantCard(el, st);
+  });
+  const welcomeImg = document.querySelector("#empty-state .welcome-mark img");
+  const wUrl = getCompanionAvatarUrl("welcome") || getCompanionAvatarUrl("default");
+  if (welcomeImg && wUrl) {
+    welcomeImg.src = wUrl;
+    welcomeImg.closest(".welcome-mark")?.classList.add("is-pet-avatar");
+  }
+}
+
+function updateActiveAssistantAvatar(eventName, extra = {}) {
+  if (!avatarLoaded) return;
+  const activeCard = appState.activeAssistant?.card;
+  if (!activeCard) return;
+  let state = "idle";
+  if (eventName === "thinking") state = "thinking";
+  else if (eventName === "working") {
+    const tool = String(extra?.toolName || "").toLowerCase();
+    state = /read|search|glob|list|grep|browser|fetch/.test(tool) ? "search" : "working";
+  } else if (eventName === "result") state = "result";
+  else if (eventName === "waiting") state = "waiting";
+  else if (eventName === "success") state = "success";
+  else if (eventName === "error") state = "error";
+  applyAvatarToAssistantCard(activeCard, state);
+  if (["thinking", "waiting", "success", "error"].includes(state)) {
+    const hint = state === "success" ? (appState.activeAssistant?.answerText || "") : "";
+    stampCardSticker(activeCard, state, hint);
+  }
+}
+
 export function onPetEvent(eventName, extra = {}) {
+  updateActiveAssistantAvatar(eventName, extra);
   if (!pack || petState.mode === "off") return;
   if (petState.mode === "desktop") {
     emitToPet("pet:event", { state: eventName, ...extra });
@@ -412,6 +557,12 @@ export function getPetPaletteActions() {
       },
       {
         group: "桌面伙伴",
+        title: `${label}：同步便签`,
+        hint: "N",
+        run: () => emitToPet("pet:command", { cmd: "notes" }),
+      },
+      {
+        group: "桌面伙伴",
         title: `${label}：睡觉 / 唤醒`,
         hint: "Z",
         run: () => togglePetSleep(),
@@ -460,8 +611,16 @@ export async function initLocalPet() {
             if (Array.isArray(payload.files) && payload.files.length) {
               await attachPaths(payload.files);
             }
+            if (Array.isArray(payload.images) && payload.images.length) {
+              for (const img of payload.images) {
+                if (img?.data_url) {
+                  appState.attachments.push({ kind: "image", name: img.name || "桌宠贴图.png", data_url: img.data_url });
+                }
+              }
+              renderAttachments();
+            }
             const text = String(payload.text || "").trim();
-            if (!text) return;
+            if (!text && !appState.attachments.length) return;
             // Auto-start local engine if offline and cloud isn't enabled
             if (!appState.settings?.cloud_enabled && !appState.runningEngine && appState.selectedConfig) {
               try {
@@ -472,7 +631,7 @@ export async function initLocalPet() {
                 });
               } catch {}
             }
-            await dispatchPromptSubmission(text, appState.attachments || []);
+            await dispatchPromptSubmission(text || "请帮我看看这张图片", appState.attachments || []);
           } catch (err) {
             emitToPet("pet:event", { state: "error" });
           }
@@ -487,6 +646,9 @@ export async function initLocalPet() {
       });
       observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
+      initPetNotesDock();
+      preloadCompanionAvatars().catch(() => {});
+
       if (petState.mode === "desktop") {
         await setPetMode("desktop");
       } else if (petState.mode === "window") {
@@ -498,4 +660,207 @@ export async function initLocalPet() {
     }
   })();
   return loadingPromise;
+}
+
+// ---------- Synced Pet Notes & Todos Right-Dock Pane ----------
+let dockNotes = [];
+let dockTodos = [];
+let dockEditingNoteId = "";
+let dockBound = false;
+
+function formatDockDue(dueAt, done) {
+  if (!dueAt || done) return "";
+  const diffMs = dueAt - Date.now();
+  if (diffMs <= 0) return "已到期";
+  const mins = Math.ceil(diffMs / 60000);
+  if (mins < 60) return `剩${mins}分`;
+  const d = new Date(dueAt);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function renderDockNotes() {
+  const wrap = $("pn-notes-list");
+  if (!wrap) return;
+  if (!dockNotes.length) {
+    wrap.innerHTML = `<div class="muted" style="font-size:12px;padding:10px 4px;text-align:center;">暂无便签，新建或从桌面伙伴录入后会实时同步。</div>`;
+    return;
+  }
+  const sorted = [...dockNotes].sort((a, b) => {
+    if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+    return Number(b.updatedAt || 0) - Number(a.updatedAt || 0);
+  });
+  wrap.innerHTML = sorted.map((n) => `
+    <div class="pn-card${n.pinned ? " is-pinned" : ""}" data-pn-id="${esc(n.id)}">
+      <div class="pn-card__head">
+        <strong class="pn-card__title">${n.pinned ? "📌 " : ""}${esc(n.title || (n.body || "").split("\n")[0]?.slice(0, 28) || "无标题便签")}</strong>
+        <div class="row-gap-xs">
+          <button class="st-btn st-btn--xs" type="button" data-pn-act="send" title="填入主对话">发送</button>
+          <button class="st-btn st-btn--xs" type="button" data-pn-act="mem" title="存入全局记忆">存记忆</button>
+          <button class="st-btn st-btn--xs" type="button" data-pn-act="edit">编辑</button>
+          <button class="st-btn st-btn--xs st-btn--danger" type="button" data-pn-act="del">删</button>
+        </div>
+      </div>
+      ${n.body ? `<div class="pn-card__body">${esc(n.body.slice(0, 240))}</div>` : ""}
+    </div>`).join("");
+
+  wrap.querySelectorAll("[data-pn-act]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.closest(".pn-card")?.dataset.pnId;
+      const n = dockNotes.find((x) => x.id === id);
+      if (!n) return;
+      const act = btn.dataset.pnAct;
+      if (act === "edit") {
+        dockEditingNoteId = id;
+        $("pn-note-title").value = n.title || "";
+        $("pn-note-body").value = n.body || "";
+        $("pn-note-pin").checked = Boolean(n.pinned);
+        $("pn-note-editor").hidden = false;
+        $("pn-note-body").focus();
+      } else if (act === "del") {
+        dockNotes = dockNotes.filter((x) => x.id !== id);
+        await invoke("save_local_pet_notes", { notes: dockNotes });
+        renderDockNotes();
+      } else if (act === "send") {
+        const text = [n.title ? `【${n.title}】` : "", n.body || ""].filter(Boolean).join("\n").trim();
+        const ta = $("prompt-input");
+        if (ta && text) {
+          ta.value = ta.value ? `${ta.value}\n\n${text}` : text;
+          ta.focus();
+          toast("已填入主对话输入框");
+        }
+      } else if (act === "mem") {
+        const key = (n.title || `pet_note_${n.id.slice(-6)}`).replace(/[^\w\u4e00-\u9fa5_-]+/g, "_").slice(0, 32);
+        const r = await invoke("save_memory_note", { scope: "global", key, content: n.body || "" });
+        if (r?.ok) toast(`已写入长期记忆：${key}`);
+        else toast(`写入失败：${r?.error || "未知错误"}`);
+      }
+    });
+  });
+}
+
+function renderDockTodos() {
+  const wrap = $("pn-todos-list");
+  if (!wrap) return;
+  if (!dockTodos.length) {
+    wrap.innerHTML = `<div class="muted" style="font-size:12px;padding:10px 4px;text-align:center;">暂无待办。</div>`;
+    return;
+  }
+  const sorted = [...dockTodos].sort((a, b) => {
+    if (Number(a.done) !== Number(b.done)) return Number(a.done) - Number(b.done);
+    return Number(a.dueAt || Infinity) - Number(b.dueAt || Infinity);
+  });
+  wrap.innerHTML = sorted.map((it) => {
+    const dueTxt = formatDockDue(it.dueAt, it.done);
+    const overdue = it.dueAt && !it.done && it.dueAt <= Date.now();
+    return `
+      <div class="pn-todo${it.done ? " is-done" : ""}" data-td-id="${esc(it.id)}">
+        <input type="checkbox" ${it.done ? "checked" : ""} data-td-chk />
+        <span class="pn-todo__txt">${esc(it.text || "")}</span>
+        ${dueTxt ? `<span class="pn-todo__due${overdue ? " is-overdue" : ""}">${esc(dueTxt)}</span>` : ""}
+        <button class="st-btn st-btn--xs" type="button" data-td-del>×</button>
+      </div>`;
+  }).join("");
+
+  wrap.querySelectorAll("[data-td-chk]").forEach((chk) => {
+    chk.addEventListener("change", async () => {
+      const id = chk.closest(".pn-todo")?.dataset.tdId;
+      const it = dockTodos.find((x) => x.id === id);
+      if (!it) return;
+      it.done = chk.checked;
+      await invoke("save_local_pet_todos", { todos: dockTodos });
+      renderDockTodos();
+    });
+  });
+  wrap.querySelectorAll("[data-td-del]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.closest(".pn-todo")?.dataset.tdId;
+      dockTodos = dockTodos.filter((x) => x.id !== id);
+      await invoke("save_local_pet_todos", { todos: dockTodos });
+      renderDockTodos();
+    });
+  });
+}
+
+async function refreshPetNotesDock() {
+  try {
+    const [nr, tr] = await Promise.all([
+      invoke("get_local_pet_notes"),
+      invoke("get_local_pet_todos"),
+    ]);
+    dockNotes = Array.isArray(nr?.notes) ? nr.notes : [];
+    dockTodos = Array.isArray(tr?.todos) ? tr.todos : [];
+    renderDockNotes();
+    renderDockTodos();
+  } catch {}
+}
+
+function initPetNotesDock() {
+  if (dockBound) return;
+  dockBound = true;
+  document.addEventListener("pet:refresh_dock", refreshPetNotesDock);
+  document.addEventListener("pet:sync_avatars", syncAllChatAvatars);
+
+  $("pn-note-new-btn")?.addEventListener("click", () => {
+    dockEditingNoteId = "";
+    $("pn-note-title").value = "";
+    $("pn-note-body").value = "";
+    $("pn-note-pin").checked = false;
+    $("pn-note-editor").hidden = false;
+    $("pn-note-body").focus();
+  });
+  $("pn-note-cancel")?.addEventListener("click", () => {
+    dockEditingNoteId = "";
+    $("pn-note-editor").hidden = true;
+  });
+  $("pn-note-save")?.addEventListener("click", async () => {
+    const title = $("pn-note-title").value.trim();
+    const body = $("pn-note-body").value;
+    const pinned = $("pn-note-pin").checked;
+    if (!title && !body.trim()) { toast("请输入标题或正文"); return; }
+    if (dockEditingNoteId) {
+      const n = dockNotes.find((x) => x.id === dockEditingNoteId);
+      if (n) { n.title = title; n.body = body; n.pinned = pinned; n.updatedAt = Date.now(); }
+    } else {
+      dockNotes.unshift({
+        id: `n-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+        title,
+        body,
+        pinned,
+        updatedAt: Date.now(),
+      });
+    }
+    dockEditingNoteId = "";
+    $("pn-note-editor").hidden = true;
+    await invoke("save_local_pet_notes", { notes: dockNotes });
+    renderDockNotes();
+    toast("便签已同步到桌面伙伴");
+  });
+
+  $("pn-todo-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const input = $("pn-todo-input");
+    const text = input.value.trim();
+    if (!text) return;
+    const mins = Number($("pn-todo-due").value || 0);
+    dockTodos.unshift({
+      id: `${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+      text,
+      done: false,
+      dueAt: mins > 0 ? Date.now() + mins * 60000 : null,
+      reminded: false,
+    });
+    input.value = "";
+    $("pn-todo-due").value = "";
+    await invoke("save_local_pet_todos", { todos: dockTodos });
+    renderDockTodos();
+  });
+
+  if (tauriEvent?.listen) {
+    tauriEvent.listen("pet:notes_updated", ({ payload }) => {
+      if (Array.isArray(payload)) { dockNotes = payload; renderDockNotes(); }
+    });
+    tauriEvent.listen("pet:todos_updated", ({ payload }) => {
+      if (Array.isArray(payload)) { dockTodos = payload; renderDockTodos(); }
+    });
+  }
 }

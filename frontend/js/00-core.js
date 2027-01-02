@@ -256,7 +256,7 @@
   }
 
   export async function applyThemeChoice(choice, syncBackend = true) {
-    const mode = choice === "dark" || choice === "system" ? choice : "light";
+    const mode = ["dark", "starlight", "system"].includes(choice) ? choice : "light";
     const resolved = mode === "system"
       ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
       : mode;

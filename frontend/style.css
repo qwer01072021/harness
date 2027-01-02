@@ -117,7 +117,9 @@ body { overflow: hidden; }
 .ui-ico--md { width: 16px; height: 16px; vertical-align: -3px; }
 .ui-ico--muted { color: var(--st-ink-muted); }
 .theme-ico-dark { display: none; }
-[data-theme="dark"] .theme-ico-light { display: none; }
+[data-theme="dark"] .theme-ico-light,
+[data-theme="starlight"] .theme-ico-light { display: none; }
+[data-theme="starlight"] .theme-ico-dark { display: inline-block; }
 [data-theme="dark"] .theme-ico-dark { display: inline-block; }
 
 .app-shell { display: flex; height: 100vh; width: 100vw; border: 1px solid var(--st-line-soft); }
@@ -2870,7 +2872,7 @@ body.has-bg .srv-filter-pills .is-active {
 
 /* Settings Visual Theme Cards */
 .setting-row--stack { flex-direction: column; align-items: stretch !important; gap: 10px; }
-.theme-card-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.theme-card-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .theme-card {
   display: flex; flex-direction: column; align-items: center; gap: 7px;
   padding: 8px; border-radius: 11px; border: 1.5px solid var(--st-line-soft);
@@ -2882,6 +2884,7 @@ body.has-bg .srv-filter-pills .is-active {
 .theme-card__swatch { width: 100%; height: 38px; border-radius: 7px; border: 1px solid var(--st-line-soft); display: block; }
 .theme-card__swatch--light { background: linear-gradient(135deg, #f8fafc, #e2e8f0); }
 .theme-card__swatch--dark { background: linear-gradient(135deg, #1f2430, #0d1017); }
+.theme-card__swatch--starlight { background: radial-gradient(circle at 24% 24%, #f2c88b 0%, #3a4a82 42%, #101526 100%); }
 .theme-card__swatch--sys { background: linear-gradient(135deg, #f8fafc 50%, #141821 50%); }
 
 /* Plugins tab panels */
@@ -3069,4 +3072,270 @@ body.has-bg .sb-top { background: transparent; }
 }
 .local-pet-menu button:hover {
   background: var(--st-hover, rgba(0, 0, 0, 0.07));
+}
+
+/* ---- Synced Pet Notes & Due Todos Right Dock ---- */
+.pn-sec { display: flex; flex-direction: column; gap: 8px; }
+.pn-sec__head { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; font-weight: 600; color: var(--st-ink); }
+.pn-editor { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 10px; border: 1px solid var(--st-line-soft); background: var(--st-surface); }
+.pn-editor textarea { width: 100%; resize: vertical; font-size: 12.5px; line-height: 1.45; }
+.pn-list { display: flex; flex-direction: column; gap: 6px; }
+.pn-card { padding: 8px 10px; border-radius: 10px; border: 1px solid var(--st-line-soft); background: var(--st-surface); display: flex; flex-direction: column; gap: 4px; }
+.pn-card.is-pinned { border-color: color-mix(in srgb, var(--st-accent) 48%, var(--st-line)); }
+.pn-card__head { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.pn-card__title { font-size: 12.5px; color: var(--st-ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pn-card__body { font-size: 12px; color: var(--st-ink-muted); line-height: 1.45; white-space: pre-wrap; word-break: break-word; max-height: 78px; overflow: hidden; }
+.pn-todo-form { display: flex; gap: 6px; align-items: center; }
+.pn-todo-form .st-input { min-width: 0; flex: 1; }
+.pn-todo { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--st-line-soft); background: var(--st-surface); font-size: 12.5px; }
+.pn-todo.is-done .pn-todo__txt { text-decoration: line-through; opacity: 0.55; }
+.pn-todo__txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pn-todo__due { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: color-mix(in srgb, var(--st-accent) 14%, transparent); color: var(--st-accent); white-space: nowrap; }
+.pn-todo__due.is-overdue { background: rgba(239, 68, 68, 0.14); color: #ef4444; font-weight: 600; }
+
+/* ---- Theme 3: Starlight (星辉派蒙: Twilight Navy + Champagne Gold, keeps Light & Dark untouched) ---- */
+[data-theme="starlight"] {
+  --st-bg: #0f1320;
+  --st-ambient-1: rgba(240, 194, 125, .11);
+  --st-ambient-2: rgba(125, 162, 248, .12);
+  --st-sidebar: rgba(16, 21, 36, .80);
+  --st-topbar: rgba(15, 19, 32, .74);
+  --st-surface: rgba(22, 28, 46, .78);
+  --st-surface-solid: #161c2e;
+  --st-surface-2: rgba(240, 224, 194, .06);
+  --st-hover: rgba(240, 224, 194, .09);
+  --st-line: rgba(232, 214, 184, .11);
+  --st-line-soft: rgba(232, 214, 184, .068);
+  --st-ink: #f6f3ec;
+  --st-ink-soft: #d5cfc4;
+  --st-ink-muted: #9893a6;
+
+  --st-accent: #f0c27d;
+  --st-accent-btn: #d6a259;
+  --st-accent-hover: #e5b36b;
+  --st-accent-ink: #1a140c;
+  --st-accent-tint: rgba(240, 194, 125, .15);
+  --st-accent-text: #f5d39a;
+
+  --st-ok: #4ad9a2;
+  --st-ok-tint: rgba(74, 217, 162, .14);
+  --st-warn: #f5b557;
+  --st-warn-tint: rgba(245, 181, 87, .14);
+  --st-danger: #fb7d92;
+  --st-danger-tint: rgba(251, 125, 146, .14);
+  --st-blue: #8cb4ff;
+
+  --st-code-bg: #0c101b;
+  --st-code-ink: #ece9f3;
+  --st-toast-bg: rgba(24, 30, 50, .94);
+  --st-toast-ink: #f6f3ec;
+  --st-shadow: 0 10px 30px rgba(4, 7, 18, .42), 0 1px 0 rgba(240, 210, 160, .09) inset;
+  --st-popover-shadow: 0 22px 54px rgba(4, 7, 18, .66), 0 1px 0 rgba(240, 210, 160, .12) inset;
+  --st-blur: blur(20px) saturate(135%);
+  color-scheme: dark;
+}
+
+/* Soft radial vignette when a wallpaper is active so chat text stays crisp & focused */
+body.has-bg::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background: radial-gradient(ellipse 75% 75% at 50% 48%, transparent 35%, rgba(8, 11, 20, .28) 100%);
+}
+[data-theme="light"] body.has-bg::after {
+  background: radial-gradient(ellipse 75% 75% at 50% 48%, transparent 40%, rgba(15, 23, 42, .08) 100%);
+}
+
+/* ---- Chat Breathing Room, Hierarchy & Companion Avatar Polish ---- */
+.chat-thread { gap: 20px; }
+.msg {
+  animation: msgEnter .26s cubic-bezier(.22, 1, .36, 1) both;
+}
+@keyframes msgEnter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.msg--user .msg__bubble {
+  border-bottom-right-radius: 6px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .06);
+}
+[data-theme="starlight"] .msg--user .msg__bubble {
+  background: linear-gradient(135deg, rgba(140, 180, 255, .14), rgba(240, 194, 125, .11));
+  border-color: rgba(240, 194, 125, .24);
+}
+
+.msg-avatar-col, .msg-sender-name { display: none; }
+.msg-body-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; flex: 1; }
+
+body.has-pet-avatars .msg--assistant {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 12px;
+}
+body.has-pet-avatars .msg-avatar-col {
+  display: flex;
+  flex-shrink: 0;
+  padding-top: 2px;
+}
+body.has-pet-avatars .msg-sender-name {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--st-ink-soft);
+  letter-spacing: .01em;
+  margin-bottom: -2px;
+  padding-left: 2px;
+}
+body.has-pet-avatars .msg-body-col {
+  padding: 10px 14px 8px;
+  border-radius: 4px 16px 16px 16px;
+  background: color-mix(in srgb, var(--st-surface) 74%, transparent);
+  border: 1px solid var(--st-line-soft);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .06);
+  transition: border-color .22s ease, background .22s ease;
+}
+body.has-pet-avatars .msg--assistant:hover .msg-body-col {
+  border-color: var(--st-line);
+}
+
+.msg-avatar-wrap {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  border-radius: 999px;
+  background: var(--st-surface-solid);
+  border: 1.5px solid color-mix(in srgb, var(--st-accent) 42%, var(--st-line));
+  box-shadow: 0 3px 12px rgba(0, 0, 0, .14);
+  overflow: visible;
+}
+.msg-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 999px;
+  display: block;
+}
+.msg-avatar-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--st-ink-muted);
+  border: 2px solid var(--st-surface-solid);
+  transition: background .2s ease, box-shadow .2s ease;
+}
+.msg--assistant[data-avatar-state="idle"] .msg-avatar-dot {
+  background: var(--st-ok);
+  opacity: .72;
+}
+.msg--assistant[data-avatar-state="thinking"] .msg-avatar-wrap::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  border-top-color: var(--st-accent);
+  border-right-color: color-mix(in srgb, var(--st-accent) 40%, transparent);
+  animation: avatarHaloSpin .95s linear infinite;
+  pointer-events: none;
+}
+.msg--assistant[data-avatar-state="thinking"] .msg-avatar-dot {
+  background: var(--st-accent);
+  box-shadow: 0 0 8px var(--st-accent);
+  animation: avatarDotPulse 1.2s ease-in-out infinite;
+}
+.msg--assistant[data-avatar-state="working"] .msg-avatar-dot,
+.msg--assistant[data-avatar-state="search"] .msg-avatar-dot,
+.msg--assistant[data-avatar-state="result"] .msg-avatar-dot {
+  background: var(--st-blue);
+  box-shadow: 0 0 8px var(--st-blue);
+  animation: avatarDotPulse 1.1s ease-in-out infinite;
+}
+.msg--assistant[data-avatar-state="waiting"] .msg-avatar-dot {
+  background: var(--st-warn);
+  box-shadow: 0 0 8px var(--st-warn);
+  animation: avatarDotPulse 1.2s ease-in-out infinite;
+}
+.msg--assistant[data-avatar-state="success"] .msg-avatar-dot {
+  background: var(--st-ok);
+  box-shadow: 0 0 9px var(--st-ok);
+}
+.msg--assistant[data-avatar-state="error"] .msg-avatar-dot {
+  background: var(--st-danger);
+  box-shadow: 0 0 8px var(--st-danger);
+}
+@keyframes avatarHaloSpin { to { transform: rotate(360deg); } }
+@keyframes avatarDotPulse {
+  0%, 100% { transform: scale(.9); opacity: .75; }
+  50% { transform: scale(1.22); opacity: 1; }
+}
+
+/* Subtle hover-reveal action bar on assistant messages for a calmer reading flow */
+.msg--assistant .msg-actions {
+  opacity: .28;
+  transition: opacity .2s cubic-bezier(.22, 1, .36, 1);
+}
+.msg--assistant:hover .msg-actions,
+.msg--assistant:focus-within .msg-actions {
+  opacity: 1;
+}
+.msg--assistant .timeline-text { line-height: 1.68; }
+.work-bar, .think-toggle-wrap {
+  transition: border-color .22s cubic-bezier(.22, 1, .36, 1), background .22s cubic-bezier(.22, 1, .36, 1);
+}
+
+/* Empty-state welcome mark turns into a crisp circular Paimon medallion */
+.welcome-mark.is-pet-avatar {
+  width: 78px;
+  height: 78px;
+  border-radius: 999px;
+  padding: 3px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--st-accent) 70%, #fff), color-mix(in srgb, var(--st-blue) 60%, transparent));
+  box-shadow: 0 8px 26px color-mix(in srgb, var(--st-accent) 26%, transparent);
+  margin: 0 auto 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.welcome-mark.is-pet-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 999px;
+  background: var(--st-surface-solid);
+}
+
+/* ---- Floating Reaction Sticker Stamp on Assistant Cards ---- */
+body.has-pet-avatars .msg-body-col { position: relative; }
+.msg-sticker-stamp {
+  position: absolute;
+  top: -16px;
+  right: 12px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 12px;
+  border: 2px solid var(--st-surface-solid);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, .22), 0 0 0 1px color-mix(in srgb, var(--st-accent) 45%, transparent);
+  background: var(--st-surface-solid);
+  overflow: hidden;
+  cursor: pointer;
+  z-index: 3;
+  transform: rotate(6deg);
+  transition: transform .18s cubic-bezier(.22, 1.4, .36, 1), opacity .2s ease;
+}
+.msg-sticker-stamp img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.msg-sticker-stamp:hover { transform: scale(1.16) rotate(-3deg); }
+.msg-sticker-stamp.is-pop {
+  animation: stampPop .32s cubic-bezier(.22, 1.45, .36, 1) both;
+}
+@keyframes stampPop {
+  from { opacity: 0; transform: scale(.45) rotate(-14deg) translateY(8px); }
+  to { opacity: 1; transform: scale(1) rotate(6deg) translateY(0); }
 }

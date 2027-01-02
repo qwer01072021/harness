@@ -609,7 +609,7 @@ fn save_builtin_prompt_override(override_text: &str) -> Result<(), String> {
 
 fn apply_window_theme(app: &AppHandle, theme: &str) {
     let target = match theme.trim().to_ascii_lowercase().as_str() {
-        "dark" => Some(Theme::Dark),
+        "dark" | "starlight" => Some(Theme::Dark),
         "light" => Some(Theme::Light),
         _ => None,
     };
@@ -1345,6 +1345,10 @@ fn local_pet_todos_path() -> PathBuf {
     local_pet_dir().join("todos.json")
 }
 
+fn local_pet_notes_path() -> PathBuf {
+    local_pet_dir().join("notes.json")
+}
+
 fn local_pet_persona_path() -> PathBuf {
     local_pet_dir().join("persona.json")
 }
@@ -1361,7 +1365,7 @@ fn read_local_pet_state_json() -> Value {
 }
 
 fn pet_window_height(w: f64) -> f64 {
-    (w * 0.78).round() + 148.0
+    (w * 0.78).round() + 240.0
 }
 
 fn default_pet_pos(app: &AppHandle, w: f64, h: f64) -> Option<(i32, i32)> {
@@ -1563,13 +1567,133 @@ async fn get_local_pet_todos() -> Result<Value, String> {
 }
 
 #[tauri::command]
-async fn save_local_pet_todos(todos: Value) -> Result<(), String> {
+async fn save_local_pet_todos(app: AppHandle, todos: Value) -> Result<(), String> {
     if !local_pet_dir().is_dir() {
         return Ok(());
     }
     let pretty = serde_json::to_string_pretty(&todos).map_err(|e| format!("Serialize pet todos failed: {e}"))?;
     crate::tools::atomic_write_string(&local_pet_todos_path(), &format!("{pretty}\n"))
-        .map_err(|e| format!("Write pet todos failed: {e}"))
+        .map_err(|e| format!("Write pet todos failed: {e}"))?;
+    let _ = app.emit("pet:todos_updated", &todos);
+    Ok(())
+}
+
+#[tauri::command]
+async fn get_local_pet_notes() -> Result<Value, String> {
+    let p = local_pet_notes_path();
+    if !p.is_file() {
+        return Ok(json!({ "ok": true, "notes": [] }));
+    }
+    let raw = std::fs::read_to_string(&p).map_err(|e| format!("Read pet notes failed: {e}"))?;
+    let notes: Value = serde_json::from_str::<Value>(&raw).unwrap_or_else(|_| json!([]));
+    Ok(json!({ "ok": true, "notes": notes }))
+}
+
+#[tauri::command]
+async fn save_local_pet_notes(app: AppHandle, notes: Value) -> Result<(), String> {
+    if !local_pet_dir().is_dir() {
+        return Ok(());
+    }
+    let pretty = serde_json::to_string_pretty(&notes).map_err(|e| format!("Serialize pet notes failed: {e}"))?;
+    crate::tools::atomic_write_string(&local_pet_notes_path(), &format!("{pretty}\n"))
+        .map_err(|e| format!("Write pet notes failed: {e}"))?;
+    let _ = app.emit("pet:notes_updated", &notes);
+    Ok(())
+}
+
+static PET_WEATHER_CACHE: std::sync::OnceLock<std::sync::Mutex<Option<(std::time::Instant, Value)>>> =
+    std::sync::OnceLock::new();
+
+#[tauri::command]
+async fn get_local_pet_weather(force: Option<bool>) -> Result<Value, String> {
+    let cache = PET_WEATHER_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    let force_refresh = force.unwrap_or(false);
+    if !force_refresh {
+        if let Ok(guard) = cache.lock() {
+            if let Some((ts, ref val)) = *guard {
+                if ts.elapsed().as_secs() < 1800 {
+                    return Ok(val.clone());
+                }
+            }
+        }
+    }
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .user_agent("PersonalHarness-Pet/1.0")
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return Ok(json!({ "ok": false })),
+    };
+    let resp = match client.get("https://wttr.in/?format=j1&lang=zh").send().await {
+        Ok(r) if r.status().is_success() => r,
+        _ => return Ok(json!({ "ok": false })),
+    };
+    let body: Value = match resp.json().await {
+        Ok(v) => v,
+        Err(_) => return Ok(json!({ "ok": false })),
+    };
+    let cur = body
+        .get("current_condition")
+        .and_then(|v| v.as_array())
+        .and_then(|a| a.first());
+    let area = body
+        .get("nearest_area")
+        .and_then(|v| v.as_array())
+        .and_then(|a| a.first());
+    let city = area
+        .and_then(|a| a.get("areaName"))
+        .and_then(|v| v.as_array())
+        .and_then(|a| a.first())
+        .and_then(|o| o.get("value"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let temp_c = cur
+        .and_then(|c| c.get("temp_C"))
+        .and_then(|v| v.as_str())
+        .and_then(|s| s.parse::<i32>().ok());
+    let desc = cur
+        .and_then(|c| {
+            c.get("lang_zh")
+                .and_then(|v| v.as_array())
+                .and_then(|a| a.first())
+                .and_then(|o| o.get("value"))
+                .and_then(|v| v.as_str())
+                .or_else(|| {
+                    c.get("weatherDesc")
+                        .and_then(|v| v.as_array())
+                        .and_then(|a| a.first())
+                        .and_then(|o| o.get("value"))
+                        .and_then(|v| v.as_str())
+                })
+        })
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let humidity = cur
+        .and_then(|c| c.get("humidity"))
+        .and_then(|v| v.as_str())
+        .and_then(|s| s.parse::<i32>().ok());
+    let wind_kmph = cur
+        .and_then(|c| c.get("windspeedKmph"))
+        .and_then(|v| v.as_str())
+        .and_then(|s| s.parse::<i32>().ok());
+    let result = json!({
+        "ok": temp_c.is_some() || !desc.is_empty(),
+        "city": city,
+        "tempC": temp_c,
+        "desc": desc,
+        "humidity": humidity,
+        "windKmph": wind_kmph,
+    });
+    if result.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+        if let Ok(mut guard) = cache.lock() {
+            *guard = Some((std::time::Instant::now(), result.clone()));
+        }
+    }
+    Ok(result)
 }
 
 #[cfg(windows)]
@@ -1633,7 +1757,7 @@ fn spawn_pet_clickthrough_poller(app: AppHandle) {
                 let inside = if let Ok(rects) = hit_rects_store().lock() {
                     if rects.is_empty() {
                         // Safe default tight center silhouette before JS reports rects
-                        lx >= 74.0 && lx <= 182.0 && ly >= 136.0 && ly <= 326.0
+                        lx >= 74.0 && lx <= 182.0 && ly >= 228.0 && ly <= 418.0
                     } else {
                         rects.iter().any(|r| {
                             lx >= r.x && lx <= r.x + r.w && ly >= r.y && ly <= r.y + r.h
@@ -1717,7 +1841,7 @@ async fn set_local_pet_window_opts(
         return Ok(());
     };
     if let (Some(w), Some(h)) = (width, height) {
-        let _ = win.set_size(LogicalSize::new(w.clamp(180.0, 440.0), h.clamp(260.0, 520.0)));
+        let _ = win.set_size(LogicalSize::new(w.clamp(180.0, 440.0), h.clamp(340.0, 640.0)));
     }
     if let Some(top) = always_on_top {
         let _ = win.set_always_on_top(top);
@@ -1778,6 +1902,41 @@ async fn read_local_pet_asset(file: String) -> Result<Value, String> {
     Ok(json!({
         "ok": true,
         "mime": "video/webm",
+        "data_base64": encode_base64(&bytes),
+    }))
+}
+
+#[tauri::command]
+async fn read_local_pet_image(file: String) -> Result<Value, String> {
+    let trimmed = file.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains("..")
+    {
+        return Err("Invalid local pet image filename".into());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let mime = if lower.ends_with(".png") {
+        "image/png"
+    } else if lower.ends_with(".webp") {
+        "image/webp"
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        "image/jpeg"
+    } else {
+        return Err("Unsupported image extension".into());
+    };
+    let path = local_pet_dir().join(trimmed);
+    if !path.is_file() {
+        return Ok(json!({ "ok": false, "error": "Image not found" }));
+    }
+    let bytes = std::fs::read(&path).map_err(|e| format!("Read image failed: {e}"))?;
+    if bytes.len() > 8 * 1024 * 1024 {
+        return Err("Local pet image larger than 8 MB".into());
+    }
+    Ok(json!({
+        "ok": true,
+        "mime": mime,
         "data_base64": encode_base64(&bytes),
     }))
 }
@@ -3011,6 +3170,7 @@ async fn set_window_theme(
 ) -> Result<String, String> {
     let norm = match theme.trim().to_ascii_lowercase().as_str() {
         "dark" => "dark",
+        "starlight" => "starlight",
         "system" => "system",
         _ => "light",
     }
@@ -3636,6 +3796,9 @@ pub fn run() {
             open_dropped_path,
             get_local_pet_todos,
             save_local_pet_todos,
+            get_local_pet_notes,
+            save_local_pet_notes,
+            get_local_pet_weather,
             open_local_pet_window,
             close_local_pet_window,
             set_local_pet_hit_rects,
@@ -3643,6 +3806,7 @@ pub fn run() {
             reset_local_pet_position,
             show_main_window,
             read_local_pet_asset,
+            read_local_pet_image,
             sync_conversation,
             list_workspace_files,
             list_workspace_entries,
