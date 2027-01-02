@@ -1,6 +1,7 @@
 // Personal Harness — model configs, workdir UI, explorer, harness, prompt panel
 import { activeConv, saveConversations } from "./30-conversations.js";
-import { $, appState, esc, invoke, patchState, stripWinPrefix, toast } from "./00-core.js";
+import { $, appState, applyThemeChoice, esc, invoke, patchState, stripWinPrefix, toast } from "./00-core.js";
+import { getModelDisplayName, getThemeFollowModel, resolveArchonThemeForModel } from "./98-archon-themes.js";
 import { loadRawJsonFromDisk, renderEnvRows, syncModelConfigWidgets, updateDraftingModeUI, updateEngineModeUI, updatePolyDraftModeUI } from "./85-model-config.js";
 import { renderKV } from "./10-highlight.js";
 import { renderSettingsHarness, renderSettingsStorage, openCloudApiSettings } from "./100-settings.js";
@@ -42,9 +43,9 @@ import { closeAllPopovers } from "./40-nav-composer.js";
     if (icon) icon.innerHTML = ICON_LOCAL_MODEL;
     const cfg = appState.selectedConfig;
     if (cfg) {
-      const badge = cfg.engine_kind === "polystrata" ? "[Poly] " : "";
-      label.textContent = `${badge}${cfg.id}`;
-      btn.title = `本地模型配置 · ${cfg.id} (${cfg.model_name})`;
+      const displayName = getModelDisplayName(cfg, appState.selectedIdx);
+      label.textContent = displayName;
+      btn.title = `${displayName} · 原始配置: ${cfg.id} (${cfg.model_name})`;
     } else {
       label.textContent = "未选择模型";
       btn.title = "切换本地或云端模型";
@@ -75,6 +76,10 @@ import { closeAllPopovers } from "./40-nav-composer.js";
       const pcfg = await invoke("get_system_prompt_config");
       fillPromptPanel(pcfg);
       toast(`已切换到云端模型：${next.cloud_model || target.name}`);
+      if (getThemeFollowModel()) {
+        const mapped = resolveArchonThemeForModel(next.cloud_model || target.name, -1);
+        if (mapped) applyThemeChoice(mapped, true);
+      }
     } catch (err) {
       toast("切换云端模型失败: " + err);
     }
@@ -167,11 +172,12 @@ import { closeAllPopovers } from "./40-nav-composer.js";
       addHeader("本地模型配置");
       appState.configs.forEach((c, idx) => {
         const selected = !cloud.active && idx === appState.selectedIdx;
-        const badge = c.engine_kind === "polystrata" ? "[Poly] " : "";
+        const displayName = getModelDisplayName(c, idx);
         const btn = document.createElement("button");
         btn.type = "button";
+        btn.title = `原始配置：${c.id} (${c.model_name})`;
         btn.className = `popover-option${selected ? " is-selected" : ""}`;
-        btn.innerHTML = `<span class="model-menu__tag model-menu__tag--local">本地</span><span class="popover-option__main" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${badge}${esc(c.id)}</span><span class="popover-option__sub">${esc(c.model_name)}</span><span class="popover-option__check">✓</span>`;
+        btn.innerHTML = `<span class="model-menu__tag model-menu__tag--local">本地</span><span class="popover-option__main" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(displayName)}</span><span class="popover-option__sub">${esc(c.model_name)}</span><span class="popover-option__check">✓</span>`;
         btn.addEventListener("click", () => {
           closeAllPopovers();
           selectConfigByIndex(idx, { disableCloud: cloud.active });
@@ -244,9 +250,10 @@ import { closeAllPopovers } from "./40-nav-composer.js";
     $("cfg-path-note").textContent = cfg.path;
     const cloudActive = isCloudModeActive();
     if (!cloudActive) {
-      $("sb-model-title").textContent = cfg.id;
+      const displayName = getModelDisplayName(cfg, appState.selectedIdx);
+      $("sb-model-title").textContent = displayName;
       $("sb-model-sub").textContent = cfg.model_name;
-      $("topbar-model-name").textContent = cfg.id;
+      $("topbar-model-name").textContent = displayName;
     }
 
     const k = cfg.knobs || {};
@@ -356,8 +363,7 @@ import { closeAllPopovers } from "./40-nav-composer.js";
   export function renderProfileSelect() {
     $("profile-select").innerHTML = appState.configs
       .map((c, idx) => {
-        const badge = c.engine_kind === "polystrata" ? "[Poly] " : "";
-        return `<option value="${idx}">${badge}${esc(c.id)} (${esc(c.model_name)})</option>`;
+        return `<option value="${idx}">${esc(getModelDisplayName(c, idx))} (${esc(c.id)})</option>`;
       })
       .join("");
     if (appState.configs.length) {
@@ -385,10 +391,14 @@ import { closeAllPopovers } from "./40-nav-composer.js";
       fillPromptPanel(pcfg);
     } catch (e) {}
     updateComposerModelUI();
+    if (getThemeFollowModel()) {
+      const mapped = resolveArchonThemeForModel(cfg.id, idx);
+      if (mapped) await applyThemeChoice(mapped, true);
+    }
     if (opts.disableCloud) {
       await refreshRuntime();
       updateTelemetryDisplays(appState.lastMetrics);
-      toast(`已切回本地模型：${cfg.id}`);
+      toast(`已切回本地模型：${getModelDisplayName(cfg, idx)}`);
     }
   }
 

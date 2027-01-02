@@ -110,8 +110,10 @@ import { isCloudModeActive, renderComposerModelMenu, updateWorkdirUI } from "./5
   });
 
   $("theme-btn").addEventListener("click", () => {
+    const cycle = ["light", "dark", "starlight", "life", "death", "time", "space", "reason"];
     const cur = document.documentElement.dataset.theme || "light";
-    const next = cur === "light" ? "dark" : cur === "dark" ? "starlight" : "light";
+    const i = cycle.indexOf(cur);
+    const next = cycle[(i + 1) % cycle.length];
     appState.settings.theme = next;
     applyThemeChoice(next, true);
   });

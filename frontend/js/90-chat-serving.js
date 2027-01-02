@@ -1073,8 +1073,10 @@ import { renderPlugins } from "./60-plugins-mcp.js";
     const sendBtn = $("send-btn");
     sendBtn.classList.toggle("is-stop", flag);
     sendBtn.title = flag ? "停止生成" : "发送 (Enter)";
-    sendBtn.querySelector(".send-icon").hidden = flag;
-    sendBtn.querySelector(".stop-icon").hidden = !flag;
+    const sendIcon = sendBtn.querySelector(".send-icon");
+    const stopIcon = sendBtn.querySelector(".stop-icon");
+    if (sendIcon) sendIcon.toggleAttribute("hidden", flag);
+    if (stopIcon) stopIcon.toggleAttribute("hidden", !flag);
     if (appState.liveTimer) {
       clearInterval(appState.liveTimer);
       patchState({ liveTimer: null });

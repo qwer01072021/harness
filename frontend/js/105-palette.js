@@ -5,6 +5,7 @@ import { openContextTab } from "./95-context.js";
 import { applyThemeChoice } from "./00-core.js";
 import { openRightDock, refreshDockChanges } from "./20-preview-dock.js";
 import { getPetPaletteActions } from "./97-local-pet.js";
+import { ARCHON_THEMES, ARCHON_THEME_IDS } from "./98-archon-themes.js";
 
 let paletteOpen = false;
 let paletteIdx = 0;
@@ -39,8 +40,17 @@ function buildPaletteItems(query) {
     { group: "快捷操作", title: "打开设置", hint: "Ctrl+,", run: () => $("open-settings-btn")?.click() },
     { group: "快捷操作", title: "切换深色 / 浅色主题", hint: "外观", run: () => {
       const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-      applyThemeChoice(next, false);
+      applyThemeChoice(next, true);
     } },
+    ...ARCHON_THEME_IDS.map((id) => ({
+      group: "生死时空理主题",
+      title: `切换主题：${ARCHON_THEMES[id].name}`,
+      hint: ARCHON_THEMES[id].modelAlias,
+      run: () => {
+        appState.settings.theme = id;
+        applyThemeChoice(id, true);
+      },
+    })),
   ];
 
   const convs = (appState.conversations || []).slice(0, 20).map((c) => ({

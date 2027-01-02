@@ -13,6 +13,7 @@ import { initContextModule } from "./95-context.js";
 import { initPalette } from "./105-palette.js";
 import { applyBackground, bindBackgroundControls, restoreBackground } from "./96-background.js";
 import { initLocalPet, onPetEvent } from "./97-local-pet.js";
+import { initArchonThemes } from "./98-archon-themes.js";
 
   // ---- Reasoning Prune Light Banner (triggered when old reasoning >= 32K chars) ----
   const mutedPruneThresholdByConv = new Map();
@@ -539,6 +540,7 @@ import { initLocalPet, onPetEvent } from "./97-local-pet.js";
       }
 
       await applyThemeChoice(appState.settings.theme || "light", true);
+      initArchonThemes();
       applyAppearanceSettings(appState.settings);
       bindBackgroundControls();
       applyBackground();

@@ -351,8 +351,8 @@
     }
     .pet-sticker {
       position: absolute;
-      left: calc(50% + 26px);
-      top: calc(50% - 62px);
+      left: min(calc(50% + 20%), calc(100% - 62px));
+      top: max(calc(50% - 42%), 8px);
       right: auto;
       width: 54px;
       height: 54px;

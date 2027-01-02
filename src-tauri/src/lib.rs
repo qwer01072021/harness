@@ -609,7 +609,7 @@ fn save_builtin_prompt_override(override_text: &str) -> Result<(), String> {
 
 fn apply_window_theme(app: &AppHandle, theme: &str) {
     let target = match theme.trim().to_ascii_lowercase().as_str() {
-        "dark" | "starlight" => Some(Theme::Dark),
+        "dark" | "starlight" | "life" | "death" | "time" | "space" | "reason" => Some(Theme::Dark),
         "light" => Some(Theme::Light),
         _ => None,
     };
@@ -3171,6 +3171,11 @@ async fn set_window_theme(
     let norm = match theme.trim().to_ascii_lowercase().as_str() {
         "dark" => "dark",
         "starlight" => "starlight",
+        "life" => "life",
+        "death" => "death",
+        "time" => "time",
+        "space" => "space",
+        "reason" => "reason",
         "system" => "system",
         _ => "light",
     }

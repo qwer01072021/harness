@@ -7,6 +7,7 @@ import { openSelectedConfigFile } from "./85-model-config.js";
 import { renderPlugins } from "./60-plugins-mcp.js";
 import { refreshRuntime, updateTelemetryDisplays } from "./80-monitor.js";
 import { updateComposerModelUI } from "./50-configs-prompt.js";
+import { getThemeEmblemCorner, getThemeFollowModel, getThemeFxEnabled, setThemeEmblemCorner, setThemeFollowModel, setThemeFxEnabled } from "./98-archon-themes.js";
 
 // ---- Cloud API context length helpers (1K ~ 1M = 1,048,576 tokens) ----
 const CLOUD_CTX_MIN = 1024;
@@ -218,6 +219,9 @@ function initCloudState(s) {
     $("set-elec-price").value = String(s.electricity_price ?? 0.55);
     $("set-theme").value = s.theme || "light";
     syncThemeCards(s.theme || "light");
+    if ($("set-theme-follow-model")) $("set-theme-follow-model").checked = getThemeFollowModel();
+    if ($("set-theme-fx-enabled")) $("set-theme-fx-enabled").checked = getThemeFxEnabled();
+    if ($("set-theme-emblem-corner")) $("set-theme-emblem-corner").value = getThemeEmblemCorner();
     $("set-reading-size").value = String(s.reading_font_size || 14);
     $("set-reading-size-val").textContent = `${s.reading_font_size || 14} px`;
     $("set-ui-scale").value = String(s.ui_scale || 100);
@@ -811,6 +815,15 @@ function initCloudState(s) {
       syncThemeCards(val);
       persistSettingsFromForm();
     });
+  });
+  $("set-theme-follow-model")?.addEventListener("change", (e) => {
+    setThemeFollowModel(Boolean(e.target.checked));
+  });
+  $("set-theme-fx-enabled")?.addEventListener("change", (e) => {
+    setThemeFxEnabled(Boolean(e.target.checked));
+  });
+  $("set-theme-emblem-corner")?.addEventListener("change", (e) => {
+    setThemeEmblemCorner(String(e.target.value || "tr"));
   });
   $("set-cloud-key-eye")?.addEventListener("click", (e) => {
     const inp = $("set-cloud-api-key");

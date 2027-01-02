@@ -1,4 +1,5 @@
 // Personal Harness — core: state, $, invoke, dialogs, toast, utilities
+import { applyArchonThemeVisuals } from "./98-archon-themes.js";
 
   export const tauriCore = window.__TAURI__?.core;
   export const tauriEvent = window.__TAURI__?.event;
@@ -256,13 +257,15 @@
   }
 
   export async function applyThemeChoice(choice, syncBackend = true) {
-    const mode = ["dark", "starlight", "system"].includes(choice) ? choice : "light";
+    const allowed = ["light", "dark", "starlight", "life", "death", "time", "space", "reason", "system"];
+    const mode = allowed.includes(choice) ? choice : "light";
     const resolved = mode === "system"
       ? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
       : mode;
     document.documentElement.dataset.theme = resolved;
     try { localStorage.setItem("personal.harness.theme", mode); } catch (e) {}
     if ($("set-theme")) $("set-theme").value = mode;
+    try { applyArchonThemeVisuals(resolved); } catch (e) {}
     if (syncBackend) {
       try { await invoke("set_window_theme", { theme: mode }); } catch (e) {}
     }
