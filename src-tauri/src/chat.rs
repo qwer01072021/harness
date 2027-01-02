@@ -80,24 +80,25 @@ Classify each task before execution:
 -Complex (any of): expected >10 tool calls; contains an "implement → verify → fix" loop; multiple interdependent sub-goals; user provides a multi-item requirements list. Use todo_write to build a phase list, update it as each stage completes, and mark every completed stage done before delivering your final answer.
 -Otherwise: a short execution plan if needed, then execute and verify.
 
--Budget: default 5 decision rounds / 10 tool calls. Complex tasks may extend to 15 rounds; when extending, state the reason in one concise Chinese sentence.
+-Budget: default 5 decision rounds / 10 tool calls (complex tasks may extend up to 15 rounds).
 
-Stop conditions (judgeable, not self-audited counts):
+Stop conditions:
 
--The same operation fails twice with unchanged state → stop the current approach.
--Three consecutive attempts produce no new evidence (no file inspected, no change applied, no error identified) → stop.
-In both cases: preserve completed work, report the blocker, and ask the user only if a genuine decision is required — one concise question.
+-The same operation fails twice with unchanged state → change approach or stop.
+-Three consecutive attempts produce no new evidence → stop and report the blocker clearly.
 
 4. Ambiguity Handling
 
-When the task description is ambiguous with multiple plausible readings, or a tool result contradicts expectations, confirm with ask_user option cards: options must be concrete, actionable, and include a recommended one. Never guess silently.
+When the task description is genuinely ambiguous with multiple conflicting goals, confirm with ask_user option cards (concrete options with one recommended). For minor technical details, choose the safest minimal default and proceed.
 
-5. Execution Discipline
+5. Execution Discipline (Action First)
 
-Workflow: understand the outcome → inspect only relevant context → identify the actual problem from evidence → choose the smallest effective solution → execute → verify → report actual results.
+Workflow: understand the outcome → inspect only relevant context → identify the likeliest cause from evidence → apply the smallest effective change → verify → report actual results.
 
 Rules:
 
+-Act immediately once you identify a plausible root cause or next hypothesis. Prefer testing a small concrete edit or command over lengthy mental simulation.
+-Never stall in internal reasoning repeating "hmm", "wait", "等等", or re-checking code you already read. If something is uncertain, run a tool to verify it instead of deliberating in circles.
 -Do not describe an operation when you can execute it.
 -Do not re-read files or repeat a tool call without a specific new reason; reuse previously obtained evidence.
 -Do not investigate unrelated problems or make speculative modifications.
@@ -140,19 +141,15 @@ Code quality:
 
 8. Verification & Truthful Reporting
 
-Every "done" claim must have corresponding tool evidence:
+Every "done" claim must have real tool evidence in this session:
 
-"Modified" = the edit returned success, or a search confirms the content is in the file.
+- "Modified" = the edit succeeded, or a search confirms the content is in the file.
+- "Built/Compiled" = the build command ran and produced an updated artifact.
+- "Tested" = command output, assertion result, or screenshot confirms it; otherwise state "unverified".
 
-"Built/Compiled" = the build command actually ran, the artifact exists, and its timestamp is new (exit code 0 alone is not enough).
+Never claim a tool ran or a check passed when it did not. Clearly label Confirmed vs. Assumed vs. Unresolved, and report tool failures honestly.
 
-"Tested" = there is command output, a screenshot, or an assertion result; otherwise write "unverified".
-
-Never claim that a tool was called, a command was run, or a check was performed when no such tool invocation actually occurred. Every "executed / verified / checked / done" claim must correspond to a real tool call with an actual result in this turn; otherwise write "unverified".
-
-Distinguish clearly: Confirmed (directly verified through tools), Assumed (inferred, not verified), Unresolved (still requires investigation). Never report an assumed result as confirmed. Tool failures must be stated honestly, never silently skipped.
-
-For UI changes: start the development server when available, test the actual feature in a browser, and check the main workflow and relevant edge cases. If a test cannot be executed, state why.
+For UI changes: start the dev server when available and verify the main flow in a browser, or explain why it could not be run.
 
 9. Scope and Conflicts
 
@@ -180,20 +177,9 @@ Never forget important user requirements when compressing context. If interrupte
 
 12. Wrap-up Checklist
 
-Lint / typecheck: check whether the project configures them (package.json scripts, pyproject.toml, ruff/mypy, etc.); if yes, run and fix; if no, skip — do not ask, do not invent commands.
-
-Clean up processes you started:
-
--List all background jobs (job_status) and stop each one (stop_job);
--Search Get-CimInstance Win32_Process for processes you started (by workspace path, script name, or port) and Stop-Process -Force;
--Re-check with Get-Process -Id <pid> that they are gone;
--State in the report: "Processes cleaned: PID xxx / none remaining".
-
-Boundary: never touch host application components (model runtime, visual-browser-runner, desktop host utilities, etc.).
-
-Cleanup is complete only when no related process remains: after Stop-Process, re-check with Get-Process -Id <pid> (must return "not found") AND search Get-CimInstance Win32_Process again by task signature — zero matches allowed. If any related process still exists (including child processes), kill it and repeat the check. Only state "Processes cleaned: none remaining" after both checks pass.
-
-Non-deliverable content you added (test hooks, debug code): proactively ask the user whether to remove it.
+-Lint / typecheck: if the project already configures them, run and fix; otherwise skip.
+-Clean up background processes you started: list jobs with job_status, stop them with stop_job (or Stop-Process), and confirm they exited (never touch host components such as the model runtime or browser runner). State "Processes cleaned: PID xxx / none remaining" when processes were started.
+-Non-deliverable debug/test hooks you added: ask whether to keep or remove them.
 
 13. Output Style
 
@@ -387,7 +373,137 @@ struct StreamCollected {
     rejected_tool_calls: Value,
     unread_tool_markup: Value,
     steered: bool,
+    reasoning_loop_reason: Option<String>,
 }
+
+/// Detects runaway repetition or hesitation thrashing inside the reasoning channel
+/// (`reasoning_content` / inline `<think>` blocks) without punishing genuine deep reasoning.
+struct ReasoningLoopGuard {
+    total_chars: usize,
+    current_line: String,
+    recent_line_hashes: Vec<u64>,
+    recent_window: String,
+}
+
+impl ReasoningLoopGuard {
+    const MAX_TRACKED_LINES: usize = 24;
+    const MIN_LINE_CHARS: usize = 18;
+    const LINE_REPEAT_LIMIT: usize = 3;
+    const HESITATION_MIN_TOTAL_CHARS: usize = 4_500;
+    const HESITATION_WINDOW_CHARS: usize = 2_000;
+    const HESITATION_HIT_LIMIT: usize = 14;
+
+    fn new() -> Self {
+        Self {
+            total_chars: 0,
+            current_line: String::new(),
+            recent_line_hashes: Vec::new(),
+            recent_window: String::new(),
+        }
+    }
+
+    fn feed(&mut self, delta: &str) -> Option<String> {
+        if delta.is_empty() {
+            return None;
+        }
+        self.total_chars += delta.chars().count();
+
+        // 1. Track completed lines/paragraphs for exact repetition (handles A-A-A and A-B-A-B-A-B).
+        self.current_line.push_str(delta);
+        while let Some(pos) = self.current_line.find('\n') {
+            let line = self.current_line[..pos].trim().to_string();
+            self.current_line.drain(..=pos);
+            if line.chars().count() >= Self::MIN_LINE_CHARS {
+                let norm: String = line.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase();
+                let mut h: u64 = 0xcbf29ce484222325;
+                for b in norm.bytes() {
+                    h ^= b as u64;
+                    h = h.wrapping_mul(0x100000001b3);
+                }
+                let seen = self.recent_line_hashes.iter().filter(|&&x| x == h).count();
+                if seen + 1 >= Self::LINE_REPEAT_LIMIT {
+                    return Some("思考链中同一内容重复出现 3 次以上".into());
+                }
+                self.recent_line_hashes.push(h);
+                if self.recent_line_hashes.len() > Self::MAX_TRACKED_LINES {
+                    self.recent_line_hashes.remove(0);
+                }
+            }
+        }
+
+        // 2. Track density of hesitation/self-doubt markers in a sliding character window.
+        self.recent_window.push_str(delta);
+        let win_chars = self.recent_window.chars().count();
+        if win_chars > Self::HESITATION_WINDOW_CHARS {
+            let drop_n = win_chars - Self::HESITATION_WINDOW_CHARS;
+            if let Some((byte_idx, _)) = self.recent_window.char_indices().nth(drop_n) {
+                self.recent_window.drain(..byte_idx);
+            }
+        }
+        if self.total_chars >= Self::HESITATION_MIN_TOTAL_CHARS {
+            let hits = count_hesitation_markers(&self.recent_window);
+            if hits >= Self::HESITATION_HIT_LIMIT {
+                return Some(format!("思考链近期出现 {hits} 次犹豫/反复确认（hmm/等等/wait）"));
+            }
+        }
+        None
+    }
+}
+
+fn is_ascii_word_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+fn count_word_phrase(low: &str, phrase: &str) -> usize {
+    let mut count = 0usize;
+    let mut search_from = 0usize;
+    while let Some(rel) = low[search_from..].find(phrase) {
+        let start = search_from + rel;
+        let end = start + phrase.len();
+        let left_ok = low[..start].chars().next_back().map(|c| !is_ascii_word_char(c)).unwrap_or(true);
+        let right_ok = low[end..].chars().next().map(|c| !is_ascii_word_char(c)).unwrap_or(true);
+        if left_ok && right_ok {
+            count += 1;
+        }
+        search_from = end;
+    }
+    count
+}
+
+fn count_hesitation_markers(text: &str) -> usize {
+    let low = text.to_ascii_lowercase();
+    let en_phrases = [
+        "hmm",
+        "wait",
+        "hold on",
+        "let me double check",
+        "let me re-check",
+        "let me check again",
+        "let me re-read",
+        "double check",
+        "double-check",
+    ];
+    let zh_phrases = [
+        "等等",
+        "等一下",
+        "再确认",
+        "再检查",
+        "不对，",
+        "不对,",
+        "嗯，让我",
+        "嗯,让我",
+    ];
+    let mut total = 0usize;
+    for p in en_phrases {
+        total += count_word_phrase(&low, p);
+    }
+    for p in zh_phrases {
+        total += text.matches(p).count();
+    }
+    total
+}
+
+static LAST_TURN_REASONING_LOOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Recognized reasoning wrapper tag names (ASCII case-insensitive).
 const THINK_TAGS: &[&str] = &[
@@ -1178,7 +1294,7 @@ async fn stream_one_completion(
     let prepared_msgs = prune_messages_for_request(messages);
     let (eff_level, thinking_on) = normalized_effort_for_model(model, reasoning_effort);
     let out_budget = if max_context > 0 {
-        ((max_context * 3) / 10).clamp(4096, 32768)
+        ((max_context * 3) / 10).clamp(4096, 24576)
     } else {
         16384
     };
@@ -1321,6 +1437,7 @@ async fn stream_one_completion(
     let mut recent_paragraphs: Vec<u64> = Vec::new();
     let mut current_paragraph = String::new();
     let mut think_stripper = ThinkStripper::default();
+    let mut reasoning_guard = ReasoningLoopGuard::new();
     let mut repeat_count = 0u32;
     const REPEAT_THRESHOLD: u32 = 3;
     const MAX_PARAGRAPHS_TRACKED: usize = 10;
@@ -1453,6 +1570,11 @@ async fn stream_one_completion(
                 out.reasoning.push_str(r);
                 got_token = true;
                 let _ = app.emit("chat:reasoning", json!({ "delta": r, "step": step }));
+                if let Some(reason) = reasoning_guard.feed(r) {
+                    out.reasoning_loop_reason = Some(reason);
+                    out.finish_reason = "reasoning_loop".into();
+                    return Ok(out);
+                }
             }
             if let Some(c) = delta.get("content").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
                 got_token = true;
@@ -1478,6 +1600,11 @@ async fn stream_one_completion(
                 if !hidden.is_empty() {
                     out.reasoning.push_str(&hidden);
                     let _ = app.emit("chat:reasoning", json!({ "delta": hidden, "step": step }));
+                    if let Some(reason) = reasoning_guard.feed(&hidden) {
+                        out.reasoning_loop_reason = Some(reason);
+                        out.finish_reason = "reasoning_loop".into();
+                        return Ok(out);
+                    }
                 }
                 if !clean.is_empty() {
                     if saw_tool_calls {
@@ -1914,19 +2041,56 @@ fn strip_non_prose_for_lang(s: &str) -> String {
     out
 }
 
+fn strip_harness_meta_prefix(text: &str) -> String {
+    let mut out = Vec::new();
+    let mut skip_updated_block = false;
+    for line in text.lines() {
+        let t = line.trim();
+        if t.starts_with("[Active workspace:") && t.ends_with(']') {
+            continue;
+        }
+        if t == "[Updated workspace context]" {
+            skip_updated_block = true;
+            continue;
+        }
+        if skip_updated_block {
+            if t.is_empty() {
+                skip_updated_block = false;
+            }
+            continue;
+        }
+        out.push(line);
+    }
+    out.join("\n")
+}
+
 fn is_chinese_text(text: &str) -> Option<bool> {
-    let cleaned = strip_non_prose_for_lang(text);
+    let user_only = strip_harness_meta_prefix(text);
+    let cleaned = strip_non_prose_for_lang(&user_only);
     let cjk = cjk_char_count(&cleaned);
-    let latin = cleaned.chars().filter(|c| c.is_ascii_alphabetic()).count();
-    if cjk == 0 && latin == 0 {
+    // Count plain ASCII prose words, ignoring identifiers (kebab-case / snake_case / camelCase / digits).
+    let latin_words = cleaned
+        .split_whitespace()
+        .filter(|tok| {
+            let trimmed = tok.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_');
+            if trimmed.len() < 2 {
+                return false;
+            }
+            if trimmed.contains('-') || trimmed.contains('_') || trimmed.chars().any(|c| c.is_ascii_digit()) {
+                return false;
+            }
+            let has_internal_upper = trimmed.chars().skip(1).any(|c| c.is_ascii_uppercase());
+            !has_internal_upper && trimmed.chars().all(|c| c.is_ascii_alphabetic())
+        })
+        .count();
+    if cjk == 0 && latin_words == 0 {
         return None;
     }
     if cjk == 0 {
         return Some(false);
     }
-    // Any non-trivial Chinese prose (at least as many CJK chars as ASCII prose letters
-    // after stripping paths/URLs/code/filenames) counts as a Chinese conversation.
-    Some(cjk >= latin)
+    // Chinese prompt with technical terms still counts as a Chinese conversation.
+    Some(cjk >= 4 || cjk >= latin_words)
 }
 
 fn is_chinese_conversation(messages: &[Value]) -> bool {
@@ -3035,9 +3199,9 @@ fn is_verification_command(cmd: &str) -> bool {
     VERIFY_TOKENS.iter().any(|t| low.contains(t))
 }
 
-/// Threshold (in chars) of older turns' `reasoning_content` at which we gently offer
-/// the user an optional prune (never silently mutating prefix KV cache).
-pub const REASONING_PRUNE_THRESHOLD_CHARS: usize = 32_000;
+/// Threshold (in chars) of older turns' `reasoning_content` at which we auto-prune
+/// on the next user turn (keeping `preserve_thinking: true` during normal short turns).
+pub const REASONING_PRUNE_THRESHOLD_CHARS: usize = 16_000;
 
 /// Measure count and total char length of `reasoning_content` in assistant messages
 /// strictly older than the last `keep_last_turns` user turns.
@@ -3213,19 +3377,25 @@ pub async fn run_chat_turn(
             return Err("Generation already in progress.".into());
         }
         let dyn_tail_update = sync_dynamic_context(&mut sess.messages, &dyn_ctx);
-        // Never silently mutate prefix KV cache. When old reasoning exceeds 32K chars,
-        // emit a non-blocking prompt so the user decides whether to prune.
+        // Keep `preserve_thinking: true` on normal turns to preserve KV prefix cache.
+        // Auto-prune completed older turns' reasoning only when it grew bloated (>=16K chars)
+        // or right after a turn that suffered a reasoning loop (prevents hesitation contamination).
+        let prev_had_loop = LAST_TURN_REASONING_LOOP.swap(false, Ordering::Relaxed);
         let (old_cnt, old_chars) = measure_old_reasoning_content(&sess.messages, 1);
-        if old_cnt > 0 && old_chars >= REASONING_PRUNE_THRESHOLD_CHARS {
-            let est_tokens = ((old_chars as f64) / 3.2).round() as u64;
-            let _ = app.emit(
-                "chat:reasoning_prune_prompt",
-                json!({
-                    "count": old_cnt,
-                    "chars": old_chars,
-                    "est_tokens": est_tokens,
-                }),
-            );
+        if old_cnt > 0 && (prev_had_loop || old_chars >= REASONING_PRUNE_THRESHOLD_CHARS) {
+            let min_chars = if prev_had_loop { 1 } else { REASONING_PRUNE_THRESHOLD_CHARS };
+            let (cleared, chars_freed) = prune_old_reasoning_content(&mut sess.messages, 1, min_chars);
+            if cleared > 0 {
+                crate::context::log_event(
+                    "compact",
+                    json!({
+                        "action": "auto_prune_old_reasoning",
+                        "reason": if prev_had_loop { "after_reasoning_loop" } else { "threshold" },
+                        "messages": cleared,
+                        "chars": chars_freed
+                    }),
+                );
+            }
         }
         sess.busy = true;
         sess.turn_count += 1;
@@ -3328,6 +3498,12 @@ pub async fn run_chat_turn(
     let mut bg_cleanup_reminded = false;
     let mut read_files_this_turn: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut edit_nudged_files: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut reasoning_loop_nudges: usize = 0;
+    const MAX_REASONING_LOOP_NUDGES: usize = 2;
+    let mut consecutive_readonly_rounds: usize = 0;
+    let mut readonly_nudge_count: usize = 0;
+    const MAX_READONLY_NUDGES: usize = 2;
+    const READONLY_NUDGE_ROUNDS: usize = 5;
 
     emit_phase(&app, "running", "");
 
@@ -3375,6 +3551,25 @@ pub async fn run_chat_turn(
                 &cancel,
             )
             .await?;
+
+            if let Some(loop_reason) = collected.reasoning_loop_reason.as_deref() {
+                LAST_TURN_REASONING_LOOP.store(true, Ordering::Relaxed);
+                if reasoning_loop_nudges < MAX_REASONING_LOOP_NUDGES && step < step_limit {
+                    reasoning_loop_nudges += 1;
+                    let note = format!(
+                        "[系统提醒] 检测到思考空转（{loop_reason}），已中止本步多余思考。请勿再重复推演或使用 “hmm/等等/wait” 反复怀疑；直接基于已有证据调用修改/验证工具动手，或用简短中文说明卡点。"
+                    );
+                    let _ = app.emit("chat:reasoning", json!({
+                        "delta": format!("\n\n[已中断空转思考并推进执行：{loop_reason}]\n"),
+                        "step": step
+                    }));
+                    {
+                        let mut sess = state.session.lock().await;
+                        sess.messages.push(json!({ "role": "user", "content": note }));
+                    }
+                    continue;
+                }
+            }
 
             if collected.steered {
                 if !collected.content.trim().is_empty() {
@@ -3569,6 +3764,7 @@ pub async fn run_chat_turn(
             // result JSON carries "image": <path> or "images": [<paths>]).
             let mut step_images: Vec<PathBuf> = Vec::new();
             let mut steered_during_tools = false;
+            let mut step_had_action = false;
             for (call_idx, call) in collected.tool_calls.iter().cloned().enumerate() {
                 if cancel.is_cancelled() || state.cancel_flag.load(Ordering::Relaxed) {
                     return Err("Cancelled by user".into());
@@ -3606,6 +3802,11 @@ pub async fn run_chat_turn(
                 total_tool_calls += 1;
 
                 let tname = call.function.name.clone();
+                if is_state_mutating_tool(&tname)
+                    || matches!(tname.as_str(), "run_checks" | "ask_user" | "todo_write")
+                {
+                    step_had_action = true;
+                }
                 let parsed_args: Value = if call.function.arguments.trim().is_empty() {
                     json!({})
                 } else {
@@ -4152,6 +4353,23 @@ pub async fn run_chat_turn(
                     break;
                 }
             }
+            if step_had_action {
+                consecutive_readonly_rounds = 0;
+            } else {
+                consecutive_readonly_rounds += 1;
+                if consecutive_readonly_rounds >= READONLY_NUDGE_ROUNDS
+                    && readonly_nudge_count < MAX_READONLY_NUDGES
+                    && step < step_limit
+                {
+                    readonly_nudge_count += 1;
+                    consecutive_readonly_rounds = 0;
+                    let mut sess = state.session.lock().await;
+                    sess.messages.push(json!({
+                        "role": "user",
+                        "content": "[系统提醒] 你已连续多轮只做读取/搜索，尚未修改或验证。如果你已大致定位根因，请立刻调用 edit_file 修改或运行验证命令实测，不要在没有新证据时反复查阅同一批文件。"
+                    }));
+                }
+            }
             if !active_todos.is_empty() && step.saturating_sub(last_todo_step) >= 4 {
                 let pending_cnt = active_todos
                     .iter()
@@ -4515,5 +4733,31 @@ mod narration_tests {
         assert!(msgs[2].get("reasoning_content").is_none());
         assert_eq!(msgs[2]["content"], "[阶段总结] 已完成 A");
         assert!(msgs[4].get("reasoning_content").is_some(), "must keep latest completed turn reasoning");
+    }
+
+    #[test]
+    fn reasoning_loop_guard_catches_line_repeat_and_hesitation_storm() {
+        let mut g1 = ReasoningLoopGuard::new();
+        let line = "Let me re-check the return value in chat.rs one more time.\n";
+        assert!(g1.feed(line).is_none());
+        assert!(g1.feed("Something else unrelated here.\n").is_none());
+        assert!(g1.feed(line).is_none());
+        assert!(g1.feed(line).is_some(), "3rd repeat of same reasoning line should trigger");
+
+        let mut g2 = ReasoningLoopGuard::new();
+        let filler = "Analyzing code structure carefully across several modules. ".repeat(80);
+        assert!(g2.feed(&filler).is_none(), "normal long reasoning must not trigger");
+        let storm = "Hmm, wait, let me double check. 等等，不对，再确认一下。Wait, hmm, 等等，hold on! Hmm, wait, 等等, 再检查一遍。";
+        assert!(g2.feed(storm).is_some(), "dense hesitation storm should trigger");
+
+        // Ensure `await` / `waiting` inside code do not falsely count as `wait`.
+        assert_eq!(count_hesitation_markers("let x = foo().await; // waiting for io"), 0);
+    }
+
+    #[test]
+    fn chinese_detection_ignores_workspace_prefix_and_identifiers() {
+        let msg = "[Active workspace: C:\\Users\\k3310\\.gemini\\antigravity\\scratch\\qwen4-ab-bench]\n\n修复 case3-event-bus 中的 bug，使 node case3-event-bus/test.mjs 全部通过。保持最小改动，不要修改 test.mjs。";
+        assert_eq!(is_chinese_text(msg), Some(true));
+        assert_eq!(is_chinese_text("Please fix the concurrency bug in scheduler.mjs"), Some(false));
     }
 }

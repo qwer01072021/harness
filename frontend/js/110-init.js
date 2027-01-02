@@ -449,9 +449,9 @@ import { initLocalPet, onPetEvent } from "./97-local-pet.js";
       await tauriEvent.listen("chat:done", async ({ payload }) => {
         flushStreamRender();
         commitAssistantToConv(payload?.elapsed_ms);
+        onPetEvent("success");
         patchState({ activeAssistant: null });
         setBusy(false);
-        onPetEvent("success");
         if (appState.settings.done_sound) playDoneChime();
         refreshRuntime();
         const hardStop = ["max_steps", "max_tool_calls", "no_progress"].includes(payload?.finish_reason);
@@ -485,10 +485,10 @@ import { initLocalPet, onPetEvent } from "./97-local-pet.js";
           seg.el.innerHTML = renderMarkdown(seg.text);
           seg.el.style.color = "var(--st-danger)";
           commitAssistantToConv();
+          onPetEvent("error");
           patchState({ activeAssistant: null });
         }
         setBusy(false);
-        onPetEvent("error");
         renderQueueDock();
         refreshRuntime();
       });

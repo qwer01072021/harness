@@ -408,9 +408,14 @@ function stampCardSticker(cardEl, state, textHint = "") {
   if (!cardEl || !stickerUrls.size) return;
   const bodyCol = cardEl.querySelector(".msg-body-col");
   if (!bodyCol) return;
+  let badge = bodyCol.querySelector(".msg-sticker-stamp");
+  const imgExisting = badge?.querySelector("img");
+  // Prevent rapid flickering during streaming events in the same state (e.g. `thinking` tokens).
+  if (badge && imgExisting?.getAttribute("src") && cardEl.dataset.stickerState === state && state !== "success") {
+    return;
+  }
   const url = pickStickerForChat(state, textHint);
   if (!url) return;
-  let badge = bodyCol.querySelector(".msg-sticker-stamp");
   if (!badge) {
     badge = document.createElement("button");
     badge.type = "button";
@@ -430,7 +435,8 @@ function stampCardSticker(cardEl, state, textHint = "") {
     bodyCol.appendChild(badge);
   }
   const img = badge.querySelector("img");
-  if (img) img.src = url;
+  if (img && img.src !== url) img.src = url;
+  cardEl.dataset.stickerState = state;
   badge.classList.remove("is-pop");
   void badge.offsetWidth;
   badge.classList.add("is-pop");
@@ -483,6 +489,7 @@ function updateActiveAssistantAvatar(eventName, extra = {}) {
   else if (eventName === "waiting") state = "waiting";
   else if (eventName === "success") state = "success";
   else if (eventName === "error") state = "error";
+  if (state === "thinking" && activeCard.dataset.avatarState === "thinking") return;
   applyAvatarToAssistantCard(activeCard, state);
   if (["thinking", "waiting", "success", "error"].includes(state)) {
     const hint = state === "success" ? (appState.activeAssistant?.answerText || "") : "";
