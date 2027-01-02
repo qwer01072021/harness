@@ -1,6 +1,6 @@
 [package]
 name = "personal-harness"
-version = "0.5.1"
+version = "0.5.2"
 description = "Personal Harness — Local AI Workspace & Plugin Harness"
 authors = ["Local User"]
 edition = "2021"
